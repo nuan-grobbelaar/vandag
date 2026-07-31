@@ -1,0 +1,10 @@
+services:
+  vandag:
+    build:
+      context: .
+      args:
+        VITE_PB_URL: ${VITE_PB_URL}
+    image: vandag:latest
+    restart: unless-stopped
+    ports:
+      - "${VANDAG_PORT:-8081}:80"
