@@ -1,6 +1,15 @@
 import { useState, type FormEvent } from 'react';
+import { ClientResponseError } from 'pocketbase';
 import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
+
+function describeError(err: ClientResponseError): string {
+  const fieldErrors = Object.entries(err.response?.data ?? {}) as [string, { message?: string }][];
+  if (fieldErrors.length > 0) {
+    return fieldErrors.map(([field, e]) => `${field}: ${e.message ?? 'invalid'}`).join(', ');
+  }
+  return err.message || 'Could not add the task.';
+}
 
 interface QuickAddProps {
   onClose: () => void;
@@ -15,12 +24,14 @@ export function QuickAdd({ onClose }: QuickAddProps) {
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
 
     setSubmitting(true);
+    setError(null);
     try {
       const hasTime = date && time;
       await createTask({
@@ -33,6 +44,8 @@ export function QuickAdd({ onClose }: QuickAddProps) {
         source: 'manual',
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof ClientResponseError ? describeError(err) : 'Could not add the task.');
     } finally {
       setSubmitting(false);
     }
@@ -120,6 +133,8 @@ export function QuickAdd({ onClose }: QuickAddProps) {
             className="border-2 border-ink bg-paper px-3 py-2 text-[15px] font-bold text-ink outline-none"
           />
         </label>
+
+        {error && <p className="text-[13px] font-bold text-danger">{error}</p>}
 
         <button
           type="submit"

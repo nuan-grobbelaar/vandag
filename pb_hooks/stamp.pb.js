@@ -10,13 +10,15 @@
 // the owner sets household/created_by by hand when provisioning a
 // household/member pair, and there's no `users.household` to derive from
 // for a superuser token.
-
-function isAppUser(e) {
-  return !!e.auth && e.auth.collection().name === "users";
-}
+//
+// No shared top-level helper here on purpose: PocketBase's goja VM doesn't
+// keep a plain top-level `function` declared in this file in scope for the
+// onRecordCreateRequest callbacks below (goja loads/registers each hook
+// file's callbacks independently), so the auth-collection check is
+// inlined in both callbacks instead of factored into a helper.
 
 onRecordCreateRequest((e) => {
-  if (isAppUser(e)) {
+  if (e.auth && e.auth.collection().name === "users") {
     e.record.set("household", e.auth.get("household"));
 
     try {
@@ -35,7 +37,7 @@ onRecordCreateRequest((e) => {
 }, "vandag_tasks");
 
 onRecordCreateRequest((e) => {
-  if (isAppUser(e)) {
+  if (e.auth && e.auth.collection().name === "users") {
     e.record.set("household", e.auth.get("household"));
   }
 

@@ -5,6 +5,14 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // `localhost` doesn't resolve on some machines (DNS quirk, not a Vite bug) —
+  // bind the literal loopback address so plain `npm run dev` always works.
+  server: {
+    host: '127.0.0.1',
+  },
+  preview: {
+    host: '127.0.0.1',
+  },
   plugins: [
     react(),
     tailwindcss(),
