@@ -1,8 +1,12 @@
-// Realtime tasks + filtered selectors (§5.2). Wired in M1: subscribe('*') on
-// vandag_tasks, seed via getFullList(), reconcile on create/update/delete.
-// No household filter here — server rules + realtime scoping handle that (§4.4).
+import { useData } from './DataContext';
 import type { Task } from '../types';
 
+/**
+ * Realtime tasks list (§5.2), read from the shared DataProvider store —
+ * see DataContext.tsx for the single subscription behind this. Per-member
+ * and inbox selectors are applied by callers (dayBucketing.ts, InboxView).
+ */
 export function useTasks(): { tasks: Task[]; loading: boolean } {
-  return { tasks: [], loading: true };
+  const { tasks, loadingTasks } = useData();
+  return { tasks, loading: loadingTasks };
 }

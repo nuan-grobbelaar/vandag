@@ -1,7 +1,11 @@
-// Realtime members list (§5.2). Wired in M1: seed via getFullList(), reconcile
-// on create/update/delete, re-run getFullList() on reconnect.
+import { useData } from './DataContext';
 import type { Member } from '../types';
 
+/**
+ * Realtime members list (§5.2), read from the shared DataProvider store —
+ * see DataContext.tsx for the single subscription behind this.
+ */
 export function useMembers(): { members: Member[]; loading: boolean } {
-  return { members: [], loading: true };
+  const { members, loadingMembers } = useData();
+  return { members, loading: loadingMembers };
 }
