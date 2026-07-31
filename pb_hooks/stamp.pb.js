@@ -1,52 +1,39 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-// stamp.pb.js — force `household` (+ `created_by` on tasks) from the
-// authenticated user on create, ignoring whatever the client sent (design
-// doc §4.3 Hook 1). This is what makes tenancy tamper-proof: the create
-// rule stays a bare auth check because these two fields can never come
-// from the client.
+// stamp.pb.js — force `household` + `created_by` on task create from the
+// authenticated user, ignoring whatever the client sent (design doc §4.3
+// Hook 1). This is what makes tenancy tamper-proof: the create rule stays a
+// bare auth check because these two fields can never come from the client.
 //
-// Admin UI creates (superuser auth, or no auth at all) are left alone —
-// the owner sets household/created_by by hand when provisioning a
-// household/member pair, and there's no `users.household` to derive from
-// for a superuser token.
+// The tenant key lives on `vandag_members`, NOT on the `users` auth record
+// (the design doc §4.0b assumed `users.household`, but the actual schema
+// keeps `household` on the member). So we resolve the caller's member once
+// and read both from it: household = member.household, created_by = member.id.
 //
-// No shared top-level helper here on purpose: PocketBase's goja VM doesn't
-// keep a plain top-level `function` declared in this file in scope for the
-// onRecordCreateRequest callbacks below (goja loads/registers each hook
-// file's callbacks independently), so the auth-collection check is
-// inlined in both callbacks instead of factored into a helper.
+// Admin UI creates (superuser auth, or no auth at all) are left alone — the
+// owner sets these by hand when provisioning a household/member pair.
+//
+// No shared top-level helper on purpose: PocketBase's goja VM runs each hook
+// callback in an isolated scope that can't close over file-level function
+// declarations (an earlier "isAppUser is not defined" proved this), so the
+// logic is inlined in the callback.
 
 onRecordCreateRequest((e) => {
-  console.log(
-    "stamp.pb.js debug: auth =",
-    e.auth ? e.auth.collection().name + ":" + e.auth.id : "none",
-    "household on auth =",
-    e.auth ? e.auth.get("household") : "n/a"
-  );
-
   if (e.auth && e.auth.collection().name === "users") {
-    e.record.set("household", e.auth.get("household"));
-
     try {
-      const creator = $app.findFirstRecordByFilter(
+      const member = $app.findFirstRecordByFilter(
         "vandag_members",
         "user = {:userId}",
         { userId: e.auth.id }
       );
-      e.record.set("created_by", creator.id);
+      e.record.set("household", member.get("household"));
+      e.record.set("created_by", member.id);
     } catch (err) {
-      console.log("stamp.pb.js: no vandag_members record for user", e.auth.id, err);
+      // No member linked to this login — can't derive the tenant, so reject
+      // rather than let an untenanted task through.
+      throw new BadRequestError("No member profile linked to this account.");
     }
   }
 
   e.next();
 }, "vandag_tasks");
-
-onRecordCreateRequest((e) => {
-  if (e.auth && e.auth.collection().name === "users") {
-    e.record.set("household", e.auth.get("household"));
-  }
-
-  e.next();
-}, "vandag_members");

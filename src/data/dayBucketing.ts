@@ -36,3 +36,15 @@ export function bucketTasksForDay(tasks: Task[], memberId: string, householdTime
 export function formatTaskTime(due: string, householdTimezone: string): string {
   return formatInTimeZone(new Date(due), householdTimezone, 'HH:mm');
 }
+
+/**
+ * Format a task's `due` for contexts not already scoped to "today" (e.g. the
+ * inbox), so the date isn't ambiguous. "31 Jul, 13:00" for a timed task,
+ * "31 Jul" for an all-day one.
+ */
+export function formatTaskDueDateTime(task: Task, householdTimezone: string): string {
+  if (!task.due) return '';
+  const datePart = formatInTimeZone(new Date(task.due), householdTimezone, 'd MMM');
+  if (task.all_day) return datePart;
+  return `${datePart}, ${formatTaskTime(task.due, householdTimezone)}`;
+}

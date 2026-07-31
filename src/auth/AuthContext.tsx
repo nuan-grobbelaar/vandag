@@ -44,8 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // The tenant key lives on the member, not the auth user record, so
+    // resolve the member first and read `household` off it.
+    let member;
     try {
-      const member = await membersCollection.getFirstListItem(
+      member = await membersCollection.getFirstListItem(
         pb.filter('user = {:id}', { id: authRecord.id }),
       );
       setMe(member);
@@ -54,16 +57,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(null);
     }
 
-    const householdId = authRecord.household as string | undefined;
+    // Day bucketing should use the household's IANA tz (§6). If the household
+    // record can't be read (misconfigured rule) or has no tz set, fall back to
+    // the device tz so the day view still renders instead of hanging — a
+    // wrong-tz day beats no day. Misconfig is surfaced via the console warn.
+    const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const householdId = member?.household;
     if (householdId) {
       try {
         const household = await householdsCollection.getOne(householdId);
-        setHouseholdTimezone(household.timezone || null);
-      } catch {
-        setHouseholdTimezone(null);
+        if (!household.timezone) {
+          console.warn('AuthContext: household has no timezone set; using device tz', deviceTz);
+        }
+        setHouseholdTimezone(household.timezone || deviceTz);
+      } catch (err) {
+        console.warn('AuthContext: could not read household (check its view rule); using device tz', err);
+        setHouseholdTimezone(deviceTz);
       }
     } else {
-      setHouseholdTimezone(null);
+      setHouseholdTimezone(deviceTz);
     }
   }, []);
 

@@ -19,7 +19,7 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
 
   return (
-    <div className={`flex items-stretch border-b-2 border-ink last:border-b-0 ${current && !done ? 'bg-accent' : ''}`}>
+    <div className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}>
       <div className={`w-[84px] shrink-0 border-r-2 border-ink px-[14px] py-[14px] font-mono text-base ${textClass}`}>
         {task.due ? formatTaskTime(task.due, householdTimezone) : ''}
       </div>
@@ -44,18 +44,28 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
   );
 }
 
-/** Anytime-bucket item — no time/checkbox chrome, matches the wireframe's bordered list. */
+/** Anytime-bucket item — matches the wireframe's bordered list, with an explicit checkbox. */
 export function AnytimeRow({ task, onToggleDone }: { task: Task; onToggleDone?: () => void }) {
   const done = task.status === 'done';
   return (
-    <button
-      type="button"
-      onClick={onToggleDone}
-      className={`block w-full border-b-2 border-ink px-[14px] py-[10px] text-left text-[13px] font-bold last:border-b-0 ${
-        done ? 'text-ink/30 line-through' : 'text-ink'
-      }`}
-    >
-      {task.title}
-    </button>
+    <div className="flex items-stretch border-b-2 border-ink last:border-b-0">
+      <div className={`flex-1 px-[14px] py-[10px] text-[13px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}>
+        {task.title}
+      </div>
+      <button
+        type="button"
+        onClick={onToggleDone}
+        aria-label={done ? 'Mark not done' : 'Mark done'}
+        className="flex w-[40px] shrink-0 items-center justify-center border-l-2 border-ink"
+      >
+        {done ? (
+          <span className="flex h-4 w-4 items-center justify-center bg-ink text-[10px] font-bold text-white">
+            X
+          </span>
+        ) : (
+          <span className="h-4 w-4 border-2 border-ink" />
+        )}
+      </button>
+    </div>
   );
 }

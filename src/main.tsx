@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext';
 import { LoginPage } from './auth/LoginPage';
 import { DayView } from './views/DayView';
 import { InboxView } from './views/InboxView';
+import { DataProvider } from './data/DataContext';
 import { useMembers } from './data/useMembers';
 import './styles/index.css';
 
@@ -47,7 +48,9 @@ registerSW({ immediate: true });
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AuthProvider>
-      <RouterProvider router={router} />
+      <DataProvider>
+        <RouterProvider router={router} />
+      </DataProvider>
     </AuthProvider>
   </StrictMode>,
 );

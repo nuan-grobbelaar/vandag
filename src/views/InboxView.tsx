@@ -1,13 +1,14 @@
 import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
 import { claim } from '../data/mutations';
+import { formatTaskDueDateTime } from '../data/dayBucketing';
 
 // Unassigned pool — anyone can add, anyone can claim (§2.3, §2.4).
 export function InboxView() {
-  const { me } = useAuth();
+  const { me, householdTimezone } = useAuth();
   const { tasks, loading } = useTasks();
 
-  if (loading) {
+  if (loading || !householdTimezone) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
@@ -19,22 +20,28 @@ export function InboxView() {
 
   return (
     <div className="mx-[18px] my-4 border-2 border-ink">
-      {inbox.map((task) => (
-        <div
-          key={task.id}
-          className="flex items-center justify-between border-b-2 border-ink px-[14px] py-[14px] last:border-b-0"
-        >
-          <span className="text-[15px] font-bold text-ink">{task.title}</span>
-          <button
-            type="button"
-            disabled={!me}
-            onClick={() => me && claim(task.id, me.id)}
-            className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
+      {inbox.map((task) => {
+        const due = formatTaskDueDateTime(task, householdTimezone);
+        return (
+          <div
+            key={task.id}
+            className="flex items-center justify-between border-b-2 border-ink px-[14px] py-[14px] last:border-b-0"
           >
-            Claim
-          </button>
-        </div>
-      ))}
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[15px] font-bold text-ink">{task.title}</span>
+              {due && <span className="font-mono text-xs text-ink/50">{due}</span>}
+            </div>
+            <button
+              type="button"
+              disabled={!me}
+              onClick={() => me && claim(task.id, me.id)}
+              className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
+            >
+              Claim
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

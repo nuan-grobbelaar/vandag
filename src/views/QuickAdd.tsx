@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ClientResponseError } from 'pocketbase';
+import { fromZonedTime } from 'date-fns-tz';
+import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
 
@@ -17,6 +19,7 @@ interface QuickAddProps {
 
 // Bottom-sheet add form: title, optional due/time, optional assignee, notes (§2.2).
 export function QuickAdd({ onClose }: QuickAddProps) {
+  const { householdTimezone } = useAuth();
   const { members } = useMembers();
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -34,11 +37,18 @@ export function QuickAdd({ onClose }: QuickAddProps) {
     setError(null);
     try {
       const hasTime = date && time;
+      // The date/time picked are household-local wall-clock values (§6: day
+      // bucketing runs in the household tz, not the device's), so anchor them
+      // to the household tz rather than the browser's — otherwise a due date
+      // can land on the wrong calendar day once dayBucketing reinterprets it.
+      const due = date
+        ? fromZonedTime(`${date}T${hasTime ? time : '00:00'}`, householdTimezone ?? 'UTC').toISOString()
+        : null;
       await createTask({
         title: title.trim(),
         notes: notes.trim() || undefined,
         assignee: assignee || null,
-        due: date ? new Date(`${date}T${hasTime ? time : '00:00'}`).toISOString() : null,
+        due,
         all_day: date ? !time : undefined,
         type: 'task',
         source: 'manual',
