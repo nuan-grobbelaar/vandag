@@ -18,6 +18,13 @@
 // inlined in both callbacks instead of factored into a helper.
 
 onRecordCreateRequest((e) => {
+  console.log(
+    "stamp.pb.js debug: auth =",
+    e.auth ? e.auth.collection().name + ":" + e.auth.id : "none",
+    "household on auth =",
+    e.auth ? e.auth.get("household") : "n/a"
+  );
+
   if (e.auth && e.auth.collection().name === "users") {
     e.record.set("household", e.auth.get("household"));
 
