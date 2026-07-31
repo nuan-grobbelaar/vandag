@@ -1,5 +1,30 @@
 @import 'tailwindcss';
 
+/*
+ * Vandag design system — "neo-brutalist" per the approved wireframe
+ * (Maya's Day - Neo-Brutalist Phone View). Reuse these tokens for every
+ * new view; don't reintroduce ad-hoc colors/shadows.
+ *
+ * - Hard black borders, no radius, no blur: `border-ink`, `shadow-hard`.
+ * - `font-display` (system-ui, bold/black weights) for titles, tabs, labels.
+ * - `font-mono` (Courier New) for clock times only.
+ * - `bg-accent` (yellow) marks the "current/next" row; `text-danger` (coral)
+ *   marks an overdue timed item. Both can apply independently.
+ * - Done state: 30% ink text + line-through, filled `bg-ink` checkbox w/ white X.
+ */
+@theme {
+  --color-ink: #111111;
+  --color-paper: #fdfcf7;
+  --color-canvas: #f0eee9;
+  --color-accent: #ffe14d;
+  --color-danger: #ff5b3d;
+
+  --font-display: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'Courier New', ui-monospace, monospace;
+
+  --shadow-hard: 8px 8px 0 0 #111111;
+}
+
 html,
 body,
 #root {
@@ -8,5 +33,7 @@ body,
 
 body {
   margin: 0;
-  background-color: #0f172a;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-display);
 }

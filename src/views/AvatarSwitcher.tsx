@@ -1,21 +1,30 @@
-import { Link } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 
-// Top row: avatar per member + inbox tab with unclaimed-count badge (§2.8).
-// Full member/badge wiring lands in M1; this is the M0 shell placeholder.
+// Top row: one tab per member + inbox tab w/ unclaimed-count badge (§2.8).
+// Real members + live badge count wire up in M1 via useMembers/useTasks;
+// this is a static demo of the tab visual states for now.
+const DEMO_MEMBERS = [
+  { id: 'maya', name: 'Maya' },
+  { id: 'alex', name: 'Alex' },
+  { id: 'sam', name: 'Sam' },
+];
+
+const tabClass = ({ isActive }: { isActive: boolean }) =>
+  `flex-1 border-r-2 border-ink px-2 py-2.5 text-center text-[11px] font-extrabold uppercase tracking-wide last:border-r-0 ${
+    isActive ? 'bg-ink text-white' : 'text-ink/40'
+  }`;
+
 export function AvatarSwitcher() {
   return (
-    <nav className="flex items-center gap-3 border-b border-slate-800 bg-slate-950 px-4 py-3 text-slate-100">
-      <Link to="/" className="text-sm font-semibold tracking-tight">
-        Vandag
-      </Link>
-      <div className="ml-auto flex items-center gap-2">
-        <Link
-          to="/inbox"
-          className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-300 hover:bg-slate-700"
-        >
-          Inbox
-        </Link>
-      </div>
+    <nav className="flex border-b-2 border-ink">
+      {DEMO_MEMBERS.map((m) => (
+        <NavLink key={m.id} to={`/day/${m.id}`} className={tabClass}>
+          {m.name}
+        </NavLink>
+      ))}
+      <NavLink to="/inbox" className={tabClass}>
+        Inbox&middot;3
+      </NavLink>
     </nav>
   );
 }

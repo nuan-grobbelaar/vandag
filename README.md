@@ -28,6 +28,23 @@ files the owner deploys into PocketBase.
 
 All installed with `--save-exact`; see `package.json` for the full list.
 
+## Visual design system — "neo-brutalist"
+
+Established from an approved wireframe ("Maya's Day - Neo-Brutalist Phone
+View") and applied to every view so far (shell, tabs, day view, inbox,
+login). Tokens live in [`src/styles/index.css`](src/styles/index.css)
+(`@theme` block): `bg-ink`/`text-ink`/`border-ink` (black), `bg-paper`
+(cream card), `bg-canvas` (page background), `bg-accent` (yellow — marks the
+next-up timed row), `text-danger` (coral — marks an overdue open task),
+`shadow-hard` (flat 8px offset shadow, no blur), `font-display` vs
+`font-mono` (Courier New, times only). Hard 2–3px black borders, no border
+radius anywhere. The shell is edge-to-edge on phone widths and a bordered,
+shadowed card centered on wider viewports (`sm:` breakpoint in `App.tsx`).
+`TaskRow`/`AnytimeRow` in [`src/views/TaskRow.tsx`](src/views/TaskRow.tsx)
+are the reusable row primitives — reuse them rather than inventing new row
+markup. Apply the same tokens to new views (QuickAdd, kiosk) rather than
+introducing new colors/shadows.
+
 ## `[?]` decisions taken (per design doc, recorded here)
 
 - **Styling: Tailwind v4** via `@tailwindcss/vite` (no PostCSS config needed at
