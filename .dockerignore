@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-ssr
+.git
+.env
+.env.local
+*.local
+pocketbase
+pb_data
+pb_migrations
+scripts
