@@ -1,16 +1,21 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider, Navigate } from 'react-router-dom';
-import { registerSW } from 'virtual:pwa-register';
 
 import { App } from './App';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { LoginPage } from './auth/LoginPage';
 import { DayView } from './views/DayView';
+import { AllTasksView } from './views/AllTasksView';
 import { InboxView } from './views/InboxView';
 import { DataProvider } from './data/DataContext';
+import { ToastProvider } from './data/ToastContext';
 import { useMembers } from './data/useMembers';
+import { disableZoom } from './pwa/disableZoom';
+import { registerServiceWorker } from './pwa/registerServiceWorker';
 import './styles/index.css';
+
+disableZoom();
 
 // "/" lands on "my" day if we know who's logged in, else the first member's
 // day (kiosk), else the inbox. Real per-person default, not just a fixed tab.
@@ -36,6 +41,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <IndexRedirect /> },
       { path: 'day/:memberId', element: <DayView /> },
+      { path: 'day/:memberId/all', element: <AllTasksView /> },
       { path: 'inbox', element: <InboxView /> },
     ],
   },
@@ -43,13 +49,15 @@ const router = createBrowserRouter([
   future: { v7_startTransition: true },
 });
 
-registerSW({ immediate: true });
+registerServiceWorker();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AuthProvider>
       <DataProvider>
-        <RouterProvider router={router} />
+        <ToastProvider>
+          <RouterProvider router={router} />
+        </ToastProvider>
       </DataProvider>
     </AuthProvider>
   </StrictMode>,

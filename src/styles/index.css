@@ -31,6 +31,14 @@ body,
   height: 100%;
 }
 
+html {
+  /* Stops double-tap-to-zoom reliably cross-browser. Pinch-zoom is mostly
+     handled by the viewport meta tag in index.html, but modern iOS Safari
+     ignores that for pinch specifically — see main.tsx's gesturestart guard
+     for the fallback that actually stops it there. */
+  touch-action: manipulation;
+}
+
 body {
   margin: 0;
   background-color: var(--color-canvas);

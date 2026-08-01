@@ -1,15 +1,23 @@
 import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
 import { claim } from '../data/mutations';
+import { useToast } from '../data/ToastContext';
 import { formatTaskDueDateTime } from '../data/dayBucketing';
 
 // Unassigned pool — anyone can add, anyone can claim (§2.3, §2.4).
 export function InboxView() {
   const { me, householdTimezone } = useAuth();
-  const { tasks, loading } = useTasks();
+  const { tasks, loading, offline } = useTasks();
+  const { attempt } = useToast();
 
-  if (loading || !householdTimezone) {
+  if ((loading && !offline) || !householdTimezone) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
+  }
+
+  // No offline-first cache by design (§5.3) — distinguish "nothing to
+  // fetch" (never loaded) from a genuinely empty inbox.
+  if (offline && tasks.length === 0) {
+    return <div className="p-[18px] text-sm font-bold text-ink/40">Offline — no data to show yet.</div>;
   }
 
   const inbox = tasks.filter((t) => !t.assignee && t.status === 'open');
@@ -34,7 +42,7 @@ export function InboxView() {
             <button
               type="button"
               disabled={!me}
-              onClick={() => me && claim(task.id, me.id)}
+              onClick={() => me && attempt(() => claim(task.id, me.id), 'Could not claim task')}
               className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
             >
               Claim

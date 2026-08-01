@@ -27,8 +27,10 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        background_color: '#0f172a',
-        theme_color: '#0f172a',
+        // Matches src/styles/index.css's design tokens (canvas / ink) — not
+        // the M0 scaffold's leftover navy-blue placeholder.
+        background_color: '#f0eee9',
+        theme_color: '#111111',
         icons: [
           {
             src: '/icons/icon-192.png',

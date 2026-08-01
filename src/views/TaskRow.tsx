@@ -1,5 +1,5 @@
 import type { Task } from '../types';
-import { formatTaskTime } from '../data/dayBucketing';
+import { formatTaskTime, daysOverdue } from '../data/dayBucketing';
 
 interface TaskRowProps {
   task: Task;
@@ -17,14 +17,16 @@ interface TaskRowProps {
 export function TaskRow({ task, householdTimezone, overdue, current, onToggleDone }: TaskRowProps) {
   const done = task.status === 'done';
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
+  const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
 
   return (
     <div className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}>
       <div className={`w-[84px] shrink-0 border-r-2 border-ink px-[14px] py-[14px] font-mono text-base ${textClass}`}>
         {task.due ? formatTaskTime(task.due, householdTimezone) : ''}
       </div>
-      <div className={`flex-1 border-r-2 border-ink px-[14px] py-[14px] text-[15px] font-bold ${textClass}`}>
-        {task.title}
+      <div className={`flex flex-1 items-center justify-between gap-2 border-r-2 border-ink px-[14px] py-[14px] text-[15px] font-bold ${textClass}`}>
+        <span>{task.title}</span>
+        {lateDays > 0 && <span className="shrink-0 text-xs font-extrabold text-danger">{lateDays}D</span>}
       </div>
       <button
         type="button"
@@ -45,12 +47,24 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
 }
 
 /** Anytime-bucket item — matches the wireframe's bordered list, with an explicit checkbox. */
-export function AnytimeRow({ task, onToggleDone }: { task: Task; onToggleDone?: () => void }) {
+export function AnytimeRow({
+  task,
+  householdTimezone,
+  onToggleDone,
+}: {
+  task: Task;
+  householdTimezone: string;
+  onToggleDone?: () => void;
+}) {
   const done = task.status === 'done';
+  const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
   return (
     <div className="flex items-stretch border-b-2 border-ink last:border-b-0">
-      <div className={`flex-1 px-[14px] py-[10px] text-[13px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}>
-        {task.title}
+      <div
+        className={`flex flex-1 items-center justify-between gap-2 px-[14px] py-[10px] text-[13px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}
+      >
+        <span>{task.title}</span>
+        {lateDays > 0 && <span className="shrink-0 text-xs font-extrabold text-danger">{lateDays}D</span>}
       </div>
       <button
         type="button"
