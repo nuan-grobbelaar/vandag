@@ -6,8 +6,8 @@
 
 export interface QueueEntry {
   id: string;
-  action: 'create' | 'update';
-  /** Only set for 'update' — the existing task's id. */
+  action: 'create' | 'update' | 'delete';
+  /** Only set for 'update'/'delete' — the existing task's id. */
   recordId?: string;
   data: Record<string, unknown>;
   queuedAt: number;

@@ -8,6 +8,8 @@ import { LoginPage } from './auth/LoginPage';
 import { DayView } from './views/DayView';
 import { AllTasksView } from './views/AllTasksView';
 import { InboxView } from './views/InboxView';
+import { TaskPage } from './views/TaskPage';
+import { NewTaskPage } from './views/NewTaskPage';
 import { DataProvider } from './data/DataContext';
 import { ToastProvider } from './data/ToastContext';
 import { WriteQueueProvider } from './data/WriteQueueContext';
@@ -44,6 +46,8 @@ const router = createBrowserRouter([
       { path: 'day/:memberId', element: <DayView /> },
       { path: 'day/:memberId/all', element: <AllTasksView /> },
       { path: 'inbox', element: <InboxView /> },
+      { path: 'task/new', element: <NewTaskPage /> },
+      { path: 'task/:taskId', element: <TaskPage /> },
     ],
   },
 ], {

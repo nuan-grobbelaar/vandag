@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import type { Task } from '../types';
 import { formatTaskTime, daysOverdue } from '../data/dayBucketing';
 import { usePendingWrites } from '../data/WriteQueueContext';
@@ -21,13 +22,19 @@ interface TaskRowProps {
 // Single task line — timed slot (checkbox, time, title). §2.6, wired to
 // mutations.toggleDone. See src/styles/index.css for the token reference.
 export function TaskRow({ task, householdTimezone, overdue, current, onToggleDone }: TaskRowProps) {
+  const navigate = useNavigate();
   const done = task.status === 'done';
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
   const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
 
   return (
-    <div className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}>
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => navigate(`/task/${task.id}`)}
+      className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}
+    >
       <div className={`w-[84px] shrink-0 border-r-2 border-ink px-[14px] py-[14px] font-mono text-base ${textClass}`}>
         {task.due ? formatTaskTime(task.due, householdTimezone) : ''}
       </div>
@@ -40,7 +47,10 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
       </div>
       <button
         type="button"
-        onClick={onToggleDone}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleDone?.();
+        }}
         aria-label={done ? 'Mark not done' : 'Mark done'}
         className="flex w-[54px] shrink-0 items-center justify-center"
       >
@@ -66,11 +76,17 @@ export function AnytimeRow({
   householdTimezone: string;
   onToggleDone?: () => void;
 }) {
+  const navigate = useNavigate();
   const done = task.status === 'done';
   const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
   return (
-    <div className="flex items-stretch border-b-2 border-ink last:border-b-0">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => navigate(`/task/${task.id}`)}
+      className="flex items-stretch border-b-2 border-ink last:border-b-0"
+    >
       <div
         className={`flex flex-1 items-center justify-between gap-2 px-[14px] py-[10px] text-[13px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}
       >
@@ -82,7 +98,10 @@ export function AnytimeRow({
       </div>
       <button
         type="button"
-        onClick={onToggleDone}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleDone?.();
+        }}
         aria-label={done ? 'Mark not done' : 'Mark done'}
         className="flex w-[40px] shrink-0 items-center justify-center border-l-2 border-ink"
       >
