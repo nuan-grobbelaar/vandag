@@ -3,6 +3,33 @@ import { membersCollection, tasksCollection } from '../pb';
 import { useAuth } from '../auth/AuthContext';
 import type { Member, Task } from '../types';
 
+// M5 read cache: last-synced members/tasks persisted to localStorage so a
+// cold reload with no connectivity shows *something* instead of the M3
+// "no data yet" placeholder. Dataset is tiny (§5.2), so localStorage is
+// plenty — no need for IndexedDB just for this half (that's reserved for
+// the write queue in mutations.ts, which needs to survive being closed
+// entirely, not just a single reload).
+const MEMBERS_CACHE_KEY = 'vandag_cache_members';
+const TASKS_CACHE_KEY = 'vandag_cache_tasks';
+
+function loadCache<T>(key: string): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCache<T>(key: string, value: T[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Safari private browsing, quota exceeded, etc. — cache is a nicety,
+    // not load-bearing, so just skip persisting this time.
+  }
+}
+
 /**
  * Single source of truth for the realtime members + tasks lists (§5.2).
  *
@@ -25,20 +52,27 @@ const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
-  const [members, setMembers] = useState<Member[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  // Hydrate from the last-synced cache immediately (M5) — App.tsx already
+  // gates rendering behind isAuthenticated/ready, so there's no risk of
+  // flashing another household's cached data before auth resolves.
+  const [members, setMembers] = useState<Member[]>(() => loadCache<Member>(MEMBERS_CACHE_KEY));
+  const [tasks, setTasks] = useState<Task[]>(() => loadCache<Task>(TASKS_CACHE_KEY));
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     // Subscriptions require auth (the rules reference @request.auth); don't
-    // fetch/subscribe until logged in, and reset on logout.
+    // fetch/subscribe until logged in, and reset on logout. Also clear the
+    // cache on logout — a different household could log in next on the same
+    // device, and shouldn't see the previous one's cached data even briefly.
     if (!isAuthenticated) {
       setMembers([]);
       setTasks([]);
       setLoadingMembers(true);
       setLoadingTasks(true);
+      saveCache(MEMBERS_CACHE_KEY, []);
+      saveCache(TASKS_CACHE_KEY, []);
       return;
     }
 
@@ -56,11 +90,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setMembers(memberList);
         setTasks(taskList);
         setOffline(false);
+        saveCache(MEMBERS_CACHE_KEY, memberList);
+        saveCache(TASKS_CACHE_KEY, taskList);
       } catch {
-        // No offline-first cache by design (§5.3) — surface it instead of
-        // hanging, but keep whatever was already loaded rather than
-        // clearing it (a dropped background resync shouldn't blank the
-        // screen if we already have last-synced data to show).
+        // §5.3, updated for M5: last-synced data still shows (from the
+        // cache-hydrated initial state, or whatever's already in memory) —
+        // this just flags it as possibly stale, it doesn't blank the screen.
         if (!cancelled) setOffline(true);
       }
     }

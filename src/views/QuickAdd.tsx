@@ -5,6 +5,7 @@ import { RRule, type Frequency } from 'rrule';
 import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
+import { useToast } from '../data/ToastContext';
 
 function describeError(err: ClientResponseError): string {
   const fieldErrors = Object.entries(err.response?.data ?? {}) as [string, { message?: string }][];
@@ -41,6 +42,7 @@ interface QuickAddProps {
 export function QuickAdd({ onClose }: QuickAddProps) {
   const { householdTimezone } = useAuth();
   const { members } = useMembers();
+  const { notify } = useToast();
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [assignee, setAssignee] = useState('');
@@ -134,7 +136,7 @@ export function QuickAdd({ onClose }: QuickAddProps) {
     setSubmitting(true);
     setError(null);
     try {
-      await createTask({
+      const result = await createTask({
         title: title.trim(),
         notes: notes.trim() || undefined,
         assignee: (rotation[0] ?? assignee) || null,
@@ -146,6 +148,10 @@ export function QuickAdd({ onClose }: QuickAddProps) {
         rotation: recurring && rotation.length > 0 ? rotation : null,
         source: 'manual',
       });
+      // M5: null means createTask queued it instead of throwing (offline) —
+      // there's no record yet to badge, so a plain confirmation stands in
+      // for the "will sync" indicator the other mutations show on a row.
+      if (result === null) notify('Will add once back online');
       onClose();
     } catch (err) {
       setError(err instanceof ClientResponseError ? describeError(err) : 'Could not add the task.');

@@ -1,19 +1,48 @@
 // createTask, assign/claim, toggleDone (§3.4 flows). Wired in M1.
 // Client never sends `household` on create — stamp.pb.js sets it server-side (§4.4).
 import { tasksCollection } from '../pb';
-import type { MemberId, NewTaskInput, TaskId } from '../types';
+import { enqueue } from './writeQueue';
+import { isNetworkFailure } from './networkError';
+import type { MemberId, NewTaskInput, Task, TaskId } from '../types';
 
-export async function createTask(input: NewTaskInput) {
-  return tasksCollection.create({ ...input, status: 'open' });
+// M5: a network failure specifically (see isNetworkFailure) gets queued
+// instead of thrown; any other failure still throws exactly as before M5,
+// so it keeps surfacing through the existing retry toast (ToastContext)
+// unchanged for every existing caller.
+
+/** Returns the saved Task, or null if it was queued for later instead (offline). */
+export async function createTask(input: NewTaskInput): Promise<Task | null> {
+  const data = { ...input, status: 'open' as const };
+  try {
+    return await tasksCollection.create(data);
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    await enqueue({ action: 'create', data });
+    return null;
+  }
 }
 
-export async function claim(taskId: TaskId, memberId: MemberId) {
-  return tasksCollection.update(taskId, { assignee: memberId });
+export async function claim(taskId: TaskId, memberId: MemberId): Promise<Task | null> {
+  const data = { assignee: memberId };
+  try {
+    return await tasksCollection.update(taskId, data);
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    await enqueue({ action: 'update', recordId: taskId, data });
+    return null;
+  }
 }
 
-export async function toggleDone(taskId: TaskId, done: boolean) {
-  return tasksCollection.update(taskId, {
+export async function toggleDone(taskId: TaskId, done: boolean): Promise<Task | null> {
+  const data = {
     status: done ? 'done' : 'open',
     done_at: done ? new Date().toISOString() : null,
-  });
+  };
+  try {
+    return await tasksCollection.update(taskId, data);
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    await enqueue({ action: 'update', recordId: taskId, data });
+    return null;
+  }
 }

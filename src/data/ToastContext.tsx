@@ -3,19 +3,28 @@ import { createContext, useCallback, useContext, useRef, useState, type ReactNod
 interface Toast {
   id: number;
   message: string;
-  retry: () => void;
+  /** Absent for a plain info toast (M5 queued-write confirmation) — no retry button, just dismiss. */
+  retry?: () => void;
 }
 
 interface ToastContextValue {
   /** Run a write; on failure, show a retry toast that re-runs the exact same call. */
   attempt: (fn: () => Promise<unknown>, message: string) => void;
+  /**
+   * Plain confirmation toast, no retry action (M5: "will add once back
+   * online" after a create gets queued). Auto-dismisses after a few
+   * seconds — nothing for the user to act on, unlike a failure.
+   */
+  notify: (message: string) => void;
 }
+
+const INFO_AUTO_DISMISS_MS = 4000;
 
 const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
-// Failed writes need connectivity to retry — no offline queue (§5.3). This
-// just surfaces the failure with a one-tap retry instead of failing silently,
-// which every mutation call site (toggleDone, claim) was doing before.
+// Failed writes need connectivity to retry — no offline queue for non-network
+// failures (§5.3); network failures specifically get queued instead (M5,
+// mutations.ts) and surface via `notify` here, not `attempt`.
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(0);
@@ -38,8 +47,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismiss],
   );
 
+  const notify = useCallback(
+    (message: string) => {
+      const id = nextId.current++;
+      setToasts((prev) => [...prev, { id, message }]);
+      setTimeout(() => dismiss(id), INFO_AUTO_DISMISS_MS);
+    },
+    [dismiss],
+  );
+
   return (
-    <ToastContext.Provider value={{ attempt }}>
+    <ToastContext.Provider value={{ attempt, notify }}>
       {children}
       {toasts.length > 0 && (
         <div className="fixed inset-x-0 bottom-[76px] z-40 mx-auto flex w-full max-w-md flex-col gap-2 px-[18px]">
@@ -50,13 +68,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             >
               <span className="text-[13px] font-bold text-ink">{t.message}</span>
               <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={t.retry}
-                  className="border-2 border-ink bg-ink px-2 py-1 text-[11px] font-extrabold uppercase text-accent"
-                >
-                  Retry
-                </button>
+                {t.retry && (
+                  <button
+                    type="button"
+                    onClick={t.retry}
+                    className="border-2 border-ink bg-ink px-2 py-1 text-[11px] font-extrabold uppercase text-accent"
+                  >
+                    Retry
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => dismiss(t.id)}

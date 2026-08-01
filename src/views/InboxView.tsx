@@ -2,6 +2,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
 import { claim } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
+import { usePendingWrites } from '../data/WriteQueueContext';
 import { formatTaskDueDateTime } from '../data/dayBucketing';
 
 // Unassigned pool — anyone can add, anyone can claim (§2.3, §2.4).
@@ -9,6 +10,7 @@ export function InboxView() {
   const { me, householdTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
   const { attempt } = useToast();
+  const pendingWrites = usePendingWrites();
 
   if ((loading && !offline) || !householdTimezone) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
@@ -30,6 +32,7 @@ export function InboxView() {
     <div className="mx-[18px] my-4 border-2 border-ink">
       {inbox.map((task) => {
         const due = formatTaskDueDateTime(task, householdTimezone);
+        const pending = pendingWrites.has(task.id);
         return (
           <div
             key={task.id}
@@ -39,14 +42,18 @@ export function InboxView() {
               <span className="text-[15px] font-bold text-ink">{task.title}</span>
               {due && <span className="font-mono text-xs text-ink/50">{due}</span>}
             </div>
-            <button
-              type="button"
-              disabled={!me}
-              onClick={() => me && attempt(() => claim(task.id, me.id), 'Could not claim task')}
-              className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
-            >
-              Claim
-            </button>
+            {pending ? (
+              <span className="text-xs font-extrabold text-ink/40">SYNC</span>
+            ) : (
+              <button
+                type="button"
+                disabled={!me}
+                onClick={() => me && attempt(() => claim(task.id, me.id), 'Could not claim task')}
+                className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
+              >
+                Claim
+              </button>
+            )}
           </div>
         );
       })}
