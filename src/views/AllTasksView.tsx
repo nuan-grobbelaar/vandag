@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
 import { toggleDone } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
+import { usePendingWrites } from '../data/WriteQueueContext';
 import { formatTaskTime } from '../data/dayBucketing';
 import type { Task } from '../types';
 
@@ -16,12 +17,14 @@ export function AllTasksView() {
   const { householdTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
   const { attempt } = useToast();
+  const pendingWrites = usePendingWrites();
 
   if ((loading && !offline) || !householdTimezone || !memberId) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
-  // No offline-first cache by design (§5.3).
+  // Last-synced data (M5 read cache) still shows here even when offline —
+  // this only fires on a genuinely cold, never-cached start.
   if (offline && tasks.length === 0) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Offline — no data to show yet.</div>;
   }
@@ -76,6 +79,7 @@ export function AllTasksView() {
             {group.tasks.map((task) => {
               const time = task.due && !task.all_day ? formatTaskTime(task.due, householdTimezone) : '';
               const done = task.status === 'done';
+              const pending = pendingWrites.has(task.id);
               return (
                 <div
                   key={task.id}
@@ -85,7 +89,12 @@ export function AllTasksView() {
                     <span className={`text-[15px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}>
                       {task.title}
                     </span>
-                    {time && <span className="font-mono text-xs text-ink/50">{time}</span>}
+                    {(time || pending) && (
+                      <span className="flex items-center gap-2">
+                        {time && <span className="font-mono text-xs text-ink/50">{time}</span>}
+                        {pending && <span className="text-xs font-extrabold text-ink/40">SYNC</span>}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"

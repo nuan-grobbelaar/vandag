@@ -1,5 +1,11 @@
 import type { Task } from '../types';
 import { formatTaskTime, daysOverdue } from '../data/dayBucketing';
+import { usePendingWrites } from '../data/WriteQueueContext';
+
+/** M5: small muted badge for a task with a queued-but-not-synced write. */
+function SyncBadge() {
+  return <span className="shrink-0 text-xs font-extrabold text-ink/40">SYNC</span>;
+}
 
 interface TaskRowProps {
   task: Task;
@@ -18,6 +24,7 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
   const done = task.status === 'done';
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
   const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
+  const pending = usePendingWrites().has(task.id);
 
   return (
     <div className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}>
@@ -26,7 +33,10 @@ export function TaskRow({ task, householdTimezone, overdue, current, onToggleDon
       </div>
       <div className={`flex flex-1 items-center justify-between gap-2 border-r-2 border-ink px-[14px] py-[14px] text-[15px] font-bold ${textClass}`}>
         <span>{task.title}</span>
-        {lateDays > 0 && <span className="shrink-0 text-xs font-extrabold text-danger">{lateDays}D</span>}
+        <span className="flex shrink-0 gap-2">
+          {pending && <SyncBadge />}
+          {lateDays > 0 && <span className="text-xs font-extrabold text-danger">{lateDays}D</span>}
+        </span>
       </div>
       <button
         type="button"
@@ -58,13 +68,17 @@ export function AnytimeRow({
 }) {
   const done = task.status === 'done';
   const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
+  const pending = usePendingWrites().has(task.id);
   return (
     <div className="flex items-stretch border-b-2 border-ink last:border-b-0">
       <div
         className={`flex flex-1 items-center justify-between gap-2 px-[14px] py-[10px] text-[13px] font-bold ${done ? 'text-ink/30 line-through' : 'text-ink'}`}
       >
         <span>{task.title}</span>
-        {lateDays > 0 && <span className="shrink-0 text-xs font-extrabold text-danger">{lateDays}D</span>}
+        <span className="flex shrink-0 gap-2">
+          {pending && <SyncBadge />}
+          {lateDays > 0 && <span className="text-xs font-extrabold text-danger">{lateDays}D</span>}
+        </span>
       </div>
       <button
         type="button"

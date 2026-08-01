@@ -10,6 +10,7 @@ import { AllTasksView } from './views/AllTasksView';
 import { InboxView } from './views/InboxView';
 import { DataProvider } from './data/DataContext';
 import { ToastProvider } from './data/ToastContext';
+import { WriteQueueProvider } from './data/WriteQueueContext';
 import { useMembers } from './data/useMembers';
 import { disableZoom } from './pwa/disableZoom';
 import { registerServiceWorker } from './pwa/registerServiceWorker';
@@ -55,9 +56,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AuthProvider>
       <DataProvider>
-        <ToastProvider>
-          <RouterProvider router={router} />
-        </ToastProvider>
+        <WriteQueueProvider>
+          <ToastProvider>
+            <RouterProvider router={router} />
+          </ToastProvider>
+        </WriteQueueProvider>
       </DataProvider>
     </AuthProvider>
   </StrictMode>,
