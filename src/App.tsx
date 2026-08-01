@@ -1,20 +1,22 @@
-import { useState } from 'react';
-import { Link, Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { useMembers } from './data/useMembers';
 import { AvatarSwitcher } from './views/AvatarSwitcher';
-import { QuickAdd } from './views/QuickAdd';
 import { KioskCycler } from './kiosk/KioskCycler';
 
 // Neo-brutalist shell (see src/styles/index.css for the token reference).
 // Title bar + tabs are persistent chrome; the route content is just rows.
 export function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { isAuthenticated, ready, isKiosk } = useAuth();
   const { members } = useMembers();
   const dayMatch = useMatch('/day/:memberId');
   const allMatch = useMatch('/day/:memberId/all');
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const newTaskMatch = useMatch('/task/new');
+  // Also matches "/task/new" (":taskId" is a wildcard) — always check
+  // newTaskMatch first wherever the two might disagree (see `title` below).
+  const taskMatch = useMatch('/task/:taskId');
 
   const today = new Date().toLocaleDateString('en-GB', {
     weekday: 'short',
@@ -28,7 +30,15 @@ export function App() {
   const memberId = dayMatch?.params.memberId ?? allMatch?.params.memberId;
   const activeMember = memberId ? members.find((m) => m.id === memberId) : undefined;
   const memberName = (activeMember?.name ?? '').toUpperCase();
-  const title = allMatch ? `${memberName}'S TASKS` : dayMatch ? `${memberName}'S DAY` : 'INBOX';
+  const title = newTaskMatch
+    ? 'NEW TASK'
+    : taskMatch
+      ? 'TASK'
+      : allMatch
+        ? `${memberName}'S TASKS`
+        : dayMatch
+          ? `${memberName}'S DAY`
+          : 'INBOX';
 
   return (
     <div className="flex min-h-dvh justify-center bg-canvas sm:py-10">
@@ -41,7 +51,15 @@ export function App() {
             {/* Always two lines here, even on /inbox — an invisible placeholder
                 keeps the header the same height everywhere instead of growing
                 only on day views. */}
-            {memberId ? (
+            {taskMatch ? (
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                className="text-[11px] font-extrabold uppercase tracking-wide text-ink underline"
+              >
+                ← Back
+              </button>
+            ) : memberId ? (
               <Link
                 to={allMatch ? `/day/${memberId}` : `/day/${memberId}/all`}
                 className="text-[11px] font-extrabold uppercase tracking-wide text-ink underline"
@@ -60,17 +78,11 @@ export function App() {
           <Outlet />
         </main>
         <footer className="border-t-2 border-ink bg-ink py-4 text-center">
-          <button
-            type="button"
-            onClick={() => setQuickAddOpen(true)}
-            className="text-[15px] font-extrabold uppercase tracking-wide text-accent"
-          >
+          <Link to="/task/new" className="text-[15px] font-extrabold uppercase tracking-wide text-accent">
             [ + Quick add ]
-          </button>
+          </Link>
         </footer>
       </div>
-
-      {quickAddOpen && <QuickAdd onClose={() => setQuickAddOpen(false)} />}
     </div>
   );
 }

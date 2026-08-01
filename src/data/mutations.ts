@@ -5,6 +5,11 @@ import { enqueue } from './writeQueue';
 import { isNetworkFailure } from './networkError';
 import type { MemberId, NewTaskInput, Task, TaskId } from '../types';
 
+/** Fields editable from the task detail page. */
+export type TaskEditInput = Partial<
+  Pick<Task, 'title' | 'notes' | 'assignee' | 'due' | 'all_day'>
+>;
+
 // M5: a network failure specifically (see isNetworkFailure) gets queued
 // instead of thrown; any other failure still throws exactly as before M5,
 // so it keeps surfacing through the existing retry toast (ToastContext)
@@ -44,5 +49,28 @@ export async function toggleDone(taskId: TaskId, done: boolean): Promise<Task | 
     if (!isNetworkFailure(err)) throw err;
     await enqueue({ action: 'update', recordId: taskId, data });
     return null;
+  }
+}
+
+/** Returns the saved Task, or null if it was queued for later instead (offline). */
+export async function updateTask(taskId: TaskId, input: TaskEditInput): Promise<Task | null> {
+  try {
+    return await tasksCollection.update(taskId, input);
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    await enqueue({ action: 'update', recordId: taskId, data: input });
+    return null;
+  }
+}
+
+/** Returns true if deleted immediately, false if queued for later instead (offline). */
+export async function deleteTask(taskId: TaskId): Promise<boolean> {
+  try {
+    await tasksCollection.delete(taskId);
+    return true;
+  } catch (err) {
+    if (!isNetworkFailure(err)) throw err;
+    await enqueue({ action: 'delete', recordId: taskId, data: {} });
+    return false;
   }
 }

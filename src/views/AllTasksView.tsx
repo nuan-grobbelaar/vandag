@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { formatInTimeZone } from 'date-fns-tz';
 import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
@@ -13,6 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Everything assigned to one member — past and future, not just today.
 // Reached via the "All tasks" link in the day header.
 export function AllTasksView() {
+  const navigate = useNavigate();
   const { memberId } = useParams<{ memberId: string }>();
   const { householdTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
@@ -83,6 +84,9 @@ export function AllTasksView() {
               return (
                 <div
                   key={task.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(`/task/${task.id}`)}
                   className="flex items-center justify-between border-b-2 border-ink px-[14px] py-[14px] last:border-b-0"
                 >
                   <div className="flex flex-col gap-0.5">
@@ -98,7 +102,10 @@ export function AllTasksView() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => attempt(() => toggleDone(task.id, !done), 'Could not update task')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      attempt(() => toggleDone(task.id, !done), 'Could not update task');
+                    }}
                     aria-label={done ? 'Mark not done' : 'Mark done'}
                     className="flex w-[28px] shrink-0 items-center justify-center"
                   >

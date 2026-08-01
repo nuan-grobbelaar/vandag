@@ -58,6 +58,8 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
         try {
           if (entry.action === 'create') {
             await tasksCollection.create(entry.data);
+          } else if (entry.action === 'delete') {
+            await tasksCollection.delete(entry.recordId!);
           } else {
             await tasksCollection.update(entry.recordId!, entry.data);
           }
