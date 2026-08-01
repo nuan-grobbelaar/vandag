@@ -25,8 +25,29 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+const KIOSK_STORAGE_KEY = 'vandag_kiosk';
+
+/**
+ * Installing a PWA to the home screen launches it via the manifest's fixed
+ * `start_url` on relaunch, NOT whatever URL was open at install time — so a
+ * bare `?kiosk=1` query param never survives past the very first install
+ * (confirmed: this is exactly why kiosk mode stopped working after adding
+ * the app to an iPhone's home screen). Persist the decision in localStorage
+ * the first time the param is seen, in the SAME browser session used to
+ * install, so the installed icon's bare-URL launches still read it back.
+ * `?kiosk=0` is an explicit escape hatch to turn it back off on that device.
+ */
 function detectKiosk(): boolean {
-  return new URLSearchParams(window.location.search).get('kiosk') === '1';
+  const param = new URLSearchParams(window.location.search).get('kiosk');
+  if (param === '1') {
+    localStorage.setItem(KIOSK_STORAGE_KEY, '1');
+    return true;
+  }
+  if (param === '0') {
+    localStorage.removeItem(KIOSK_STORAGE_KEY);
+    return false;
+  }
+  return localStorage.getItem(KIOSK_STORAGE_KEY) === '1';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

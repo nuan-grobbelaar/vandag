@@ -28,7 +28,7 @@ Two surfaces from one codebase:
 ### Non-goals (v1)
 - Mailbox / email scanning (explicitly dropped).
 - **Signup / invite flow and a signup UI.** Multi-tenancy itself is *in scope* (see below) — but households, users, and members are created by hand in the PocketBase Admin UI for now. A self-serve signup/invite flow is a later phase.
-- Offline *writes* / conflict resolution. Home wifi assumed reliable; see §5.3.
+- Offline *writes* / conflict resolution in v1 — deferred to M5, see §6 + §5.3.
 - Push notifications in v1 — deferred to M4, see §6 + §5.4.
 - Native apps. PWA only.
 
@@ -264,8 +264,8 @@ The wall tablet isn't one person. Two options — **decision: (a) for v1** `[?]`
 ### 5.2 Realtime & the store
 `useTasks` subscribes to the `tasks` collection on mount (`pb.collection('tasks').subscribe('*', …)`) and maintains an in-memory array reconciled on `create`/`update`/`delete` events, seeded by one initial `getFullList()`. Selectors derive per-member and inbox views. Same pattern for `useMembers`. Rationale: dataset is tiny (tens–hundreds of rows), so hold it all client-side and filter in memory rather than per-view queries. Reconnect: PocketBase SDK auto-reconnects; on reconnect, re-run `getFullList()` to heal any missed events.
 
-### 5.3 Offline behaviour (reads only, v1)
-Workbox precaches the app shell (HTML/JS/CSS/icons). Data is **not** offline-first: on cold start with no network, show last-known data if the SDK cache has it, else an offline placeholder. **Writes require connectivity** — if a mutation fails, surface a retry toast; do not silently queue. An IndexedDB write-queue is explicitly deferred (iOS Safari lacks Background Sync, so it'd need foreground-retry plumbing for marginal benefit at home). Note this limitation in the UI copy for failed writes.
+### 5.3 Offline behaviour (v1: reads only via retry toast; M5: real read cache + write queue)
+Workbox precaches the app shell (HTML/JS/CSS/icons). Through M3, data is **not** offline-first: on cold start with no network, show an offline placeholder (no persisted last-known data yet — that's M5). **Writes require connectivity** — if a mutation fails, surface a retry toast; do not silently queue. An IndexedDB write-queue was deferred for v1 (iOS Safari lacks Background Sync, so it needs foreground-retry plumbing, not true background sync) but is now planned for M5 once real usage showed the retry-toast-only approach isn't enough — see M5 in §6 for scope (localStorage read cache + IndexedDB write queue, foreground-retry only, last-write-wins).
 
 ### 5.4 Push notifications (deferred to M4 — design only)
 The constraint: PocketBase's JS VM can't run the Node `web-push` library, so VAPID signing can't happen inside a hook. Split it: a tiny **Node push sidecar** (agent-authored, in `push-sidecar/` in the repo) owns the VAPID keys and `web-push`; a hook `push.pb.js` fires on assignment and makes an HTTP call to the sidecar with the assignee + payload. The owner deploys both (sidecar as a small container alongside PocketBase; hook into `pb_hooks/`). Client side (M4): register a push subscription in the SW, persist it (a `push_subs` collection keyed by member), handle `push` events to notify the assignee. **v1 relies on realtime + the always-on tablet instead.** Leave a `pwa/push.ts` seam but don't wire it until M4.
@@ -320,6 +320,15 @@ Phased so each milestone is independently demoable. Acceptance criteria are the 
 - `push-sidecar/` (Node + `web-push`) and `pb_hooks/push.pb.js` that calls it on assignment (§5.4).
 - `pwa/push.ts` subscription + SW `push` handler; persist subscription in a `push_subs` collection.
 - *Accept:* assignee receives a notification when a task is assigned to them while backgrounded, end-to-end through the deployed sidecar + hook.
+
+**M5 — Offline reads + writes (later)**
+
+Reverses §5.3's original "no offline-first, no write queue" stance — that was the right default for v1, but real usage (phone data off, spotty wifi) showed it's worth building. Read caching and write queueing are separable; land read caching first.
+
+- **Read cache:** on every successful `members`/`tasks` fetch, persist the list to `localStorage` (dataset is tiny per §5.2 — no need for IndexedDB just for this). On load, hydrate initial state from that cache immediately, then reconcile with a live fetch/realtime as usual. Turns the current "offline placeholder" (M3) into "last-synced data" for the common case where a device *has* loaded data before.
+- **Write queue:** an IndexedDB-backed queue for failed mutations (`createTask`, `claim`, `toggleDone`) — persist the intended write, retry automatically on reconnect (`online` event / visibilitychange), surface queued-but-not-yet-synced state in the UI rather than just the current retry toast (M3). Needs to actually solve what §5.3 flagged as the reason this was deferred: iOS Safari has no Background Sync API, so retry has to be foreground-only (on app open/reconnect), not a true background sync — set that expectation up front rather than silently promising more than it delivers.
+- Conflict handling: last-write-wins is fine at this scale (small household, low write concurrency) — no operational-transform/CRDT complexity needed.
+- *Accept:* turning off phone data, reopening the app, still shows the last-synced day view; marking a task done while offline queues it, shows a "will sync" state, and actually syncs once connectivity returns without user action.
 
 ### Dev loop (for the agent)
 - Install: `npm install`. Run: `npm run dev` (Vite dev server). Build: `npm run build`. Preview built PWA: `npm run preview`.

@@ -1,17 +1,19 @@
 import { useState } from 'react';
-import { Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { useMembers } from './data/useMembers';
 import { AvatarSwitcher } from './views/AvatarSwitcher';
 import { QuickAdd } from './views/QuickAdd';
+import { KioskCycler } from './kiosk/KioskCycler';
 
 // Neo-brutalist shell (see src/styles/index.css for the token reference).
 // Title bar + tabs are persistent chrome; the route content is just rows.
 export function App() {
   const location = useLocation();
-  const { isAuthenticated, ready } = useAuth();
+  const { isAuthenticated, ready, isKiosk } = useAuth();
   const { members } = useMembers();
   const dayMatch = useMatch('/day/:memberId');
+  const allMatch = useMatch('/day/:memberId/all');
   const [quickAddOpen, setQuickAddOpen] = useState(false);
 
   const today = new Date().toLocaleDateString('en-GB', {
@@ -23,15 +25,35 @@ export function App() {
   if (!ready) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
 
-  const activeMember = dayMatch ? members.find((m) => m.id === dayMatch.params.memberId) : undefined;
-  const title = dayMatch ? `${(activeMember?.name ?? '').toUpperCase()}'S DAY` : 'INBOX';
+  const memberId = dayMatch?.params.memberId ?? allMatch?.params.memberId;
+  const activeMember = memberId ? members.find((m) => m.id === memberId) : undefined;
+  const memberName = (activeMember?.name ?? '').toUpperCase();
+  const title = allMatch ? `${memberName}'S TASKS` : dayMatch ? `${memberName}'S DAY` : 'INBOX';
 
   return (
     <div className="flex min-h-dvh justify-center bg-canvas sm:py-10">
+      {isKiosk && <KioskCycler />}
       <div className="flex w-full max-w-md flex-col bg-paper sm:border-[3px] sm:border-ink sm:shadow-hard">
-        <header className="flex items-baseline justify-between border-b-2 border-ink px-[18px] py-4">
+        <header className="flex items-start justify-between border-b-2 border-ink px-[18px] py-4">
           <h1 className="text-2xl font-extrabold uppercase tracking-tight">{title}</h1>
-          <span className="text-xs font-extrabold uppercase text-ink/40">{today}</span>
+          <div className="flex flex-col items-end gap-1">
+            <span className="text-xs font-extrabold uppercase text-ink/40">{today}</span>
+            {/* Always two lines here, even on /inbox — an invisible placeholder
+                keeps the header the same height everywhere instead of growing
+                only on day views. */}
+            {memberId ? (
+              <Link
+                to={allMatch ? `/day/${memberId}` : `/day/${memberId}/all`}
+                className="text-[11px] font-extrabold uppercase tracking-wide text-ink underline"
+              >
+                {allMatch ? '← Today' : 'All tasks →'}
+              </Link>
+            ) : (
+              <span className="invisible text-[11px] font-extrabold uppercase tracking-wide" aria-hidden="true">
+                All tasks →
+              </span>
+            )}
+          </div>
         </header>
         <AvatarSwitcher />
         <main className="flex-1">

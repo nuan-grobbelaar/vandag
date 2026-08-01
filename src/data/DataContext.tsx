@@ -17,6 +17,8 @@ interface DataContextValue {
   tasks: Task[];
   loadingMembers: boolean;
   loadingTasks: boolean;
+  /** The last resync attempt failed (e.g. no connectivity) — data shown may be stale/empty (§5.3). */
+  offline: boolean;
 }
 
 const DataContext = createContext<DataContextValue | undefined>(undefined);
@@ -27,6 +29,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [loadingTasks, setLoadingTasks] = useState(true);
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     // Subscriptions require auth (the rules reference @request.auth); don't
@@ -44,25 +47,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let unsubTasks: (() => void) | undefined;
 
     async function resync() {
-      const [memberList, taskList] = await Promise.all([
-        membersCollection.getFullList({ sort: 'sort' }),
-        tasksCollection.getFullList(),
-      ]);
-      if (cancelled) return;
-      setMembers(memberList);
-      setTasks(taskList);
+      try {
+        const [memberList, taskList] = await Promise.all([
+          membersCollection.getFullList({ sort: 'sort' }),
+          tasksCollection.getFullList(),
+        ]);
+        if (cancelled) return;
+        setMembers(memberList);
+        setTasks(taskList);
+        setOffline(false);
+      } catch {
+        // No offline-first cache by design (§5.3) — surface it instead of
+        // hanging, but keep whatever was already loaded rather than
+        // clearing it (a dropped background resync shouldn't blank the
+        // screen if we already have last-synced data to show).
+        if (!cancelled) setOffline(true);
+      }
     }
 
     async function start() {
+      // resync() never throws — even if the very first fetch fails (cold
+      // start offline), loading still clears and, critically, the realtime
+      // subscriptions below still get established so updates work as soon
+      // as connectivity returns (previously a failed first fetch skipped
+      // subscribing entirely, silently killing realtime for the session).
       await resync();
       if (cancelled) return;
       setLoadingMembers(false);
       setLoadingTasks(false);
 
       unsubMembers = await membersCollection.subscribe('*', (e) => {
+        setOffline(false);
         setMembers((prev) => reconcile(prev, e.action, e.record).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0)));
       });
       unsubTasks = await tasksCollection.subscribe('*', (e) => {
+        setOffline(false);
         setTasks((prev) => reconcile(prev, e.action, e.record));
       });
     }
@@ -85,7 +104,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [isAuthenticated]);
 
   return (
-    <DataContext.Provider value={{ members, tasks, loadingMembers, loadingTasks }}>
+    <DataContext.Provider value={{ members, tasks, loadingMembers, loadingTasks, offline }}>
       {children}
     </DataContext.Provider>
   );
