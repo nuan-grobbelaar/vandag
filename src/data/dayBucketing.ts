@@ -13,23 +13,43 @@ export interface DayBuckets {
  * device's — a phone abroad must still show the household's day correctly
  * (design doc §6 constraints). Backlog tasks (`due == null`) are hidden
  * from day views until they have a due date (§6 open questions default).
+ *
+ * An incomplete task from an earlier day rolls forward onto today (and every
+ * day after, still showing its original due date/time) until it's done —
+ * no midnight job moving due dates around, just this filter. A done task
+ * only shows on its actual due day, same as before.
  */
 export function bucketTasksForDay(tasks: Task[], memberId: string, householdTimezone: string): DayBuckets {
   const todayKey = formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd');
 
-  const todaysTasks = tasks.filter((t) => {
+  const relevantTasks = tasks.filter((t) => {
     if (t.assignee !== memberId) return false;
     if (!t.due) return false;
-    return formatInTimeZone(new Date(t.due), householdTimezone, 'yyyy-MM-dd') === todayKey;
+    const dueKey = formatInTimeZone(new Date(t.due), householdTimezone, 'yyyy-MM-dd');
+    if (dueKey === todayKey) return true;
+    return dueKey < todayKey && t.status === 'open';
   });
 
-  const timed = todaysTasks
+  const timed = relevantTasks
     .filter((t) => !t.all_day)
     .sort((a, b) => new Date(a.due!).getTime() - new Date(b.due!).getTime());
 
-  const anytime = todaysTasks.filter((t) => t.all_day);
+  const anytime = relevantTasks.filter((t) => t.all_day);
 
   return { timed, anytime };
+}
+
+/**
+ * Whole household-calendar days between a task's due day and today — 0 if
+ * due today or in the future. Used to badge tasks that rolled over from an
+ * earlier day (e.g. "3D"), separate from the same-day coral overdue text.
+ */
+export function daysOverdue(due: string, householdTimezone: string): number {
+  const todayKey = formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd');
+  const dueKey = formatInTimeZone(new Date(due), householdTimezone, 'yyyy-MM-dd');
+  if (dueKey >= todayKey) return 0;
+  const msPerDay = 24 * 60 * 60 * 1000;
+  return Math.round((Date.parse(`${todayKey}T00:00:00Z`) - Date.parse(`${dueKey}T00:00:00Z`)) / msPerDay);
 }
 
 /** Format a task's `due` in the household's timezone, e.g. "08:00". */
