@@ -25,6 +25,8 @@ const (
 	QAFieldFor
 	QAFieldWhen
 	QAFieldAt
+	// QAFieldNotes is only in the tab order of the Edit screen (QuickAdd.withNotes).
+	QAFieldNotes
 )
 
 // The indices of the `when` chips.
@@ -76,6 +78,8 @@ type QuickAdd struct {
 	date      string // the date chip's yyyy-MM-dd
 	field     QAField
 	atSeen    bool // the time was left or submitted: show it red if invalid
+	withNotes bool // Edit screen: `notes` is the last stop of the tab order
+	labelW    int  // width of the label column; 0 = qaLabelW
 	msg       string
 	width     int
 }
@@ -301,6 +305,9 @@ func (q QuickAdd) fields() []QAField {
 	if q.timeUsed() {
 		fs = append(fs, QAFieldAt)
 	}
+	if q.withNotes {
+		fs = append(fs, QAFieldNotes)
+	}
 	return fs
 }
 
@@ -377,12 +384,20 @@ func (q QuickAdd) Height(w int, compact bool) int {
 	return q.bodyRows(w) + 2
 }
 
+// lw is the label column's width.
+func (q QuickAdd) lw() int {
+	if q.labelW > 0 {
+		return q.labelW
+	}
+	return qaLabelW
+}
+
 func (q QuickAdd) rowLabel(f QAField, text string) string {
 	st := q.th.Muted
 	if q.field == f {
 		st = q.th.Accented
 	}
-	return st.Render(text) + strings.Repeat(" ", max(qaLabelW-len(text), 1))
+	return st.Render(text) + strings.Repeat(" ", max(q.lw()-len(text), 1))
 }
 
 func (q QuickAdd) titleLine() string {
@@ -391,13 +406,19 @@ func (q QuickAdd) titleLine() string {
 	return " " + q.th.Accented.Render(">") + " " + t.View()
 }
 
-func (q QuickAdd) forLine() string {
-	return " " + q.rowLabel(QAFieldFor, "for") + q.forRow.View(q.th, q.field == QAFieldFor)
+func (q QuickAdd) forLine() string { return q.forLineWith(" ") }
+
+// forLineWith is the `for` row after lead (the Edit screen puts its `>` focus
+// marker there).
+func (q QuickAdd) forLineWith(lead string) string {
+	return lead + q.rowLabel(QAFieldFor, "for") + q.forRow.View(q.th, q.field == QAFieldFor)
 }
 
-func (q QuickAdd) whenText() string {
+func (q QuickAdd) whenText() string { return q.whenTextWith(" ") }
+
+func (q QuickAdd) whenTextWith(lead string) string {
 	focused := q.field == QAFieldWhen
-	s := " " + q.rowLabel(QAFieldWhen, "when") + q.whenRow.View(q.th, focused)
+	s := lead + q.rowLabel(QAFieldWhen, "when") + q.whenRow.View(q.th, focused)
 	if focused && q.whenRow.Cursor() == whenDate {
 		s += q.th.Muted.Render(" +/- day  [/] week")
 	}

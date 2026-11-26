@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"vandag/tui/internal/authstore"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
 )
@@ -462,5 +464,49 @@ func TestDemoModeNeedsNoServerOrStore(t *testing.T) {
 	}
 	if d2, _ := got.Load(context.Background()); len(domain.InboxTasks(d2.Tasks)) != len(domain.InboxTasks(d.Tasks))-1 {
 		t.Fatal("demo claim did not survive a reload")
+	}
+}
+
+// The last-seen stamp is kept per server and user in its own file, apart
+// from auth.json, and --demo keeps it in memory only.
+func TestSeenStoreWiring(t *testing.T) {
+	t.Setenv("VANDAG_SERVER", "")
+	srv := refreshAPI(t, 200, linkedMembers)
+	path := filepath.Join(t.TempDir(), "vandag", "seen.json")
+	var started *ui.Config
+	var errOut bytes.Buffer
+	code := runTUIWith([]string{"--server", srv.URL}, &errOut, tuiDeps{
+		store: newMemStore(srv.URL, "OLD"), newClient: pbapi.New, seenPath: path,
+		start: func(cfg ui.Config) error { started = &cfg; return nil },
+	})
+	if code != 0 || started == nil || started.Seen == nil {
+		t.Fatalf("code=%d stderr=%q seen=%v", code, errOut.String(), started != nil && started.Seen != nil)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the state file must not be created before anything is seen")
+	}
+	if err := started.Seen.SetLastSeen(1234); err != nil {
+		t.Fatal(err)
+	}
+	// it is the (server, user u1) scope of that very file
+	if ms, _ := seenstore.New(path, srv.URL, "u1").LastSeen(); ms != 1234 {
+		t.Errorf("stored under the wrong scope: %d", ms)
+	}
+	if ms, _ := seenstore.New(path, srv.URL, "u2").LastSeen(); ms != 0 {
+		t.Errorf("another user shares it: %d", ms)
+	}
+	if filepath.Base(path) == "auth.json" {
+		t.Fatal("must not be the auth file")
+	}
+	if p, err := seenstore.DefaultPath(); err != nil || filepath.Base(p) != "seen.json" {
+		t.Errorf("default path %q %v", p, err)
+	}
+
+	var demoCfg ui.Config
+	if code := runTUIWith([]string{"--demo"}, &errOut, tuiDeps{start: func(cfg ui.Config) error { demoCfg = cfg; return nil }, seenPath: path}); code != 0 {
+		t.Fatal(code)
+	}
+	if demoCfg.Seen != nil {
+		t.Error("--demo must keep last-seen in memory only")
 	}
 }

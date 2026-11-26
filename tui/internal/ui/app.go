@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -22,7 +25,9 @@ import (
 	"vandag/tui/internal/ui/widgets"
 )
 
-// Screen identifies the active screen (§3). Only Today exists so far.
+// Screen identifies the active screen (§3). ScreenAllTasks is a mode of a
+// member's tab (A toggles it), not a pushed screen: Help, Updates, Task and
+// Edit are pushed on top of Today or All tasks and esc pops back.
 type Screen int
 
 const (
@@ -76,6 +81,8 @@ type Writer interface {
 	// returns the saved record. The client never sends household or
 	// created_by; the server stamps them.
 	CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error)
+	// DeleteTask removes a task.
+	DeleteTask(ctx context.Context, id string) error
 }
 
 // APIWriter is the Writer that talks to PocketBase through pbapi.
@@ -96,9 +103,21 @@ func (w APIWriter) CreateTask(ctx context.Context, payload map[string]any) (doma
 	return w.C.CreateTask(ctx, payload)
 }
 
+// DeleteTask implements Writer.
+func (w APIWriter) DeleteTask(ctx context.Context, id string) error {
+	return w.C.DeleteTask(ctx, id)
+}
+
 // writeTimeout bounds one write. Until the offline queue exists (step 8) a
 // timeout is reported like any other network failure.
 const writeTimeout = 20 * time.Second
+
+// SeenStore remembers when the Updates screen was last left (UpdatesContext's
+// localStorage key). Times are milliseconds since the epoch; 0 = never.
+type SeenStore interface {
+	LastSeen() (int64, error)
+	SetLastSeen(ms int64) error
+}
 
 // Config is everything New needs. Now, Load and Write are injected for tests.
 type Config struct {
@@ -107,6 +126,9 @@ type Config struct {
 	Write Writer           // nil = read-only: changes are refused with a message
 	Now   func() time.Time // default time.Now
 	Theme *style.Theme     // default style.Dark()
+	// Seen persists lastSeen across runs. nil keeps it in memory only (the
+	// --demo mode, and tests that do not care).
+	Seen SeenStore
 }
 
 // Messages (§3).
@@ -126,6 +148,20 @@ type (
 	createFailedMsg struct {
 		tmpID domain.TaskID
 		err   error
+	}
+	// taskDeletedMsg says the server deleted the task.
+	taskDeletedMsg struct{ id domain.TaskID }
+	// deleteFailedMsg says a delete failed; task goes back at index.
+	deleteFailedMsg struct {
+		task  domain.Task
+		index int
+		err   error
+	}
+	// editorFinishedMsg is what tea.ExecProcess returns once $EDITOR has
+	// exited: path is the temp file holding the notes (§3).
+	editorFinishedMsg struct {
+		path string
+		err  error
 	}
 	// writeFailedMsg says a write failed; before is the task to restore.
 	writeFailedMsg struct {
@@ -168,6 +204,24 @@ type Model struct {
 	creating map[domain.TaskID]bool
 	tmpSeq   int
 
+	// deleting is the set of task ids whose DELETE has not settled. Each also
+	// has an inflight entry. A reload leaves them out (the server still has
+	// them), and a failure puts the task back. Copied on change.
+	deleting map[domain.TaskID]bool
+
+	// The Task and Edit screens (§5.6) show taskID; history says where esc
+	// goes back to.
+	taskID domain.TaskID
+	task   screens.TaskScreen
+	edit   screens.EditScreen
+
+	// Updates (§5.5): newSince is UpdatesContext.newTasks, recomputed by every
+	// sync (so on every load and every write result); lastSeen is only
+	// stamped when the Updates screen is left with esc.
+	newSince []domain.Task
+	lastSeen int64 // ms since the epoch
+	updates  screens.Updates
+
 	keys   keymap.Map
 	help   help.Model
 	now    time.Time
@@ -195,7 +249,14 @@ func New(cfg Config) Model {
 	h.Styles.FullKey = th.Key
 	h.Styles.FullDesc = th.Muted
 	h.Styles.FullSeparator = th.Muted
+	var lastSeen int64
+	if cfg.Seen != nil {
+		if ms, err := cfg.Seen.LastSeen(); err == nil { // a corrupt file reads as "never looked"
+			lastSeen = ms
+		}
+	}
 	return Model{
+		lastSeen: lastSeen,
 		cfg:      cfg,
 		screen:   ScreenToday,
 		me:       cfg.Me,
@@ -203,6 +264,8 @@ func New(cfg Config) Model {
 		keys:     keymap.Default(3),
 		inflight: map[domain.TaskID]map[string]any{},
 		creating: map[domain.TaskID]bool{},
+		deleting: map[domain.TaskID]bool{},
+		task:     screens.NewTaskScreen(),
 		help:     h,
 		now:      cfg.Now(),
 	}
@@ -240,13 +303,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.sync(), nil
 
 	case tasksLoadedMsg:
+		// Server text is untrusted: strip terminal control sequences once,
+		// here, so no screen ever draws one.
 		old := m.tasks
-		m.members, m.household = msg.Members, msg.Household
-		m.tasks = append([]domain.Task(nil), msg.Tasks...)
+		m.members, m.household = domain.SanitizeMembers(msg.Members), domain.SanitizeHousehold(msg.Household)
+		m.tasks = domain.SanitizeTasks(msg.Tasks)
 		for _, t := range old { // a create that has not settled stays visible, once
 			if m.creating[t.ID] && !hasTask(m.tasks, t.ID) {
 				m.tasks = append(m.tasks, t)
 			}
+		}
+		if len(m.deleting) > 0 { // a delete that has not settled stays deleted
+			kept := m.tasks[:0:0]
+			for _, t := range m.tasks {
+				if !m.deleting[t.ID] {
+					kept = append(kept, t)
+				}
+			}
+			m.tasks = kept
 		}
 		for id, patch := range m.inflight { // keep unsettled writes visible
 			for i := range m.tasks {
@@ -269,15 +343,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.sync(), tickCmd()
 
 	case taskSavedMsg:
-		m = m.setInflight(msg.task.ID, nil)
+		saved := domain.SanitizeTask(msg.task)
+		m = m.setInflight(saved.ID, nil)
 		// The server's record replaces the optimistic one.
-		m = m.replaceTask(msg.task)
+		m = m.replaceTask(saved)
 		return m.sync(), nil
 
 	case taskCreatedMsg:
 		onIt := m.today.CursorID() == msg.tmpID
 		m = m.setInflight(msg.tmpID, nil).setCreating(msg.tmpID, false)
-		m = m.swapCreated(msg.tmpID, msg.task)
+		m = m.swapCreated(msg.tmpID, domain.SanitizeTask(msg.task))
 		m = m.sync()
 		if onIt { // the cursor follows the task from its temporary id to the real one
 			m.today, _ = m.today.Reveal(msg.task.ID)
@@ -303,6 +378,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.writeErr = writeErrorText(msg.err)
 		return m.sync(), nil
 
+	case taskDeletedMsg:
+		m = m.setInflight(msg.id, nil).setDeleting(msg.id, false)
+		return m.sync(), nil
+
+	case deleteFailedMsg:
+		m = m.setInflight(msg.task.ID, nil).setDeleting(msg.task.ID, false)
+		if !hasTask(m.tasks, msg.task.ID) { // back where it was, once
+			i := min(max(msg.index, 0), len(m.tasks))
+			tasks := make([]domain.Task, 0, len(m.tasks)+1)
+			tasks = append(append(append(tasks, m.tasks[:i]...), msg.task), m.tasks[i:]...)
+			m.tasks = tasks
+		}
+		m.writeErr = deleteErrorText(msg.err)
+		return m.sync(), nil
+
+	case editorFinishedMsg:
+		data, rerr := os.ReadFile(msg.path)
+		_ = os.Remove(msg.path) // the temp file never outlives the editor
+		if m.screen != ScreenEdit {
+			return m, nil
+		}
+		switch {
+		case msg.err != nil:
+			m.edit = m.edit.SetMessage("editor failed: " + msg.err.Error())
+		case rerr != nil:
+			m.edit = m.edit.SetMessage("could not read notes: " + rerr.Error())
+		default:
+			m.edit = m.edit.SetNotes(editorNotes(string(data)))
+		}
+		return m.sync(), nil
+
 	case tea.KeyMsg:
 		return m.updateKey(msg)
 	}
@@ -313,16 +419,46 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.quickAddOpen { // the panel owns every key, q included; only ctrl+c still quits
 		return m.updateQuickAdd(msg)
 	}
-	if key.Matches(msg, m.keys.Quit) {
-		return m, tea.Quit
+	if m.screen == ScreenAllTasks && m.today.Typing() { // so does the All tasks filter
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		return m.updateList(msg)
+	}
+	listScreen := m.screen == ScreenToday || m.screen == ScreenAllTasks
+	if key.Matches(msg, m.keys.Quit) && (listScreen || msg.String() == "ctrl+c") {
+		return m, tea.Quit // q quits from a list screen only; on a pushed screen it is not bound
 	}
 	if !m.loaded {
 		return m, nil
 	}
+	switch m.screen {
+	case ScreenTask:
+		return m.updateTask(msg)
+	case ScreenEdit:
+		return m.updateEdit(msg)
+	case ScreenUpdates:
+		return m.updateUpdates(msg)
+	case ScreenHelp:
+		return m.updateHelp(msg)
+	}
 	m.writeErr = "" // any key acknowledges the last write error
 	switch {
 	case key.Matches(msg, m.keys.Help):
-		m.help.ShowAll = !m.help.ShowAll
+		m = m.push(ScreenHelp, "")
+		return m.sync(), nil
+	case key.Matches(msg, m.keys.Updates):
+		m = m.push(ScreenUpdates, "")
+		m.updates = screens.NewUpdates()
+		return m.sync(), nil
+	case key.Matches(msg, m.keys.All):
+		if m.viewing != "" { // the INBOX tab has no All tasks
+			if m.screen == ScreenAllTasks {
+				m.screen = ScreenToday
+			} else {
+				m.screen = ScreenAllTasks
+			}
+		}
 		return m.sync(), nil
 	case key.Matches(msg, m.keys.Person):
 		idx := int(msg.String()[0] - '1') // keys are "1".."9"
@@ -332,10 +468,16 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case idx == len(m.members):
 			m.viewing = "" // INBOX tab
 		}
+		m.screen = ScreenToday // the web's tabs link to /day/:id: back to the day, not All tasks
 		return m.sync(), nil
 	}
-	if m.screen == ScreenToday && key.Matches(msg, m.keys.Add) {
-		m.help.ShowAll = false
+	return m.updateList(msg)
+}
+
+// updateList feeds a key to the list underneath (Today, Inbox or All tasks)
+// and acts on what it asks for.
+func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if key.Matches(msg, m.keys.Add) && !m.today.Typing() {
 		m.qa = screens.NewQuickAdd(screens.QuickAddProps{
 			Theme: m.cfg.Theme, Members: m.members, Viewing: m.viewing,
 			Timezone: m.household.Timezone, Now: m.cfg.Now(),
@@ -343,31 +485,152 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quickAddOpen = true
 		return m.sync(), nil
 	}
-	if m.screen == ScreenToday {
-		var in screens.Intent
-		m.today, in = m.today.Update(msg, m.keysNow())
-		switch {
-		case in.Toggle != nil:
-			// Done is from the viewed member's side, as in DayView.tsx, so a
-			// shared task toggles only that member's part.
-			done := !domain.IsTaskDoneFor(*in.Toggle, m.viewing)
-			now, who := m.cfg.Now(), m.viewing
-			return m.write(*in.Toggle, func(t domain.Task) map[string]any {
-				return domain.ToggleDoneForPatch(t, who, done, now)
-			})
-		case in.Claim != nil:
-			return m.write(*in.Claim, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+	var in screens.Intent
+	m.today, in = m.today.Update(msg, m.keysNow())
+	switch {
+	case in.Toggle != nil:
+		// Done is from the viewed member's side, as in DayView.tsx, so a
+		// shared task toggles only that member's part.
+		done := !domain.IsTaskDoneFor(*in.Toggle, m.viewing)
+		now, who := m.cfg.Now(), m.viewing
+		return m.write(*in.Toggle, func(t domain.Task) map[string]any {
+			return domain.ToggleDoneForPatch(t, who, done, now)
+		})
+	case in.Claim != nil:
+		return m.write(*in.Claim, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+	case in.Open != nil:
+		return m.openTask(*in.Open, ScreenTask)
+	case in.Edit != nil:
+		return m.openTask(*in.Edit, ScreenEdit)
+	}
+	return m.sync(), nil
+}
+
+// updateUpdates handles a key on the Updates screen. esc marks everything
+// seen and goes back; opening a task does not (App.tsx: only leaving the
+// updates screen itself counts), so coming back finds the list intact.
+func (m Model) updateUpdates(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+	m.writeErr = ""
+	var in screens.UpdatesIntent
+	m.updates, in = m.updates.Update(msg, m.keys.For(keymap.CtxUpdates))
+	switch {
+	case in.Back:
+		m = m.markSeen().pop()
+	case in.Open != nil:
+		return m.openTask(*in.Open, ScreenTask)
+	case in.Claim != nil:
+		return m.write(*in.Claim, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+	}
+	return m.sync(), nil
+}
+
+// markSeen stamps lastSeen, in memory and, when there is a store, on disk. A
+// store that cannot be written is reported; the stamp still holds for this
+// run.
+//
+// The stamp is the newest `created` among the loaded tasks (the server's
+// clock, the one the filter compares against), and only falls back to the
+// local clock when no task has a parseable `created`. This deliberately
+// improves on the web's Date.now(): with the two clocks minutes apart, a
+// local-clock stamp loses tasks created just after it (server behind) or
+// brings back ones already seen (server ahead). It never moves backwards.
+func (m Model) markSeen() Model {
+	stamp := m.lastSeen
+	newest := int64(0)
+	for _, t := range m.tasks {
+		if at, ok := domain.ParsePBTime(t.Created); ok && at.UnixMilli() > newest {
+			newest = at.UnixMilli()
 		}
+	}
+	if newest == 0 {
+		newest = m.cfg.Now().UnixMilli()
+	}
+	m.lastSeen = max(stamp, newest)
+	if m.cfg.Seen != nil {
+		if err := m.cfg.Seen.SetLastSeen(m.lastSeen); err != nil {
+			m.writeErr = "could not remember what you have seen: " + domain.SanitizeText(err.Error())
+		}
+	}
+	return m
+}
+
+// updateHelp handles a key on the Help screen: ? or esc close it, j/k scroll
+// when the text is taller than the box.
+func (m Model) updateHelp(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+	km := m.keys.For(keymap.CtxHelp)
+	switch {
+	case key.Matches(msg, km.Help), key.Matches(msg, km.HelpEsc):
+		m = m.pop()
+	case key.Matches(msg, km.Up):
+		m.today = m.today.ScrollHelp(-1)
+	case key.Matches(msg, km.Down):
+		m.today = m.today.ScrollHelp(1)
+	case key.Matches(msg, km.Top):
+		m.today = m.today.ScrollHelp(-1 << 20)
+	case key.Matches(msg, km.Bot):
+		m.today = m.today.ScrollHelp(1 << 20)
 	}
 	return m.sync(), nil
 }
 
 // keysNow is the keymap for the context the cursor is in (or the panel's).
 func (m Model) keysNow() keymap.Map {
+	switch {
+	case m.quickAddOpen:
+		return m.keys.For(keymap.CtxQuickAdd)
+	case m.screen == ScreenEdit:
+		return m.keys.For(keymap.CtxEdit)
+	case m.screen == ScreenUpdates:
+		return m.keys.For(keymap.CtxUpdates)
+	case m.screen == ScreenHelp:
+		return m.keys.For(keymap.CtxHelp).WithScroll(m.today.HelpOverflows())
+	case m.screen == ScreenTask:
+		ctx := keymap.CtxTask
+		if m.task.Confirming() {
+			ctx = keymap.CtxConfirm
+		}
+		km := m.keys.For(ctx)
+		if tk, ok := m.taskByID(m.taskID); ok && ctx == keymap.CtxTask {
+			km = km.WithClaim(screens.Claimable(tk)).WithToggle(screens.CanToggle(tk, m.me))
+		}
+		return km
+	}
+	return m.listKeys()
+}
+
+// listKeys is the keymap of the list underneath, whatever screen is on top.
+func (m Model) listKeys() keymap.Map {
 	if m.quickAddOpen {
 		return m.keys.For(keymap.CtxQuickAdd)
 	}
-	return m.keys.For(m.today.Context())
+	return m.keys.For(m.today.Context()).WithFilterOff(m.today.FilterApplied())
+}
+
+// listScreen is the list (Today or All tasks) the current screen sits on.
+func (m Model) listScreen() Screen {
+	if m.screen == ScreenToday || m.screen == ScreenAllTasks {
+		return m.screen
+	}
+	for i := len(m.history) - 1; i >= 0; i-- {
+		if h := m.history[i]; h == ScreenToday || h == ScreenAllTasks {
+			return h
+		}
+	}
+	return ScreenToday
+}
+func (m Model) taskByID(id domain.TaskID) (domain.Task, bool) {
+	for _, t := range m.tasks {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return domain.Task{}, false
 }
 
 // updateQuickAdd feeds a key to the open panel and acts on what it asks for.
@@ -495,6 +758,13 @@ func withoutTask(ts []domain.Task, id domain.TaskID) []domain.Task {
 // tasks the command first GETs the server's record and builds the real patch
 // from that, in the same command as the PATCH.
 func (m Model) write(task domain.Task, build func(domain.Task) map[string]any) (tea.Model, tea.Cmd) {
+	return m.writePatch(task, build, true)
+}
+
+// writePatch is write; fresh says whether a multi-assign task's patch must be
+// rebuilt from the server's copy first. An edit's patch carries no list built
+// from local state, so it skips that GET.
+func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]any, fresh bool) (tea.Model, tea.Cmd) {
 	if _, busy := m.inflight[task.ID]; busy {
 		return m.sync(), nil
 	}
@@ -518,12 +788,12 @@ func (m Model) write(task domain.Task, build func(domain.Task) map[string]any) (
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
 		send := patch
-		if len(before.Assignee) > 1 {
-			fresh, err := w.GetTask(ctx, before.ID)
+		if fresh && len(before.Assignee) > 1 {
+			server, err := w.GetTask(ctx, before.ID)
 			if err != nil {
 				return writeFailedMsg{before: before, patch: patch, err: err}
 			}
-			send = build(fresh)
+			send = build(domain.SanitizeTask(server))
 		}
 		saved, err := w.UpdateTask(ctx, before.ID, send)
 		if err != nil {
@@ -573,11 +843,39 @@ func writeErrorText(err error) string {
 	if pbapi.IsNetworkFailure(err) {
 		return "offline — not saved"
 	}
-	return "could not save: " + err.Error()
+	return "could not save: " + domain.SanitizeText(err.Error())
 }
 
-// sync pushes shared state into the active screen.
+// deleteErrorText is the one-line error for a failed delete.
+func deleteErrorText(err error) string {
+	if pbapi.IsNetworkFailure(err) {
+		return "offline — not deleted"
+	}
+	return "could not delete: " + domain.SanitizeText(err.Error())
+}
+
+// setDeleting returns m with id added to (or removed from) the set of
+// unsettled deletes, copying the map.
+func (m Model) setDeleting(id domain.TaskID, on bool) Model {
+	next := make(map[domain.TaskID]bool, len(m.deleting)+1)
+	for k, v := range m.deleting {
+		if k != id {
+			next[k] = v
+		}
+	}
+	if on {
+		next[id] = true
+	}
+	m.deleting = next
+	return m
+}
+
+// sync pushes shared state into the active screen. A Task or Edit screen
+// whose task is gone (deleted here, or removed by a reload) is left first.
 func (m Model) sync() Model {
+	m = m.leaveIfGone()
+	// UpdatesContext.newTasks: recomputed whenever the data or lastSeen moved.
+	m.newSince = domain.NewTasksFor(m.tasks, m.me, m.lastSeen)
 	var qa *screens.QuickAdd
 	if m.quickAddOpen {
 		q := m.qa.SetWidth(m.width)
@@ -596,20 +894,55 @@ func (m Model) sync() Model {
 		Footer:   m.today.Footer(),
 		Status:   m.status(),
 		QuickAdd: qa,
+		All:      m.listScreen() == ScreenAllTasks && m.viewing != "",
+		NewCount: len(m.newSince),
+		HelpOpen: m.screen == ScreenHelp,
+		HelpCols: screens.HelpColumnsFrom(m.keys),
 	})
 	// The footer depends on the cursor's context, which SetProps may have
 	// just changed (a drawer that emptied gives the cursor back).
-	m.today = m.today.SetFooter(m.footer())
+	foot := m.listKeys()
+	if m.screen == ScreenHelp {
+		foot = m.keysNow()
+	}
+	m.today = m.today.SetFooter(m.footerFor(foot))
+	if m.screen == ScreenHelp { // the footer may need `j/k scroll` now that the box has its size
+		m.today = m.today.SetFooter(m.footerFor(m.keysNow()))
+	}
+	switch m.screen {
+	case ScreenUpdates:
+		m.updates = m.updates.SetProps(screens.UpdatesProps{
+			Theme: m.cfg.Theme, Members: m.members, Tasks: m.newSince, Timezone: m.household.Timezone,
+			Me: m.me, Now: m.now, Crumb: m.crumb(), Width: m.width, Height: m.height,
+			Footer: m.footerFor(m.keysNow()), Status: m.status(),
+		})
+	case ScreenTask:
+		if tk, ok := m.taskByID(m.taskID); ok {
+			m.task = m.task.SetProps(screens.TaskProps{
+				Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
+				Me: m.me, Viewing: m.viewing, Now: m.now, Width: m.width, Height: m.height,
+				Footer: m.footerFor(m.keysNow()), Status: m.status(),
+			})
+		}
+	case ScreenEdit:
+		date := strings.ToUpper(m.now.In(m.location()).Format("Mon 2 Jan"))
+		m.edit = m.edit.SetLayout(m.width, m.height, m.footerFor(m.keysNow()), m.status(), date)
+	}
 	return m
 }
 
-// footer renders the help line(s) for the current context. The short form
-// drops the least important items until it fits the width.
-func (m Model) footer() string {
-	km := m.keysNow()
-	if m.help.ShowAll && !m.quickAddOpen {
-		return m.help.FullHelpView(km.FullHelp())
+// location is the household's zone (UTC if it does not load).
+func (m Model) location() *time.Location {
+	loc, err := domain.LoadHouseholdLocation(m.household.Timezone)
+	if err != nil || loc == nil {
+		return time.UTC
 	}
+	return loc
+}
+
+// footerFor renders the help line for km. It drops the least important items
+// until it fits the width. (The full key list is the Help screen's.)
+func (m Model) footerFor(km keymap.Map) string {
 	measure := m.help
 	measure.Width = 0
 	return m.help.ShortHelpView(km.Short(func(bs []key.Binding) bool {
@@ -624,7 +957,7 @@ func (m Model) status() string {
 		return m.writeErr
 	}
 	if m.loaded && m.err != nil {
-		return "could not refresh: " + m.err.Error()
+		return "could not refresh: " + domain.SanitizeText(m.err.Error())
 	}
 	return ""
 }
@@ -642,14 +975,255 @@ func (m Model) View() string {
 	case m.err != nil && !m.loaded:
 		box := widgets.Box{
 			Label: "COULD NOT LOAD", Hint: "q quit", HintBottom: true, Focused: true,
-			Width: m.width, Body: "  " + lipgloss.NewStyle().Foreground(th.Late).Render(m.err.Error()),
+			Width: m.width, Body: "  " + lipgloss.NewStyle().Foreground(th.Late).Render(domain.SanitizeText(m.err.Error())),
 		}
 		return box.Render(th)
 	case !m.loaded:
 		return th.Muted.Render("Loading…")
 	}
 	switch m.screen {
+	case ScreenTask:
+		return m.task.View()
+	case ScreenEdit:
+		return m.edit.View()
+	case ScreenUpdates:
+		return m.updates.View()
 	default:
 		return m.today.View()
 	}
+}
+
+// ---- Task and Edit screens (§5.6) ----------------------------------------
+
+// push opens a screen on top of the current one; esc comes back. id is the
+// task a Task or Edit screen shows.
+func (m Model) push(s Screen, id domain.TaskID) Model {
+	m.history = append(append([]Screen(nil), m.history...), m.screen)
+	m.screen = s
+	if s == ScreenTask || s == ScreenEdit {
+		m.taskID = id
+	}
+	return m
+}
+
+// pop goes back to the screen that opened this one (navigate(-1)).
+func (m Model) pop() Model {
+	if n := len(m.history); n > 0 {
+		m.screen = m.history[n-1]
+		m.history = append([]Screen(nil), m.history[:n-1]...)
+	} else {
+		m.screen = ScreenToday
+	}
+	return m
+}
+
+// leaveIfGone pops Task / Edit screens whose task no longer exists.
+func (m Model) leaveIfGone() Model {
+	for (m.screen == ScreenTask || m.screen == ScreenEdit) && !hasTask(m.tasks, m.taskID) {
+		m = m.pop()
+	}
+	return m
+}
+
+// crumb is the header breadcrumb's first part: "ALEX'S DAY /" or "INBOX /".
+func (m Model) crumb() string {
+	if m.viewing == "" {
+		return "INBOX /"
+	}
+	for _, mb := range m.members {
+		if mb.ID == m.viewing {
+			return strings.ToUpper(mb.Name) + "'S DAY /"
+		}
+	}
+	return "?'S DAY /"
+}
+
+// openTask opens the Task (to ScreenTask) or Edit (ScreenEdit) screen for a
+// task. A task that is not saved yet cannot be opened.
+func (m Model) openTask(t domain.Task, to Screen) (tea.Model, tea.Cmd) {
+	tk, ok := m.taskByID(t.ID)
+	if !ok || m.creating[tk.ID] {
+		return m.sync(), nil
+	}
+	crumb := m.crumb()
+	if m.screen == ScreenTask {
+		crumb += " TASK /"
+	}
+	m = m.push(to, tk.ID)
+	switch to {
+	case ScreenTask:
+		m.task = screens.NewTaskScreen()
+	case ScreenEdit:
+		m.edit = screens.NewEditScreen(screens.EditProps{
+			Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
+			Now: m.cfg.Now(), Crumb: crumb,
+		})
+	}
+	return m.sync(), nil
+}
+
+func (m Model) updateTask(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+	m.writeErr = ""
+	tk, ok := m.taskByID(m.taskID)
+	if !ok {
+		return m.sync(), nil
+	}
+	var in screens.TaskIntent
+	m.task, in = m.task.Update(msg, m.keysNow())
+	switch {
+	case in.Back:
+		m = m.pop()
+	case in.Toggle: // same path as Today's space, from the viewer's side (TaskPage.tsx)
+		return m.toggle(tk, m.me)
+	case in.Claim:
+		return m.write(tk, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+	case in.Edit:
+		return m.openTask(tk, ScreenEdit)
+	case in.Delete:
+		return m.deleteTask(tk)
+	}
+	return m.sync(), nil
+}
+
+// toggle flips done for who (see Today's space).
+func (m Model) toggle(tk domain.Task, who domain.MemberID) (tea.Model, tea.Cmd) {
+	done := !domain.IsTaskDoneFor(tk, who)
+	now := m.cfg.Now()
+	return m.write(tk, func(t domain.Task) map[string]any {
+		return domain.ToggleDoneForPatch(t, who, done, now)
+	})
+}
+
+func (m Model) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+	m.writeErr = ""
+	var in screens.EditIntent
+	m.edit, in = m.edit.Update(msg, m.keys.For(keymap.CtxEdit))
+	switch {
+	case in.Cancel:
+		m = m.pop()
+	case in.EditNotes:
+		return m.openEditor()
+	case in.Save:
+		return m.saveEdit(in.Patch)
+	}
+	return m.sync(), nil
+}
+
+// saveEdit sends the changed fields through the optimistic write path and
+// goes back to where Edit was opened from.
+func (m Model) saveEdit(patch map[string]any) (tea.Model, tea.Cmd) {
+	tk, ok := m.taskByID(m.taskID)
+	switch {
+	case !ok:
+		return m.sync(), nil
+	case len(patch) == 0: // nothing changed
+		return m.pop().sync(), nil
+	case m.cfg.Write == nil:
+		m.edit = m.edit.SetMessage("read-only: not saved")
+		return m.sync(), nil
+	}
+	if _, busy := m.inflight[tk.ID]; busy {
+		m.edit = m.edit.SetMessage("still saving: try again")
+		return m.sync(), nil
+	}
+	m = m.pop()
+	return m.writePatch(tk, func(domain.Task) map[string]any { return patch }, false)
+}
+
+// deleteTask is the optimistic delete: the task leaves the list at once, the
+// DELETE runs as a command, and deleteFailedMsg puts it back. Until it
+// settles the task has inflight and deleting entries, so a reload does not
+// bring it back and nothing else writes to it.
+func (m Model) deleteTask(tk domain.Task) (tea.Model, tea.Cmd) {
+	w := m.cfg.Write
+	if w == nil {
+		m.writeErr = "read-only: not deleted"
+		return m.sync(), nil
+	}
+	if _, busy := m.inflight[tk.ID]; busy {
+		m.writeErr = "still saving: try again"
+		return m.sync(), nil
+	}
+	idx := 0
+	for i, t := range m.tasks {
+		if t.ID == tk.ID {
+			idx, tk = i, t
+			break
+		}
+	}
+	m.tasks = withoutTask(m.tasks, tk.ID)
+	m = m.setInflight(tk.ID, map[string]any{"deleted": true}).setDeleting(tk.ID, true)
+	m = m.pop().sync() // back to the list: leaveIfGone would do it too
+	cmd := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+		defer cancel()
+		if err := w.DeleteTask(ctx, tk.ID); err != nil {
+			return deleteFailedMsg{task: tk, index: idx, err: err}
+		}
+		return taskDeletedMsg{id: tk.ID}
+	}
+	return m, cmd
+}
+
+// ---- notes in $EDITOR ------------------------------------------------------
+
+// notesEditorCmd prepares ctrl+e: a 0600 temp file in dir holding notes, and
+// the command that opens it in $EDITOR (else $VISUAL, else vi). getenv is
+// os.Getenv; an editor setting with arguments ("code -w") is split on
+// spaces. The caller removes the file; on error nothing is left behind.
+func notesEditorCmd(getenv func(string) string, dir, notes string) (*exec.Cmd, string, error) {
+	editor := strings.TrimSpace(getenv("EDITOR"))
+	if editor == "" {
+		editor = strings.TrimSpace(getenv("VISUAL"))
+	}
+	if editor == "" {
+		editor = "vi"
+	}
+	f, err := os.CreateTemp(dir, "vandag-notes-*.md") // created 0600
+	if err != nil {
+		return nil, "", err
+	}
+	path := f.Name()
+	fail := func(err error) (*exec.Cmd, string, error) {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, "", err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if notes != "" {
+		if _, err := f.WriteString(strings.TrimRight(notes, "\n") + "\n"); err != nil {
+			return fail(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return nil, "", err
+	}
+	parts, err := splitWords(editor)
+	if err != nil || len(parts) == 0 {
+		_ = os.Remove(path)
+		return nil, "", fmt.Errorf("cannot parse $EDITOR %q", editor)
+	}
+	return exec.Command(parts[0], append(parts[1:], path)...), path, nil
+}
+
+// openEditor hands the notes to $EDITOR through tea.ExecProcess; the result
+// comes back as editorFinishedMsg.
+func (m Model) openEditor() (tea.Model, tea.Cmd) {
+	cmd, path, err := notesEditorCmd(os.Getenv, "", m.edit.Notes())
+	if err != nil {
+		m.edit = m.edit.SetMessage("editor: " + err.Error())
+		return m.sync(), nil
+	}
+	return m.sync(), tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return editorFinishedMsg{path: path, err: err}
+	})
 }

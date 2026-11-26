@@ -405,8 +405,8 @@ func TestGlobalKeysAreTextInThePanel(t *testing.T) {
 	if m.qa.Title() != "q1wtcAa?j3" {
 		t.Fatalf("title = %q", m.qa.Title())
 	}
-	if !m.quickAddOpen || m.viewing != viewing || m.help.ShowAll || fw.n() != 0 {
-		t.Fatalf("a global key leaked: open=%v viewing=%q help=%v", m.quickAddOpen, m.viewing, m.help.ShowAll)
+	if !m.quickAddOpen || m.viewing != viewing || m.screen != ScreenToday || fw.n() != 0 {
+		t.Fatalf("a global key leaked: open=%v viewing=%q screen=%v", m.quickAddOpen, m.viewing, m.screen)
 	}
 	if m.today.Focus() != screens.FocusList {
 		t.Fatal("w/t must not move into a drawer")
@@ -913,7 +913,7 @@ func TestCursorLandsOnTheNewTask(t *testing.T) {
 func TestPanelFooterFromKeymapContext(t *testing.T) {
 	m := newWModel(t, noon, 80, 24, &fakeWriter{}, nil)
 	normal := lastLine(m)
-	m, _ = qtap(m, "?") // the expanded legend must not survive into the panel
+	m, _ = qtap(m, "?", "?") // the Help screen, closed again, must leave nothing behind in the panel
 	m, _ = qtap(m, "a")
 	const want = "tab next field  ←/→ change  space toggle  enter add  esc cancel"
 	if got := strings.TrimRight(lastLine(m), " "); got != want {
@@ -966,6 +966,9 @@ func TestQuickAddBarFillsSolidWhileOpen(t *testing.T) {
 }
 
 func TestPanelLayoutAtManySizes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exhaustive layout sweep: runs without -short")
+	}
 	for w := 20; w <= 140; w++ {
 		for h := 6; h <= 30; h++ {
 			base := newWModel(t, noon, w, h, &fakeWriter{}, nil)

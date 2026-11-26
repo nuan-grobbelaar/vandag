@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -250,5 +251,24 @@ func TestDefaultPath(t *testing.T) {
 	}
 	if filepath.Base(p) != "auth.json" || filepath.Base(filepath.Dir(p)) != "vandag" {
 		t.Fatalf("DefaultPath = %s, want .../vandag/auth.json", p)
+	}
+}
+
+func TestFileStoreTightensAnExistingLooseDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix modes")
+	}
+	dir := filepath.Join(t.TempDir(), "vandag")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewFileStore(filepath.Join(dir, "auth.json")).Save(Creds{Server: "https://x.example", Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode %v, want 0700", fi.Mode().Perm())
 	}
 }

@@ -99,6 +99,20 @@ func (s *Store) CreateTask(_ context.Context, payload map[string]any) (domain.Ta
 	return t, nil
 }
 
+// DeleteTask implements ui.Writer: the task is gone from later loads.
+func (s *Store) DeleteTask(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.ensure()
+	for i, t := range d.Tasks {
+		if t.ID == id {
+			d.Tasks = append(d.Tasks[:i:i], d.Tasks[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("demo: no task %q", id)
+}
+
 // Data builds a small household around the Amsterdam calendar day of now.
 func Data(now time.Time) ui.Data {
 	loc, err := time.LoadLocation(tz)
@@ -142,9 +156,11 @@ func Data(now time.Time) ui.Data {
 				CompletedBy: []domain.Completion{{Member: "m2", DoneAt: at(0, 8, 0)}}},
 			{ID: "w1", Title: "Fix bike tyre", Assignee: []string{"m2"}, CreatedBy: "m1", Due: allDay(0), AllDay: true, Status: domain.StatusOpen},
 			{ID: "w2", Title: "Order groceries", Assignee: []string{"m2"}, CreatedBy: "m2", Due: at(0, 17, 0), Status: domain.StatusOpen},
-			{ID: "tm1", Title: "Book car service", Assignee: []string{"m1"}, CreatedBy: "m2", Due: at(1, 9, 0), Status: domain.StatusOpen},
+			// Kimberly added these two a few hours ago: the header's ● 2 NEW
+			// badge and the Updates screen show in --demo.
+			{ID: "tm1", Title: "Book car service", Assignee: []string{"m1"}, CreatedBy: "m2", Due: at(1, 9, 0), Status: domain.StatusOpen, Created: pb(now.Add(-2 * time.Hour))},
 			{ID: "tm2", Title: "Bins out", Assignee: []string{"m1"}, CreatedBy: "m1", Due: allDay(1), AllDay: true, Status: domain.StatusOpen},
-			{ID: "i1", Title: "Replace smoke alarm battery", CreatedBy: "m2", Due: allDay(2), AllDay: true, Status: domain.StatusOpen},
+			{ID: "i1", Title: "Replace smoke alarm battery", CreatedBy: "m2", Due: allDay(2), AllDay: true, Status: domain.StatusOpen, Created: pb(now.Add(-5 * time.Hour))},
 			{ID: "i2", Title: "Buy birthday card for Oma", CreatedBy: "m1", Status: domain.StatusOpen},
 		},
 	}

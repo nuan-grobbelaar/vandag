@@ -23,6 +23,7 @@ import (
 	"vandag/tui/internal/browser"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
 	"vandag/tui/internal/ui/style"
@@ -187,6 +188,22 @@ type tuiDeps struct {
 	// start runs the interactive program; the default detects the terminal
 	// theme and runs bubbletea on the alternate screen.
 	start func(cfg ui.Config) error
+	// seenPath is the file that remembers when Updates was last left; ""
+	// means os.UserConfigDir()/vandag/seen.json.
+	seenPath string
+}
+
+// seenFile is where lastSeen is kept; "" when there is nowhere to put it
+// (then it lives in memory for the run).
+func (d tuiDeps) seenFile() string {
+	if d.seenPath != "" {
+		return d.seenPath
+	}
+	path, err := seenstore.DefaultPath()
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 func defaultStart(cfg ui.Config) error {
@@ -215,6 +232,7 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	ui.SweepStaleNotes(os.TempDir(), time.Now(), 24*time.Hour) // a crashed $EDITOR session's notes
 	if *demoMode {
 		store := demo.NewStore(time.Now)
 		if err := d.start(ui.Config{Me: demo.Me, Load: store.Load, Write: store}); err != nil {
@@ -240,7 +258,11 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		fmt.Fprintln(stderr, "vandag-tui:", err)
 		return 1
 	}
-	if err := d.start(ui.Config{Me: me.ID, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}); err != nil {
+	cfg := ui.Config{Me: me.ID, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
+	if path := d.seenFile(); path != "" && me.User != "" {
+		cfg.Seen = seenstore.New(path, base, me.User) // per server and user, apart from the sign-in file
+	}
+	if err := d.start(cfg); err != nil {
 		fmt.Fprintln(stderr, "vandag-tui:", err)
 		return 1
 	}

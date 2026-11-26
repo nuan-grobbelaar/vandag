@@ -190,3 +190,136 @@ func TestDemoQuickAddSurvivesAReload(t *testing.T) {
 		t.Fatalf("task lost after reload:\n%s", v)
 	}
 }
+
+func TestStoreDeleteTaskPersistsAcrossReloads(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	before, _ := s.Load(context.Background())
+	if err := s.DeleteTask(context.Background(), "a1"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Load(context.Background())
+	if len(after.Tasks) != len(before.Tasks)-1 || find(after.Tasks, "a1").ID != "" {
+		t.Fatalf("a1 still there: %d -> %d", len(before.Tasks), len(after.Tasks))
+	}
+	if find(before.Tasks, "a1").ID == "" {
+		t.Fatal("an earlier snapshot lost its task")
+	}
+	if _, err := s.GetTask(context.Background(), "a1"); err == nil {
+		t.Error("GetTask finds a deleted task")
+	}
+	if err := s.DeleteTask(context.Background(), "a1"); err == nil {
+		t.Error("deleting twice should error")
+	}
+	if err := s.DeleteTask(context.Background(), "nope"); err == nil {
+		t.Error("unknown id should error")
+	}
+	// the other tasks are untouched and in order
+	for i, tk := range after.Tasks {
+		if want := before.Tasks[i]; i < 3 && tk.ID != want.ID {
+			t.Errorf("order changed at %d: %s != %s", i, tk.ID, want.ID)
+		}
+	}
+	// a new task after a delete still gets a fresh id
+	p, _ := domain.QuickAddPayload(domain.QuickAddInput{Title: "x"}, tz, now)
+	if a, err := s.CreateTask(context.Background(), p); err != nil || a.ID == "" {
+		t.Fatalf("%v %v", a, err)
+	}
+}
+
+// The whole loop through the UI on the demo store: open a task, edit it, then
+// delete another; a fresh model on the same store shows both changes.
+func TestDemoEditAndDeleteSurviveAReload(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	boot := func() tea.Model {
+		m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now }})
+		var cur tea.Model = m
+		cur, _ = cur.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		batch := m.Init()().(tea.BatchMsg)
+		cur, _ = cur.Update(batch[0]())
+		return cur
+	}
+	send := func(cur tea.Model, msgs ...tea.KeyMsg) tea.Model {
+		for _, k := range msgs {
+			var cmd tea.Cmd
+			cur, cmd = cur.Update(k)
+			if cmd != nil {
+				if msg := cmd(); msg != nil {
+					cur, _ = cur.Update(msg)
+				}
+			}
+		}
+		return cur
+	}
+	r := func(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+	cur := boot()
+	// first list row (Standup 09:30): open, edit the title
+	cur = send(cur, r("j"), tea.KeyMsg{Type: tea.KeyEnter})
+	if v := ansi.Strip(cur.View()); !strings.Contains(v, "TASK") {
+		t.Fatalf("not on the task screen:\n%s", v)
+	}
+	cur = send(cur, r("e"), r("!"), tea.KeyMsg{Type: tea.KeyEnter})
+	// then the next row: open it and delete it
+	cur = send(cur, tea.KeyMsg{Type: tea.KeyEsc}, r("j"), tea.KeyMsg{Type: tea.KeyEnter}, r("d"), r("y"))
+	d, _ := s.Load(context.Background())
+	var titles []string
+	for _, tk := range d.Tasks {
+		titles = append(titles, tk.Title)
+	}
+	joined := strings.Join(titles, "|")
+	if !strings.Contains(joined, "!") {
+		t.Fatalf("the edit was not stored: %s", joined)
+	}
+	if len(d.Tasks) != len(Data(now).Tasks)-1 {
+		t.Fatalf("the delete was not stored: %d tasks", len(d.Tasks))
+	}
+	again := ansi.Strip(boot().View())
+	if strings.Count(again, "!") < 1 {
+		t.Errorf("edited title lost after reload:\n%s", again)
+	}
+}
+
+// --demo shows the ● 2 NEW badge (two tasks Kimberly added a few hours ago,
+// one for Alex and one in the inbox), Updates lists them, and claiming from
+// there works; esc marks them seen, in memory.
+func TestDemoShowsTheNewBadgeAndUpdates(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now }})
+	var cur tea.Model = m
+	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	cur, _ = cur.Update(m.Init()().(tea.BatchMsg)[0]())
+	press := func(k string) {
+		var cmd tea.Cmd
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		switch k {
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+		cur, cmd = cur.Update(msg)
+		if cmd != nil {
+			cur, _ = cur.Update(cmd())
+		}
+	}
+	v := ansi.Strip(cur.View())
+	if first := strings.Split(v, "\n")[0]; !strings.Contains(first, "● 2 NEW u") {
+		t.Fatalf("no badge in the demo:\n%s", v)
+	}
+	press("u")
+	v = ansi.Strip(cur.View())
+	for _, want := range []string{"UPDATES", "Book car service", "for you · by Kimberly", "Replace smoke alarm battery", "inbox · by Kimberly", "2h ago", "5h ago"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("Updates lacks %q:\n%s", want, v)
+		}
+	}
+	press("j")
+	press("c")
+	if v = ansi.Strip(cur.View()); !strings.Contains(v, "for you · by Kimberly") || strings.Contains(v, "inbox · by Kimberly") {
+		t.Errorf("claim from Updates:\n%s", v)
+	}
+	press("esc")
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; strings.Contains(first, "NEW") {
+		t.Errorf("badge after esc: %q", first)
+	}
+}

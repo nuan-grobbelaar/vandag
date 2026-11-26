@@ -84,6 +84,9 @@ func (f *FileStore) write(doc fileDoc) (err error) {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return fmt.Errorf("authstore: create %s: %w", dir, err)
 	}
+	if err := os.Chmod(dir, dirPerm); err != nil { // tighten a directory that already existed
+		return fmt.Errorf("authstore: secure %s: %w", dir, err)
+	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err

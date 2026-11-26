@@ -38,6 +38,9 @@ type fakeWriter struct {
 	// quick add (see CreateTask in quickadd_test.go)
 	createErr error
 	creates   []map[string]any
+	// delete (step 5)
+	delErr  error
+	deletes []string
 }
 
 type writeCall struct {
@@ -1126,9 +1129,13 @@ func TestWatchingRowOfASharedTaskHasNoLabelButProgress(t *testing.T) {
 	}
 }
 
-func TestHeaderHasNoAllTasksHintUntilTheKeyExists(t *testing.T) {
+func TestHeaderShowsTheAllTasksHintOnAMembersTabOnly(t *testing.T) {
 	m := newWModel(t, noon, 80, 24, nil, nil)
-	if first := strings.Split(view(m), "\n")[0]; strings.Contains(first, "ALL TASKS") || !strings.Contains(first, "WED 26 NOV") {
+	first := strings.Split(view(m), "\n")[0]
+	if !strings.Contains(first, "[A] ALL TASKS →") || !strings.Contains(first, "WED 26 NOV") {
 		t.Fatalf("header = %q", first)
+	}
+	if inbox := strings.Split(view(keys(m, "3")), "\n")[0]; strings.Contains(inbox, "ALL TASKS") || !strings.Contains(inbox, "WED 26 NOV") {
+		t.Fatalf("inbox header = %q", inbox)
 	}
 }
