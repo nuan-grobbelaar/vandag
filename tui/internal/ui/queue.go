@@ -260,8 +260,37 @@ func (m Model) applyData(d Data) Model {
 	// Server text is untrusted: strip terminal control sequences once, here,
 	// so no screen ever draws one. The cache is no exception.
 	old := m.tasks
-	m.members, m.household = domain.SanitizeMembers(d.Members), domain.SanitizeHousehold(d.Household)
-	m.tasks = domain.SanitizeTasks(d.Tasks)
+	members := domain.SanitizeMembers(d.Members)
+	for i := range members { // a copy older than the one we hold (a live event) does not replace it
+		for _, cur := range m.members {
+			if cur.ID == members[i].ID && !m.winsMember(members[i].ID, members[i].Updated, srcLoad) {
+				members[i] = cur
+			}
+		}
+	}
+	m.members, m.household = members, domain.SanitizeHousehold(d.Household)
+	incoming := domain.SanitizeTasks(d.Tasks)
+	kept := incoming[:0:0]
+	for _, t := range incoming {
+		if m.gone[t.ID] { // a load that began before a delete must not undo it
+			continue
+		}
+		if j := indexOfTask(old, t.ID); j >= 0 && !m.wins(t.ID, t.Updated, srcLoad) {
+			t = old[j] // the snapshot is older than what we hold
+		}
+		kept = append(kept, t)
+	}
+	if !d.Started.IsZero() { // missing from the snapshot, but changed after it was asked for: not a delete
+		for _, t := range old {
+			if hasTask(kept, t.ID) || m.gone[t.ID] || m.deleting[t.ID] {
+				continue
+			}
+			if at, ok := domain.ParsePBTime(t.Updated); ok && at.After(d.Started) {
+				kept = append(kept, t)
+			}
+		}
+	}
+	m.tasks = kept
 	for _, t := range old { // a create that has not settled stays visible, once
 		if m.creating[t.ID] && !hasTask(m.tasks, t.ID) {
 			m.tasks = append(m.tasks, t)
@@ -287,7 +316,7 @@ func (m Model) applyData(d Data) Model {
 	m.loaded = true
 	m.now = m.cfg.Now()
 	m.keys = keymap.Default(len(m.members) + 1)
-	return m
+	return m.restamp()
 }
 
 // ---- cache ----------------------------------------------------------------
@@ -301,7 +330,9 @@ func snapshotOf(d Data, me domain.MemberID) cache.Snapshot {
 // back to the cache, if there is usable data in it.
 func (m Model) loadCmd() tea.Cmd {
 	load, c, loaded, me := m.cfg.Load, m.cfg.Cache, m.loaded, m.cfg.Me
+	gen := m.loadGen.Add(1) // numbered when issued, so results can be put in order
 	return func() tea.Msg {
+		start := time.Now()
 		if load == nil {
 			return apiErrorMsg{err: context.Canceled}
 		}
@@ -312,8 +343,9 @@ func (m Model) loadCmd() tea.Cmd {
 					return cachedLoadMsg(Data{Members: snap.Members, Tasks: snap.Tasks, Household: snap.Household})
 				}
 			}
-			return apiErrorMsg{err: err}
+			return apiErrorMsg{err: err, gen: gen}
 		}
+		d.Started, d.Gen = start, gen
 		if c != nil {
 			_ = c.Save(snapshotOf(d, me)) // best effort: a cache that cannot be written never stops the app
 		}
@@ -486,14 +518,15 @@ func (m Model) onDrainDone(msg drainDoneMsg) (Model, tea.Cmd) {
 			switch e.Action {
 			case writequeue.Create:
 				if haveRec {
-					m = m.swapCreated(e.TempID, rec)
+					m = m.adoptCreated(e.TempID, rec)
 				}
 			case writequeue.Update:
-				if haveRec && hasTask(m.tasks, rec.ID) {
-					m = m.replaceTask(rec)
+				if haveRec && hasTask(m.tasks, rec.ID) && m.wins(rec.ID, rec.Updated, srcWrite) {
+					m = m.replaceTask(rec).stampTask(rec, srcWrite)
 				}
 			case writequeue.Delete:
 				m.tasks = withoutTask(m.tasks, e.RecordID)
+				m = m.markGone(e.RecordID)
 			}
 		case writequeue.Drop:
 			progress = true

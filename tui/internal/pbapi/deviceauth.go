@@ -129,7 +129,7 @@ func (c *Client) PollDeviceToken(ctx context.Context, s *DeviceStart) (*AuthResu
 // Refresh exchanges the current token for a new one via auth-refresh.
 // A 401 from the server returns ErrUnauthorized.
 func (c *Client) Refresh(ctx context.Context) (*AuthResult, error) {
-	if c.Token == "" {
+	if c.CurrentToken() == "" {
 		return nil, ErrUnauthorized
 	}
 	var res AuthResult

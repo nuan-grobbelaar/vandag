@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -47,6 +48,10 @@ type Data struct {
 	Members   []domain.Member
 	Tasks     []domain.Task
 	Household domain.Household
+	// Started and Gen are set by loadCmd: when the request began and which
+	// load it was (1, 2, ...). Zero in data that did not come from loadCmd.
+	Started time.Time
+	Gen     int64
 }
 
 // Loader fetches Data. It is injected so tests never touch the network.
@@ -146,13 +151,32 @@ type Config struct {
 	// NewID makes the id of a task created here (see NewTaskID); tests inject
 	// their own.
 	NewID func() string
+	// Realtime starts the live-update stream and returns its events. It is
+	// called once, in a command, after the first load has answered (or the
+	// cache stood in for it), and the stream's lifetime belongs to whoever
+	// built the function (main ties it to the program's context). nil = no
+	// live updates (tests, and --demo unless it brings its own source).
+	Realtime func() <-chan pbapi.Event
+	// Refresh renews the sign-in token when it is close to expiring; it is
+	// called on every tick and must be cheap when there is nothing to do. An
+	// error that is pbapi.ErrUnauthorized means the sign-in really expired. nil
+	// = never refresh.
+	Refresh func(ctx context.Context) error
 }
 
 // Messages (§3).
 type (
 	tasksLoadedMsg Data
-	apiErrorMsg    struct{ err error }
-	tickMsg        time.Time
+	// apiErrorMsg is a failed load or request. gen, when set, is the load
+	// generation (see loadCmd): a failure older than a newer success or than a
+	// live event says nothing about the server now.
+	apiErrorMsg struct {
+		err error
+		gen int64
+	}
+	// tokenRefreshedMsg is the outcome of cfg.Refresh.
+	tokenRefreshedMsg struct{ err error }
+	tickMsg           time.Time
 	// taskSavedMsg carries the server's record for a finished write.
 	taskSavedMsg struct{ task domain.Task }
 	// taskCreatedMsg is the server's record for a quick-add create; tmpID is
@@ -238,6 +262,26 @@ type Model struct {
 	draining      bool
 	syncBlocked   bool // the sign-in was refused: no more drains this session
 
+	// Realtime (§7): rtStarted says the stream was asked for (once per run),
+	// rtCh is its channel while it is open, rtAuth that the server refused the
+	// subscription. gone holds the ids of tasks known to be deleted, so that a
+	// load that began before the delete cannot bring them back.
+	rtStarted  bool
+	rtCh       <-chan pbapi.Event
+	rtAuth     bool
+	refreshing bool // a token refresh is running
+	gone       map[domain.TaskID]bool
+	goneOrder  []domain.TaskID
+
+	// Ordering of copies from different sources (load, event, write response):
+	// the one with the newer `updated` wins (see wins). loadGen is shared by
+	// all copies of the model and counts the loads issued; okGen is the newest
+	// generation that succeeded, evGen the loadGen when the last event was
+	// applied.
+	loadGen        *atomic.Int64
+	okGen, evGen   int64
+	tStamp, mStamp map[string]stamp
+
 	// The Task and Edit screens (§5.6) show taskID; history says where esc
 	// goes back to.
 	taskID domain.TaskID
@@ -304,6 +348,7 @@ func New(cfg Config) Model {
 		help:     h,
 		now:      cfg.Now(),
 		queue:    cfg.Queue,
+		loadGen:  new(atomic.Int64),
 		writeErr: cfg.Notice,
 	}
 	if cfg.NewID == nil {
@@ -332,18 +377,35 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tasksLoadedMsg:
 		m = m.applyData(Data(msg))
 		m.err, m.offline = nil, false
+		m.okGen = max(m.okGen, msg.Gen)
 		m, drain := m.startDrain() // the server answers: send what is queued
-		return m.sync(), drain
+		m, rt := m.startRealtime()
+		return m.sync(), batch(drain, rt)
 
 	case cachedLoadMsg: // cold start with no server: the last synced data
 		m = m.applyData(Data(msg))
 		m.err, m.offline = nil, true
-		return m.sync(), nil
+		m, rt := m.startRealtime() // it retries by itself: the stream comes up when the server does
+		return m.sync(), rt
+
+	case realtimeStartedMsg, realtimeEventMsg, realtimeConnectedMsg, realtimeDisconnectedMsg,
+		realtimeAuthMsg, realtimeClosedMsg:
+		return m.onRealtime(msg)
 
 	case drainDoneMsg:
 		return m.onDrainDone(msg)
 
+	case tokenRefreshedMsg:
+		m.refreshing = false
+		if errors.Is(msg.err, pbapi.ErrUnauthorized) { // the sign-in itself is dead, as a drain's 401 says
+			m.syncBlocked, m.writeErr = true, authExpiredText
+		}
+		return m.sync(), nil
+
 	case apiErrorMsg:
+		if msg.gen > 0 && (msg.gen < m.okGen || msg.gen <= m.evGen) {
+			return m, nil // an older load than one that worked, or than a live event: stale news
+		}
 		if pbapi.IsNetworkFailure(msg.err) {
 			m.offline = true
 			if m.loaded { // the data on screen stays; the marker says why
@@ -361,21 +423,32 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if drain == nil && !m.draining && (m.offline || (!m.loaded && m.err != nil)) {
 			cmds = append(cmds, m.loadCmd()) // see whether the server is back
 		}
+		if r := m.cfg.Refresh; r != nil && !m.refreshing {
+			m.refreshing = true
+			cmds = append(cmds, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return tokenRefreshedMsg{err: r(ctx)}
+			})
+		}
 		return m.sync(), tea.Batch(cmds...)
 
 	case taskSavedMsg:
 		saved := domain.SanitizeTask(msg.task)
 		m.offline = false
 		m = m.setInflight(saved.ID, nil)
-		// The server's record replaces the optimistic one.
-		m = m.replaceTask(saved)
+		// The server's record replaces the optimistic one, unless a newer
+		// copy (a live event) is already here.
+		if m.wins(saved.ID, saved.Updated, srcWrite) {
+			m = m.replaceTask(saved).stampTask(saved, srcWrite)
+		}
 		return m.sync(), nil
 
 	case taskCreatedMsg:
 		onIt := m.today.CursorID() == msg.tmpID
 		m.offline = false
 		m = m.setInflight(msg.tmpID, nil).setCreating(msg.tmpID, false)
-		m = m.swapCreated(msg.tmpID, domain.SanitizeTask(msg.task))
+		m = m.adoptCreated(msg.tmpID, domain.SanitizeTask(msg.task))
 		m = m.sync()
 		if onIt { // the cursor follows the task from its temporary id to the real one
 			m.today, _ = m.today.Reveal(msg.task.ID)
@@ -418,7 +491,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case taskDeletedMsg:
 		m.offline = false
-		m = m.setInflight(msg.id, nil).setDeleting(msg.id, false)
+		m = m.setInflight(msg.id, nil).setDeleting(msg.id, false).markGone(msg.id)
 		return m.sync(), nil
 
 	case deleteFailedMsg:
@@ -436,6 +509,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			tasks = append(append(append(tasks, m.tasks[:i]...), msg.task), m.tasks[i:]...)
 			m.tasks = tasks
 		}
+		m = m.unmarkGone(msg.task.ID) // it was not deleted after all
 		m.writeErr = deleteErrorText(msg.err)
 		return m.sync(), nil
 
@@ -1060,6 +1134,9 @@ func (m Model) status() string {
 	if m.syncBlocked {
 		return authExpiredText
 	}
+	if m.rtAuth {
+		return realtimeAuthText
+	}
 	if m.loaded && m.err != nil {
 		return "could not refresh: " + domain.SanitizeText(m.err.Error())
 	}
@@ -1289,7 +1366,8 @@ func (m Model) deleteTask(tk domain.Task) (tea.Model, tea.Cmd) {
 	cmd := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
-		if err := w.DeleteTask(ctx, tk.ID); err != nil {
+		// 404: someone else deleted it first, which is what was wanted (as in the queue drain).
+		if err := w.DeleteTask(ctx, tk.ID); err != nil && !isNotFound(err) {
 			return deleteFailedMsg{task: tk, index: idx, err: err}
 		}
 		return taskDeletedMsg{id: tk.ID}

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/ui"
 )
 
@@ -411,5 +412,49 @@ func TestStoreDoneUndoDoneSpawnsADuplicateLikeTheHook(t *testing.T) {
 	}
 	if len(dues) != 2 || dues[0] != dues[1] {
 		t.Fatalf("expected two spawned occurrences with the same due (the hook's behaviour), got %v", dues)
+	}
+}
+
+// The demo's stand-in stream: Kimberly adds a task for Alex after the delay,
+// the store keeps it, and the badge lights up live; cancelling stops it.
+func TestEventsKimberlyAddsATaskLive(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now },
+		Realtime: func() <-chan pbapi.Event { return s.Events(ctx, 10*time.Millisecond) }})
+	var cur tea.Model = m
+	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	cur, start := cur.Update(m.Init()().(tea.BatchMsg)[0]())
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; !strings.Contains(first, "● 2 NEW") {
+		t.Fatalf("start: %q", first)
+	}
+	// The stream starts after the load; Kimberly's task arrives through it.
+	cur, wait := cur.Update(start())
+	cur, _ = cur.Update(wait())
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; !strings.Contains(first, "● 3 NEW") {
+		t.Fatalf("badge did not light live: %q", first)
+	}
+
+	ch := s.Events(ctx, 10*time.Millisecond)
+	ev, ok := <-ch
+	if !ok || ev.Kind != pbapi.EventRecord || ev.Collection != pbapi.CollectionTasks || ev.Action != "create" {
+		t.Fatalf("event = %+v ok=%v", ev, ok)
+	}
+	if _, ok := <-ch; ok {
+		t.Fatal("the demo sends one event and closes")
+	}
+	d, _ := s.Load(ctx)
+	if find(d.Tasks, "demo0001").Title != "Pick up dry cleaning" {
+		t.Fatal("the store must keep the task for later reloads")
+	}
+
+	// Cancelled before the delay: nothing is sent and the channel closes.
+	cctx, ccancel := context.WithCancel(context.Background())
+	ch = s.Events(cctx, time.Hour)
+	ccancel()
+	if _, ok := <-ch; ok {
+		t.Fatal("event after cancel")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -316,7 +317,12 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 	ui.SweepStaleNotes(os.TempDir(), time.Now(), 24*time.Hour) // a crashed $EDITOR session's notes
 	if *demoMode {
 		store := demo.NewStore(time.Now)
-		if err := d.start(ui.Config{Me: demo.Me, Load: store.Load, Write: store}); err != nil {
+		dctx, dstop := context.WithCancel(context.Background())
+		defer dstop() // ends the demo's event goroutine when the program does
+		// No network stream in the demo: a simulated one has Kimberly add a task.
+		cfg := ui.Config{Me: demo.Me, Load: store.Load, Write: store,
+			Realtime: func() <-chan pbapi.Event { return store.Events(dctx, demo.EventDelay) }}
+		if err := d.start(cfg); err != nil {
 			fmt.Fprintln(stderr, "vandag-tui:", err)
 			return 1
 		}
@@ -356,6 +362,11 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		d.offlineFiles(&cfg, base, me.User)
 		user = me.User
 	}
+	// Live updates: the stream starts after the first load (see ui.Config) and
+	// stops with the program (ctx is cancelled when this function returns).
+	rf := &refresher{base: base, client: newClient, store: d.store, now: time.Now}
+	cfg.Realtime = func() <-chan pbapi.Event { return newClient.NewDataRealtime().WithRefresh(rf.force).Run(ctx) }
+	cfg.Refresh = rf.maybe // the UI's tick keeps a long session's token fresh
 	if path := d.seenFile(); path != "" && user != "" {
 		cfg.Seen = seenstore.New(path, base, user) // per server and user, apart from the sign-in file
 	}
@@ -420,4 +431,62 @@ func resolveMe(members []domain.Member, userID domain.UserID) (domain.Member, bo
 		}
 	}
 	return domain.Member{}, false
+}
+
+// refreshWithin is how close to its expiry a token is renewed.
+const refreshWithin = time.Hour
+
+// jwtExp reads the `exp` claim of a PocketBase token without verifying it
+// (like jwtUserID: it only decides when to ask the server for a new one).
+func jwtExp(token string) (time.Time, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return time.Time{}, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var claims struct {
+		Exp float64 `json:"exp"`
+	}
+	if json.Unmarshal(raw, &claims) != nil || claims.Exp <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(claims.Exp), 0), true
+}
+
+// refresher renews the sign-in token of a running session: the client uses the
+// new one from its next request on (SetToken) and it is saved to the auth
+// store so the next start has it. One refresh at a time.
+type refresher struct {
+	mu     sync.Mutex
+	base   string
+	client *pbapi.Client
+	store  authstore.Store
+	now    func() time.Time
+}
+
+// force refreshes now. A rejected token is pbapi.ErrUnauthorized: the sign-in
+// really expired.
+func (r *refresher) force(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res, err := r.client.Refresh(ctx)
+	if err != nil {
+		return err
+	}
+	r.client.SetToken(res.Token)
+	_ = r.store.Save(authstore.Creds{Server: r.base, Token: res.Token}) // best effort, as at start
+	return nil
+}
+
+// maybe refreshes when the token expires within refreshWithin (or already has).
+// A token whose expiry cannot be read is left alone.
+func (r *refresher) maybe(ctx context.Context) error {
+	exp, ok := jwtExp(r.client.CurrentToken())
+	if !ok || exp.Sub(r.now()) > refreshWithin {
+		return nil
+	}
+	return r.force(ctx)
 }

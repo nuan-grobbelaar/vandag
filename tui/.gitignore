@@ -1,0 +1,3 @@
+# built binary (go build ./cmd/vandag-tui)
+/cmd/vandag-tui/vandag-tui
+/vandag-tui

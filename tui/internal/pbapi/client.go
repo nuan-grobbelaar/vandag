@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type Client struct {
 	// Token is the raw PocketBase auth token sent in the Authorization
 	// header. Empty when signed out.
 	Token string
+	tokMu sync.RWMutex // guards Token once requests run concurrently (see SetToken)
 
 	// Injected for tests; New sets the real implementations.
 	now      func() time.Time
@@ -100,8 +102,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", c.Token)
+	if tok := c.CurrentToken(); tok != "" {
+		req.Header.Set("Authorization", tok)
 	}
 
 	resp, err := c.HTTP.Do(req)
@@ -147,4 +149,19 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// CurrentToken is the token to send now. Use it, not the Token field, from a
+// goroutine that can run while SetToken does.
+func (c *Client) CurrentToken() string {
+	c.tokMu.RLock()
+	defer c.tokMu.RUnlock()
+	return c.Token
+}
+
+// SetToken replaces the token (after a refresh) safely for concurrent users.
+func (c *Client) SetToken(t string) {
+	c.tokMu.Lock()
+	c.Token = t
+	c.tokMu.Unlock()
 }
