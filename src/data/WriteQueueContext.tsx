@@ -7,6 +7,18 @@ import { list, remove, QUEUE_CHANGED_EVENT, type QueueEntry } from './writeQueue
 interface WriteQueueContextValue {
   /** recordIds with a queued-but-not-yet-synced write, for the "will sync" badge. */
   pendingRecordIds: Set<string>;
+  /**
+   * recordId -> the merged patch from every queued 'update' entry for it,
+   * oldest-to-newest so a later queued edit overrides an earlier one on the
+   * same field. useTasks() applies these on top of the last-synced record
+   * so the UI reflects a queued write immediately instead of only once it
+   * actually reaches the server — without this, marking a task done while
+   * offline queued the write correctly but the row never looked done and
+   * looked broken (tapping again just silently queued more no-op writes).
+   */
+  pendingPatches: Map<string, Record<string, unknown>>;
+  /** recordIds with a queued 'delete' — useTasks() hides these locally rather than waiting for the delete to actually reach the server. */
+  pendingDeletes: Set<string>;
 }
 
 const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(undefined);
@@ -21,10 +33,14 @@ const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(unde
 export function WriteQueueProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
   const [pendingRecordIds, setPendingRecordIds] = useState<Set<string>>(new Set());
+  const [pendingPatches, setPendingPatches] = useState<Map<string, Record<string, unknown>>>(new Map());
+  const [pendingDeletes, setPendingDeletes] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (!isAuthenticated) {
       setPendingRecordIds(new Set());
+      setPendingPatches(new Map());
+      setPendingDeletes(new Set());
       return;
     }
 
@@ -35,6 +51,23 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       const entries = await list();
       if (cancelled) return;
       setPendingRecordIds(new Set(entries.filter((e): e is QueueEntry & { recordId: string } => !!e.recordId).map((e) => e.recordId)));
+
+      // entries is oldest-first (writeQueue.ts's list()) — walking in that
+      // order means a later queued edit's fields correctly override an
+      // earlier one's on the same record.
+      const patches = new Map<string, Record<string, unknown>>();
+      const deletes = new Set<string>();
+      for (const entry of entries) {
+        if (!entry.recordId) continue; // 'create' entries have no existing record to patch
+        if (entry.action === 'delete') {
+          deletes.add(entry.recordId);
+          patches.delete(entry.recordId);
+        } else {
+          patches.set(entry.recordId, { ...patches.get(entry.recordId), ...entry.data });
+        }
+      }
+      setPendingPatches(patches);
+      setPendingDeletes(deletes);
     }
 
     async function drain() {
@@ -104,11 +137,22 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthenticated]);
 
-  return <WriteQueueContext.Provider value={{ pendingRecordIds }}>{children}</WriteQueueContext.Provider>;
+  return (
+    <WriteQueueContext.Provider value={{ pendingRecordIds, pendingPatches, pendingDeletes }}>
+      {children}
+    </WriteQueueContext.Provider>
+  );
 }
 
 export function usePendingWrites(): Set<string> {
   const ctx = useContext(WriteQueueContext);
   if (!ctx) throw new Error('usePendingWrites must be used within WriteQueueProvider');
   return ctx.pendingRecordIds;
+}
+
+/** The queued-but-unsynced changes to apply on top of the last-synced tasks — see useTasks.ts. */
+export function usePendingTaskPatches(): { patches: Map<string, Record<string, unknown>>; deletes: Set<string> } {
+  const ctx = useContext(WriteQueueContext);
+  if (!ctx) throw new Error('usePendingTaskPatches must be used within WriteQueueProvider');
+  return { patches: ctx.pendingPatches, deletes: ctx.pendingDeletes };
 }

@@ -6,9 +6,9 @@ import Markdown from 'markdown-to-jsx';
 import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
 import { useTasks } from '../data/useTasks';
-import { updateTask, deleteTask, toggleDone } from '../data/mutations';
+import { updateTask, deleteTask, toggleTaskDoneFor } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
-import { formatTaskDueDateTime, daysOverdue } from '../data/dayBucketing';
+import { formatTaskDueDateTime, daysOverdue, isTaskDoneFor } from '../data/dayBucketing';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
 function describeError(err: ClientResponseError): string {
@@ -27,7 +27,7 @@ type Mode = 'view' | 'edit';
 export function TaskPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
-  const { householdTimezone } = useAuth();
+  const { householdTimezone, me } = useAuth();
   const { members } = useMembers();
   const { tasks, loading } = useTasks();
   const { attempt, notify } = useToast();
@@ -38,7 +38,7 @@ export function TaskPage() {
   const [mode, setMode] = useState<Mode>('view');
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
-  const [assignee, setAssignee] = useState('');
+  const [assignee, setAssignee] = useState<string[]>([]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
 
@@ -69,7 +69,7 @@ export function TaskPage() {
     if (!task) return;
     setTitle(task.title);
     setNotes(task.notes ?? '');
-    setAssignee(task.assignee ?? '');
+    setAssignee(task.assignee);
     setDate(task.due ? formatInTimeZone(new Date(task.due), tz, 'yyyy-MM-dd') : '');
     setTime(task.due && !task.all_day ? formatInTimeZone(new Date(task.due), tz, 'HH:mm') : '');
     setNotesPreview(false);
@@ -86,6 +86,10 @@ export function TaskPage() {
     setMode('view');
   }
 
+  function toggleAssignee(memberId: string) {
+    setAssignee((prev) => (prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]));
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim() || !task) return;
@@ -96,7 +100,7 @@ export function TaskPage() {
       const result = await updateTask(task.id, {
         title: title.trim(),
         notes: notes.trim() || undefined,
-        assignee: assignee || null,
+        assignee,
         due: due ? due.toISOString() : null,
         all_day: date ? !time : undefined,
       });
@@ -125,10 +129,21 @@ export function TaskPage() {
   }
 
   if (mode === 'view') {
-    const done = task.status === 'done';
-    const assigneeName = members.find((m) => m.id === task.assignee)?.name ?? 'Inbox (unassigned)';
+    const viewerId = me?.id ?? '';
+    const done = isTaskDoneFor(task, viewerId);
+    // Everyone can toggle a single-assignee/unassigned task (unchanged,
+    // matches the household's "everyone can do everything" trust model).
+    // A multi-assign task can only be toggled by an actual assignee — a
+    // creator just watching, or anyone else, gets a read-only checkbox.
+    const canToggle = task.assignee.length <= 1 || (!!me && task.assignee.includes(me.id));
+    const isMultiAssign = task.assignee.length > 1;
+    const assigneeNames =
+      task.assignee.length > 0
+        ? task.assignee.map((id) => members.find((m) => m.id === id)?.name ?? '?').join(', ')
+        : 'Inbox (unassigned)';
     const dueText = task.due ? formatTaskDueDateTime(task, tz) : 'No date';
     const lateDays = !done && task.due ? daysOverdue(task.due, tz) : 0;
+    const showBreakdown = isMultiAssign && !!me && me.id === task.created_by;
 
     return (
       <div className="flex flex-col gap-4 p-[18px]">
@@ -144,9 +159,10 @@ export function TaskPage() {
           </h2>
           <button
             type="button"
-            onClick={() => attempt(() => toggleDone(task.id, !done), 'Could not update task')}
+            disabled={!canToggle}
+            onClick={() => attempt(() => toggleTaskDoneFor(task, viewerId, !done), 'Could not update task')}
             aria-label={done ? 'Mark not done' : 'Mark done'}
-            className="flex h-7 w-7 shrink-0 items-center justify-center"
+            className="flex h-7 w-7 shrink-0 items-center justify-center disabled:opacity-40"
           >
             {done ? (
               <span className="flex h-6 w-6 items-center justify-center bg-ink text-xs font-bold text-white">
@@ -168,9 +184,32 @@ export function TaskPage() {
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">Assigned to</span>
-            <span>{assigneeName}</span>
+            <span>{assigneeNames}</span>
           </div>
         </div>
+
+        {showBreakdown && (
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">Completion</span>
+            <div className="border-2 border-ink">
+              {task.assignee.map((id) => {
+                const name = members.find((m) => m.id === id)?.name ?? '?';
+                const memberDone = (task.completed_by ?? []).some((c) => c.member === id);
+                return (
+                  <div
+                    key={id}
+                    className="flex items-center justify-between border-b-2 border-ink px-3 py-2 text-[13px] font-bold text-ink last:border-b-0"
+                  >
+                    <span>{name}</span>
+                    <span className={memberDone ? 'text-ink' : 'text-ink/40'}>
+                      {memberDone ? 'Done' : 'Not yet'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">Notes</span>
@@ -225,6 +264,11 @@ export function TaskPage() {
     );
   }
 
+  // Recurring tasks stay single-assignee (rotation advances one person at a
+  // time server-side — see recurrence.pb.js), so editing one keeps the
+  // plain dropdown instead of the multiselect tags.
+  const isRecurring = !!task.recurrence;
+
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4 p-[18px]">
       {task.recurrence && (
@@ -268,21 +312,46 @@ export function TaskPage() {
         </label>
       </div>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">Assign to</span>
-        <select
-          value={assignee}
-          onChange={(e) => setAssignee(e.target.value)}
-          className="border-2 border-ink bg-paper px-3 py-2 text-[15px] font-bold text-ink outline-none"
-        >
-          <option value="">Inbox (unassigned)</option>
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {isRecurring ? (
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">Assign to</span>
+          <select
+            value={assignee[0] ?? ''}
+            onChange={(e) => setAssignee(e.target.value ? [e.target.value] : [])}
+            className="border-2 border-ink bg-paper px-3 py-2 text-[15px] font-bold text-ink outline-none"
+          >
+            <option value="">Inbox (unassigned)</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">
+            Assign to (tap to toggle, none = inbox)
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {members.map((m) => {
+              const selected = assignee.includes(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => toggleAssignee(m.id)}
+                  className={`border-2 border-ink px-2 py-1 text-[11px] font-extrabold uppercase ${
+                    selected ? 'bg-ink text-white' : 'bg-paper text-ink'
+                  }`}
+                >
+                  {m.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between">

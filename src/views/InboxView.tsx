@@ -24,7 +24,7 @@ export function InboxView() {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Offline — no data to show yet.</div>;
   }
 
-  const inbox = tasks.filter((t) => !t.assignee && t.status === 'open');
+  const inbox = tasks.filter((t) => t.assignee.length === 0 && t.status === 'open');
 
   if (inbox.length === 0) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Inbox is empty.</div>;

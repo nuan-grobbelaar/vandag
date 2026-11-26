@@ -45,3 +45,33 @@ body {
   color: var(--color-ink);
   font-family: var(--font-display);
 }
+
+/* Header's "Update" link (App.tsx) — a rocking rotate burst then a pause,
+   repeating, so it stays noticeable without being constant jitter. Skipped
+   entirely under reduced-motion; the link just sits still instead. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes update-shake {
+    0%,
+    50%,
+    100% {
+      transform: rotate(0deg);
+    }
+    10% {
+      transform: rotate(-5deg);
+    }
+    20% {
+      transform: rotate(5deg);
+    }
+    30% {
+      transform: rotate(-5deg);
+    }
+    40% {
+      transform: rotate(5deg);
+    }
+  }
+
+  .animate-update-shake {
+    display: inline-block;
+    animation: update-shake 2.4s ease-in-out infinite;
+  }
+}

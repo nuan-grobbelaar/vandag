@@ -60,8 +60,15 @@ export interface Task {
   household: HouseholdId;
   title: string;
   notes?: string;
-  /** nullable -> null means it's in the inbox pool */
-  assignee?: MemberId | null;
+  /**
+   * Multi-relation (widened from a single relation — see HANDOFF.md).
+   * Empty array means it's in the inbox pool. `length > 1` is a
+   * multi-assign task: each assignee completes their own part
+   * (`completed_by`), and `status`/`done_at` become a derived "done by
+   * everyone" flag rather than something toggled directly — see
+   * `dayBucketing.ts`'s `isTaskDoneFor`/`isRelevantToMember`.
+   */
+  assignee: MemberId[];
   /** set server-side by stamp.pb.js on create */
   created_by?: MemberId | null;
   /** nullable. Null = no date (backlog); dated but all_day = untimed "anytime". */
@@ -69,8 +76,11 @@ export interface Task {
   /** true = show in "anytime today", false = timed slot */
   all_day?: boolean;
   type?: TaskType;
+  /** For a multi-assign task (`assignee.length > 1`), true only once every assignee has completed it. */
   status: TaskStatus;
   done_at?: string | null;
+  /** Multi-assign only: who (of `assignee`) has completed this task instance, and when. */
+  completed_by?: { member: MemberId; done_at: string }[] | null;
   /** RRULE string, nullable */
   recurrence?: string | null;
   /** groups occurrences of one recurring series, nullable */

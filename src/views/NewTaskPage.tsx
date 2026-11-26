@@ -47,7 +47,7 @@ export function NewTaskPage() {
   const { notify } = useToast();
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
-  const [assignee, setAssignee] = useState('');
+  const [assignee, setAssignee] = useState<string[]>([]);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
 
@@ -132,6 +132,10 @@ export function NewTaskPage() {
     setRotation((prev) => (prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]));
   }
 
+  function toggleAssignee(memberId: string) {
+    setAssignee((prev) => (prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]));
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
@@ -142,7 +146,13 @@ export function NewTaskPage() {
       const result = await createTask({
         title: title.trim(),
         notes: notes.trim() || undefined,
-        assignee: (rotation[0] ?? assignee) || null,
+        // Recurring tasks stay single-assignee — rotation.pb.js advances
+        // one person at a time, so multi-assign and recurrence never
+        // combine (the "Repeats" toggle and the assignee tags already
+        // disable each other above). Falls back to whatever single
+        // assignee was picked before "Repeats" got turned on, same as
+        // rotation[0] falling back to the plain assignee pick before.
+        assignee: recurring ? [rotation[0] ?? assignee[0]].filter((id): id is string => !!id) : assignee,
         due: due ? due.toISOString() : null,
         all_day: date ? !time : undefined,
         type: recurring ? 'chore' : 'task',
@@ -200,28 +210,34 @@ export function NewTaskPage() {
         </label>
       </div>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">
-          Assign to
-        </span>
-        <select
-          value={assignee}
-          disabled={recurring && rotation.length > 0}
-          onChange={(e) => setAssignee(e.target.value)}
-          className="border-2 border-ink bg-paper px-3 py-2 text-[15px] font-bold text-ink outline-none disabled:opacity-40"
-        >
-          <option value="">Inbox (unassigned)</option>
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {!recurring && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] font-extrabold uppercase tracking-wide text-ink/50">
+            Assign to (tap to toggle, none = inbox)
+          </span>
+          <div className="flex flex-wrap gap-1">
+            {members.map((m) => {
+              const selected = assignee.includes(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => toggleAssignee(m.id)}
+                  className={`border-2 border-ink px-2 py-1 text-[11px] font-extrabold uppercase ${
+                    selected ? 'bg-ink text-white' : 'bg-paper text-ink'
+                  }`}
+                >
+                  {m.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <button
         type="button"
-        disabled={!date}
+        disabled={!date || assignee.length > 1}
         onClick={() => setRecurring((prev) => !prev)}
         className="flex items-center gap-2 disabled:opacity-40"
       >
@@ -233,7 +249,11 @@ export function NewTaskPage() {
           <span className="h-5 w-5 shrink-0 border-2 border-ink" />
         )}
         <span className="text-[13px] font-extrabold uppercase tracking-wide text-ink">
-          Repeats {!date && <span className="normal-case text-ink/40">(pick a date first)</span>}
+          Repeats{' '}
+          {!date && <span className="normal-case text-ink/40">(pick a date first)</span>}
+          {date && assignee.length > 1 && (
+            <span className="normal-case text-ink/40">(single assignee only)</span>
+          )}
         </span>
       </button>
 
