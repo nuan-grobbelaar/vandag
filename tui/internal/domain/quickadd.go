@@ -22,6 +22,15 @@ import (
 //	  source: 'manual',
 //	})   // and createTask adds status: 'open'
 //
+// A repeating chore (step 7, QuickAddInput.Repeat) instead sends, as the TS
+// does with "Repeats" on:
+//
+//	assignee: [rotation[0] ?? assignee[0]] (none: []), type: 'chore',
+//	recurrence: recurrenceString, series_id: randomUUID(),
+//	rotation: rotation.length > 0 ? rotation : null
+//
+// and needs a date. See rrule.go for the string.
+//
 // So an all-day task is stored as household-local midnight of its day (not
 // UTC midnight), with all_day true; a task with no date sends due null and
 // leaves all_day out.
@@ -47,6 +56,15 @@ type QuickAddInput struct {
 	// Clock is the optional time as typed ("" = anytime / all day). It is
 	// only used when there is a date, like the web form's disabled time input.
 	Clock string
+	// Repeat makes it a recurring chore (nil = a plain task). It needs a
+	// date; Rotation (members in the order they were picked) is optional.
+	// Assignee is then only the fallback for the one assignee, as in
+	// NewTaskPage: `[rotation[0] ?? assignee[0]]`.
+	Repeat   *Repeat
+	Rotation []MemberID
+	// SeriesID is the new series' id; "" makes QuickAddPayload draw a fresh
+	// one (crypto.randomUUID() in the web). Tests pin it.
+	SeriesID string
 }
 
 // ParseClock reads a time typed as HH:MM, H:MM, HHMM or HMM and returns it
@@ -178,13 +196,25 @@ func QuickAddPayload(in QuickAddInput, tz string, now time.Time) (map[string]any
 	}
 	assignee := append([]MemberID{}, in.Assignee...) // non-nil: sends [] for the inbox
 	typ, src := TypeTask, SourceManual
+	if in.Repeat != nil {
+		typ = TypeChore
+		// Recurring tasks stay single-assignee: rotation[0], else the one
+		// plain pick, else nobody.
+		assignee = []MemberID{}
+		if id := SeriesAssignee(in.Rotation, in.Assignee); id != "" {
+			assignee = []MemberID{id}
+		}
+	}
 	ni := NewTaskInput{Title: title, Assignee: assignee, Type: &typ, Source: &src}
 
 	date := DateKey(in.When, in.Date, now, tz)
+	if in.Repeat != nil && date == "" {
+		return nil, errors.New("repeat needs a date")
+	}
 	var none *string
 	ni.Due = &none // due: null unless there is a date
+	clock := strings.TrimSpace(in.Clock)
 	if date != "" {
-		clock := strings.TrimSpace(in.Clock)
 		inst, err := ZonedInstant(date, clock, mustLoc(tz))
 		if err != nil {
 			return nil, err
@@ -195,12 +225,28 @@ func QuickAddPayload(in QuickAddInput, tz string, now time.Time) (map[string]any
 		allDay := clock == ""
 		ni.AllDay = &allDay
 	}
+	if in.Repeat != nil {
+		rule, err := BuildRRule(*in.Repeat, date, clock, mustLoc(tz))
+		if err != nil {
+			return nil, err
+		}
+		id := in.SeriesID
+		if id == "" {
+			id = NewSeriesID()
+		}
+		ni.Recurrence, ni.SeriesID = &rule, &id
+		if len(in.Rotation) > 0 {
+			ni.Rotation = append([]MemberID{}, in.Rotation...)
+		}
+	}
 	m := NewTaskPayload(ni)
-	// NewTaskPage also sends these three as explicit nulls for a
-	// non-recurring task; NewTaskInput cannot express null for them.
-	m["recurrence"] = nil
-	m["series_id"] = nil
-	m["rotation"] = nil
+	// NewTaskPage sends these three as explicit nulls when they do not
+	// apply; NewTaskInput cannot express null for them.
+	for _, k := range []string{"recurrence", "series_id", "rotation"} {
+		if _, ok := m[k]; !ok {
+			m[k] = nil
+		}
+	}
 	return m, nil
 }
 
@@ -214,6 +260,15 @@ func NewTaskFromPayload(id TaskID, household HouseholdID, createdBy MemberID, pa
 	}
 	if v, ok := payload["source"].(TaskSource); ok {
 		t.Source = v
+	}
+	if v, ok := payload["recurrence"].(string); ok {
+		t.Recurrence = v
+	}
+	if v, ok := payload["series_id"].(string); ok {
+		t.SeriesID = v
+	}
+	if ids, ok := patchIDs(payload["rotation"]); ok && len(ids) > 0 {
+		t.Rotation = ids
 	}
 	if t.Assignee == nil {
 		t.Assignee = []MemberID{}

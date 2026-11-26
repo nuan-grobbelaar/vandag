@@ -323,3 +323,93 @@ func TestDemoShowsTheNewBadgeAndUpdates(t *testing.T) {
 		t.Errorf("badge after esc: %q", first)
 	}
 }
+
+// CreateTask keeps the recurrence fields, and (like recurrence.pb.js) doing a
+// recurring task makes its next occurrence, rotated to the next member.
+func TestStoreKeepsRecurrenceAndSpawnsTheNextOnDone(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	d0, _ := s.Load(context.Background())
+	other := ""
+	for _, m := range d0.Members {
+		if m.ID != Me {
+			other = m.ID
+		}
+	}
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", Clock: "20:00", SeriesID: "sid",
+		Repeat: &domain.Repeat{Freq: domain.FreqWeekly, ByDay: []string{"SU"}}, Rotation: []domain.MemberID{Me, other},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.CreateTask(context.Background(), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Recurrence == "" || saved.SeriesID != "sid" || !reflect.DeepEqual(saved.Rotation, []domain.MemberID{Me, other}) || saved.Type != domain.TypeChore {
+		t.Fatalf("saved = %+v", saved)
+	}
+	d1, _ := s.Load(context.Background())
+	if got := find(d1.Tasks, saved.ID); got.Recurrence != saved.Recurrence || !reflect.DeepEqual(got.Rotation, saved.Rotation) {
+		t.Fatalf("a reload lost the recurrence: %+v", got)
+	}
+	n := len(d1.Tasks)
+	if _, err := s.UpdateTask(context.Background(), saved.ID, domain.ToggleDonePatch(true, now)); err != nil {
+		t.Fatal(err)
+	}
+	d2, _ := s.Load(context.Background())
+	if len(d2.Tasks) != n+1 {
+		t.Fatalf("done should add the next occurrence: %d -> %d", n, len(d2.Tasks))
+	}
+	next := d2.Tasks[len(d2.Tasks)-1]
+	if next.Title != "Bins out" || next.Status != domain.StatusOpen || next.SeriesID != "sid" || next.Recurrence != saved.Recurrence ||
+		!reflect.DeepEqual(next.Assignee, []domain.MemberID{other}) || next.DoneAt != "" {
+		t.Fatalf("next = %+v", next)
+	}
+	// 20:00 CEST on Sun 29 Mar (TZOFFSET=120, made after the change) -> 20:00 CEST on 5 Apr
+	if next.Due != "2026-04-05 18:00:00.000Z" {
+		t.Fatalf("next due = %q", next.Due)
+	}
+	// undoing then redoing: undone -> open never spawns; the second done does
+	if _, err := s.UpdateTask(context.Background(), saved.ID, domain.ToggleDonePatch(false, now)); err != nil {
+		t.Fatal(err)
+	}
+	d3, _ := s.Load(context.Background())
+	if len(d3.Tasks) != n+1 {
+		t.Fatalf("undo must not spawn: %d", len(d3.Tasks))
+	}
+}
+
+// done -> undo -> done spawns a second occurrence with the same due. The real
+// hook (recurrence.pb.js) has the same flaw: it fires on every open->done edge
+// and never checks whether the next occurrence already exists. It is being
+// fixed separately; the demo mirrors it, and this pins the current behaviour so
+// the change is noticed (update this test when the hook is fixed).
+func TestStoreDoneUndoDoneSpawnsADuplicateLikeTheHook(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", SeriesID: "sid", Repeat: &domain.Repeat{Freq: domain.FreqDaily},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.CreateTask(context.Background(), payload)
+	ctx := context.Background()
+	for _, done := range []bool{true, false, true} {
+		if _, err := s.UpdateTask(ctx, saved.ID, domain.ToggleDonePatch(done, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := s.Load(ctx)
+	var dues []string
+	for _, tk := range d.Tasks {
+		if tk.SeriesID == "sid" && tk.ID != saved.ID {
+			dues = append(dues, tk.Due)
+		}
+	}
+	if len(dues) != 2 || dues[0] != dues[1] {
+		t.Fatalf("expected two spawned occurrences with the same due (the hook's behaviour), got %v", dues)
+	}
+}

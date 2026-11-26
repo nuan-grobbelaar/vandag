@@ -569,7 +569,8 @@ func (t Today) layout() layoutInfo {
 	// An open panel is what you are working in, so it is granted space
 	// before everything else; the boxed form first, then the compact one.
 	if qa := t.p.QuickAdd; qa != nil {
-		switch full, compact := qa.Height(t.p.Width, false), qa.Height(t.p.Width, true); {
+		full, compact, least := qa.Height(t.p.Width, false), qa.Height(t.p.Width, true), qa.MinHeight(t.p.Width)
+		switch {
 		case budget >= full:
 			l.panelH = full
 		case budget >= compact:
@@ -584,6 +585,10 @@ func (t Today) layout() layoutInfo {
 				l.panelH = full
 			case budget >= compact:
 				l.panelH, l.panelCompact = compact, true
+			case budget >= least:
+				// The repeating panel squeezed further: whatever is left,
+				// clipped around the input line and the focused row.
+				l.panelH, l.panelCompact = budget, true
 			default:
 				l.panelNoRoom = true
 			}
@@ -683,7 +688,7 @@ func (t Today) View() string {
 		parts = append(parts, dim(t.inboxBox(w, l.listH)))
 	}
 	if l.panelH > 0 {
-		parts = append(parts, p.QuickAdd.SetWidth(w).View(w, l.panelCompact))
+		parts = append(parts, p.QuickAdd.SetWidth(w).WithRows(l.panelH).View(w, l.panelCompact))
 	}
 	body := strings.Join(parts, "\n")
 	used := 0

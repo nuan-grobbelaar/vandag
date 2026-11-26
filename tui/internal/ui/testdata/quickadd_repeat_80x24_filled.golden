@@ -1,0 +1,24 @@
+ALEX'S DAY                                          WED 26 NOV   [A] ALL TASKS →
+ 1 ALEX   2 KIMBERLY   3 INBOX·2 
+────────────────────────────────────────────────────────────────────────────────
+ 23:19  Test                                                                [ ] 
+┌─ ANYTIME ────────────────────────────────────────────────────────────────────┐
+│┃ 09:30  Standup                                                          [ ] │
+│         Fix light switch                                            62d  [ ] │
+│         Take Out Paper Bin                                          48d  [ ] │
+│         Take Out Trash                                              45d  [ ] │
+│         Pack bags                                                   1/2  [ ] │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌─ QUICK ADD · REPEATING ──────────────────────────────────────────────────────┐
+│ > Bins out                                                                   │
+│ when    TODAY  TOMORROW  SUN 30 NOV    at 20:00                              │
+│ repeat  OFF  DAILY  WEEKLY  MONTHLY    every 1                               │
+│ on      MO  TU  WE  TH  FR  SA  SU                                           │
+│ rotate  1 ALEX  2 KIMBERLY    replaces "for"                                 │
+│ next    SUN 30 NOV alex · SUN 7 DEC kimberly · SUN 14 DEC alex               │
+└────────────────────────────────────────────────────────────────── enter add ─┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ [ + QUICK ADD ]                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+tab next field  ←/→ change  ctrl+r repeat off  enter add  esc cancel

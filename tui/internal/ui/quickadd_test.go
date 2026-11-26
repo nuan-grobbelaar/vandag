@@ -53,6 +53,8 @@ func qk(k string) tea.KeyMsg {
 		return tea.KeyMsg{Type: tea.KeyRight}
 	case "backspace":
 		return tea.KeyMsg{Type: tea.KeyBackspace}
+	case "ctrl+r":
+		return tea.KeyMsg{Type: tea.KeyCtrlR}
 	case "ctrl+c":
 		return tea.KeyMsg{Type: tea.KeyCtrlC}
 	}
@@ -915,7 +917,7 @@ func TestPanelFooterFromKeymapContext(t *testing.T) {
 	normal := lastLine(m)
 	m, _ = qtap(m, "?", "?") // the Help screen, closed again, must leave nothing behind in the panel
 	m, _ = qtap(m, "a")
-	const want = "tab next field  ←/→ change  space toggle  enter add  esc cancel"
+	const want = "tab next field  ←/→ change  space toggle  ctrl+r repeat  enter add  esc cancel"
 	if got := strings.TrimRight(lastLine(m), " "); got != want {
 		t.Fatalf("panel footer = %q\nwant %q", got, want)
 	}

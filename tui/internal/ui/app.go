@@ -583,7 +583,7 @@ func (m Model) updateHelp(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) keysNow() keymap.Map {
 	switch {
 	case m.quickAddOpen:
-		return m.keys.For(keymap.CtxQuickAdd)
+		return m.keys.For(keymap.CtxQuickAdd).WithRepeat(m.qa.Repeating())
 	case m.screen == ScreenEdit:
 		return m.keys.For(keymap.CtxEdit)
 	case m.screen == ScreenUpdates:
@@ -607,7 +607,7 @@ func (m Model) keysNow() keymap.Map {
 // listKeys is the keymap of the list underneath, whatever screen is on top.
 func (m Model) listKeys() keymap.Map {
 	if m.quickAddOpen {
-		return m.keys.For(keymap.CtxQuickAdd)
+		return m.keys.For(keymap.CtxQuickAdd).WithRepeat(m.qa.Repeating())
 	}
 	return m.keys.For(m.today.Context()).WithFilterOff(m.today.FilterApplied())
 }
@@ -878,7 +878,7 @@ func (m Model) sync() Model {
 	m.newSince = domain.NewTasksFor(m.tasks, m.me, m.lastSeen)
 	var qa *screens.QuickAdd
 	if m.quickAddOpen {
-		q := m.qa.SetWidth(m.width)
+		q := m.qa.SetWidth(m.width).SetNow(m.now)
 		qa = &q
 	}
 	m.today = m.today.SetProps(screens.Props{

@@ -61,6 +61,7 @@ type Map struct {
 	QACancel             key.Binding // esc
 	QADayUp, QADayDown   key.Binding // +/-: shift the date chip by a day
 	QAWeekUp, QAWeekDown key.Binding // ]/[: ... by a week
+	QARepeat             key.Binding // ctrl+r: turn repeating on/off (quick add only, not Edit)
 
 	// Edit screen (CtxEdit only; it also uses the QA* bindings above).
 	EditNotes key.Binding // ctrl+e: edit the notes in $EDITOR
@@ -137,6 +138,7 @@ func Default(tabs int) Map {
 		QADayDown:    key.NewBinding(key.WithKeys("-", "_"), key.WithHelp("-", "previous day")),
 		QAWeekUp:     key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "next week")),
 		QAWeekDown:   key.NewBinding(key.WithKeys("["), key.WithHelp("[", "previous week")),
+		QARepeat:     key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "repeat")),
 		qaChangeHelp: key.NewBinding(key.WithKeys("left", "right"), key.WithHelp("←/→", "change")),
 		moveHelp:     key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "move")),
 		topBotHelp:   key.NewBinding(key.WithKeys("g", "G"), key.WithHelp("g/G", "top/bottom")),
@@ -151,7 +153,7 @@ func (m Map) For(ctx Context) Map {
 		&m.Claim, &m.Watching, &m.Tomorrow, &m.Back, &m.Add, &m.Open, &m.Edit, &m.Delete, &m.Yes, &m.No,
 		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
-		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.EditNotes,
+		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
 	for _, b := range all {
 		b.SetEnabled(false)
@@ -166,6 +168,7 @@ func (m Map) For(ctx Context) Map {
 	switch ctx {
 	case CtxQuickAdd: // the panel owns every key: nothing else applies, and q is just a letter
 		on(panel...)
+		on(&m.QARepeat)
 		return m
 	case CtxEdit: // same: the screen owns every key
 		on(panel...)
@@ -220,6 +223,17 @@ func (m Map) For(ctx Context) Map {
 		m.Back.SetHelp("w/esc", "back")
 	case CtxTomorrow:
 		m.Back.SetHelp("t/esc", "back")
+	}
+	return m
+}
+
+// WithRepeat returns the map with ctrl+r's footer text for the panel's state:
+// `repeat` while it is off, `repeat off` while it is on.
+func (m Map) WithRepeat(on bool) Map {
+	if on {
+		m.QARepeat.SetHelp("ctrl+r", "repeat off")
+	} else {
+		m.QARepeat.SetHelp("ctrl+r", "repeat")
 	}
 	return m
 }
@@ -282,6 +296,7 @@ func (m Map) entries() []entry {
 		{m.QANext, 6},
 		{m.qaChangeHelp, 5},
 		{m.QAToggle, 4},
+		{m.QARepeat, 5}, // "ctrl+r repeat off" is longer: at 80 columns while repeating, `space toggle` goes first
 		{m.EditNotes, 5},
 		{m.QASave, 10},
 		{m.QACancel, 9},
@@ -418,7 +433,7 @@ var helpOnly = map[string]string{
 	"Yes": "part of delete (y to confirm)", "No": "part of delete (y to confirm)",
 	"QANext": "panel keys: ? is text there", "QAPrev": "panel keys", "QALeft": "panel keys", "QARight": "panel keys",
 	"QAToggle": "panel keys", "QASave": "panel keys", "QACancel": "panel keys", "QADayUp": "panel keys",
-	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "EditNotes": "Edit screen only",
+	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
 	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",
 }

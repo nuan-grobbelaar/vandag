@@ -78,10 +78,47 @@ func (s *Store) UpdateTask(_ context.Context, id string, patch map[string]any) (
 	for i, t := range d.Tasks {
 		if t.ID == id {
 			d.Tasks[i] = domain.ApplyPatch(t, patch)
-			return d.Tasks[i], nil
+			saved := d.Tasks[i]
+			if t.Status == domain.StatusOpen && saved.Status == domain.StatusDone {
+				s.spawnNext(d, saved)
+			}
+			return saved, nil
 		}
 	}
 	return domain.Task{}, fmt.Errorf("demo: no task %q", id)
+}
+
+// spawnNext is recurrence.pb.js: when a recurring task goes open -> done, the
+// next occurrence is created with the due advanced by the rule and the
+// assignee advanced along the rotation. s.mu is held.
+func (s *Store) spawnNext(d *ui.Data, done domain.Task) {
+	if done.Recurrence == "" || done.Due == "" {
+		return
+	}
+	due, ok := domain.ParsePBTime(done.Due)
+	if !ok {
+		return
+	}
+	next, err := domain.HookNextDue(done.Recurrence, due)
+	if err != nil {
+		return
+	}
+	var current domain.MemberID
+	if len(done.Assignee) > 0 {
+		current = done.Assignee[0]
+	}
+	assignee := []domain.MemberID{}
+	if id := domain.NextAssignee(done.Rotation, current); id != "" {
+		assignee = append(assignee, id)
+	}
+	s.seq++
+	t := done
+	t.ID = fmt.Sprintf("demo%04d", s.seq)
+	t.Assignee, t.Due = assignee, pb(next)
+	t.Status, t.DoneAt, t.CompletedBy = domain.StatusOpen, "", nil
+	t.Created = pb(s.now())
+	t.Updated = t.Created
+	d.Tasks = append(d.Tasks, t)
 }
 
 // CreateTask implements ui.Writer: it stores the task like the server would
@@ -126,10 +163,11 @@ func Data(now time.Time) ui.Data {
 	at := func(offset, hh, mm int) string {
 		return pb(day.AddDate(0, 0, offset).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute))
 	}
-	// allDay is an all-day due on day+offset (stored at UTC midnight, like the web app).
+	// allDay is an all-day due on day+offset, stored at household-local
+	// midnight of that day, which is what the web form and quick add send.
 	allDay := func(offset int) string {
 		d := day.AddDate(0, 0, offset)
-		return pb(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC))
+		return pb(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc))
 	}
 	// Next-up: two hours from now, so the bar is always shown (unless that
 	// would cross midnight, then 23:30).
