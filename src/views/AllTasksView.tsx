@@ -9,7 +9,8 @@ import { useToast } from '../data/ToastContext';
 import { usePendingWrites } from '../data/WriteQueueContext';
 import {
   formatTaskTime,
-  effectiveDue,
+  addDaysToKey,
+  effectiveDueFor,
   isRelevantToMember,
   isTaskDoneFor,
   isObserverRow,
@@ -17,8 +18,6 @@ import {
   taskProgressFor,
 } from '../data/dayBucketing';
 import type { Task } from '../types';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Everything assigned to one member — past and future, not just today.
 // Reached via the "All tasks" link in the day header.
@@ -69,18 +68,21 @@ export function AllTasksView() {
   // day (see dayBucketing.ts's effectiveDue).
   const dated = mine
     .filter((t): t is Task & { due: string } => !!t.due)
-    .sort((a, b) => new Date(effectiveDue(a)!).getTime() - new Date(effectiveDue(b)!).getTime());
+    .sort(
+      (a, b) =>
+        new Date(effectiveDueFor(a, memberId)!).getTime() - new Date(effectiveDueFor(b, memberId)!).getTime(),
+    );
 
   const todayKey = formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd');
-  const yesterdayKey = formatInTimeZone(new Date(Date.now() - DAY_MS), householdTimezone, 'yyyy-MM-dd');
-  const tomorrowKey = formatInTimeZone(new Date(Date.now() + DAY_MS), householdTimezone, 'yyyy-MM-dd');
+  const yesterdayKey = addDaysToKey(todayKey, -1);
+  const tomorrowKey = addDaysToKey(todayKey, 1);
 
   // Grouped by household-local calendar day, oldest -> newest — reasonable
   // default since no ordering was specified; flip the sort above if newest
   // first reads better in practice.
   const dateGroups: { key: string; label: string; tasks: Task[] }[] = [];
   for (const task of dated) {
-    const due = effectiveDue(task)!;
+    const due = effectiveDueFor(task, memberId)!;
     const key = formatInTimeZone(new Date(due), householdTimezone, 'yyyy-MM-dd');
     let group = dateGroups[dateGroups.length - 1];
     if (!group || group.key !== key) {
@@ -123,7 +125,7 @@ export function AllTasksView() {
           </div>
           <div className="mx-[18px] mb-4 border-2 border-ink">
             {group.tasks.map((task) => {
-              const time = task.due && !task.all_day ? formatTaskTime(effectiveDue(task)!, householdTimezone) : '';
+              const time = task.due && !task.all_day ? formatTaskTime(effectiveDueFor(task, memberId)!, householdTimezone) : '';
               const done = isTaskDoneFor(task, memberId);
               const isObserver = isObserverRow(task, memberId);
               const progress = taskProgressFor(task, memberId);

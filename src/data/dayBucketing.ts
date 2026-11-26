@@ -22,6 +22,32 @@ export function effectiveDue(task: Task): string | null {
 }
 
 /**
+ * `effectiveDue` from `memberId`'s own point of view. For a multi-assign
+ * task where they've finished their part, that's their own `completed_by`
+ * time — the task itself stays `open` until everyone's done, so plain
+ * `effectiveDue` would still say `due`, and their done row would vanish
+ * from every day view once the due day passed instead of sitting on the
+ * day they actually checked it off.
+ */
+export function effectiveDueFor(task: Task, memberId: string): string | null {
+  if (task.assignee.length > 1 && task.assignee.includes(memberId)) {
+    const mine = (task.completed_by ?? []).find((c) => c.member === memberId);
+    if (mine?.done_at) return mine.done_at;
+  }
+  return effectiveDue(task);
+}
+
+/**
+ * Shift a `yyyy-MM-dd` household day key by whole calendar days. Done on
+ * the date itself, never as `now ± 24h`: on a DST-change day (23h/25h) the
+ * 24h shift lands on the wrong day near midnight.
+ */
+export function addDaysToKey(dayKey: string, days: number): string {
+  const ms = Date.parse(`${dayKey}T12:00:00Z`) + days * 24 * 60 * 60 * 1000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/**
  * Whether `task` is done from `memberId`'s own point of view:
  * - Not multi-assign (`assignee.length <= 1`): the task's own `status` —
  *   unchanged for every pre-existing single-assignee task.
@@ -109,7 +135,7 @@ export function bucketTasksForDay(tasks: Task[], memberId: string, householdTime
     if (!t.due) return false;
 
     if (isTaskDoneFor(t, memberId)) {
-      const completedKey = formatInTimeZone(new Date(effectiveDue(t)!), householdTimezone, 'yyyy-MM-dd');
+      const completedKey = formatInTimeZone(new Date(effectiveDueFor(t, memberId)!), householdTimezone, 'yyyy-MM-dd');
       return completedKey === todayKey;
     }
 
@@ -119,7 +145,10 @@ export function bucketTasksForDay(tasks: Task[], memberId: string, householdTime
 
   const timed = relevantTasks
     .filter((t) => !t.all_day)
-    .sort((a, b) => new Date(effectiveDue(a)!).getTime() - new Date(effectiveDue(b)!).getTime());
+    .sort(
+      (a, b) =>
+        new Date(effectiveDueFor(a, memberId)!).getTime() - new Date(effectiveDueFor(b, memberId)!).getTime(),
+    );
 
   const anytime = relevantTasks.filter((t) => t.all_day);
 
@@ -134,8 +163,7 @@ export function bucketTasksForDay(tasks: Task[], memberId: string, householdTime
  * doesn't.
  */
 export function bucketAssignedTasksForTomorrow(tasks: Task[], memberId: string, householdTimezone: string): DayBuckets {
-  const dayMs = 24 * 60 * 60 * 1000;
-  const tomorrowKey = formatInTimeZone(new Date(Date.now() + dayMs), householdTimezone, 'yyyy-MM-dd');
+  const tomorrowKey = addDaysToKey(formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd'), 1);
 
   const relevantTasks = tasks.filter((t) => {
     if (!t.assignee.includes(memberId) || !t.due) return false;
