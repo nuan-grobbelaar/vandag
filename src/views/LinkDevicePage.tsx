@@ -4,7 +4,7 @@ import { ClientResponseError } from 'pocketbase';
 import { pb } from '../pb';
 import { useAuth } from '../auth/AuthContext';
 
-// Approve page for the device-code sign-in flow (tui-design.md §9.3). A TUI
+// Approve page for the device-code sign-in flow (docs/tui-design.md §9.3). A TUI
 // shows a code; a signed-in user confirms it here. §9.1: this page never reads
 // or shows the browser's own auth token (pb.send attaches it to the request
 // internally) — the server mints a separate token for the terminal.

@@ -9,3 +9,7 @@ pocketbase
 pb_data
 pb_migrations
 scripts
+# not part of the web image: Go TUI client, hook tests, docs
+tui
+pb_hooks/test
+docs

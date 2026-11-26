@@ -58,7 +58,7 @@ export async function toggleDone(taskId: TaskId, done: boolean): Promise<Task | 
  * unchanged for a single-assignee task, so every existing call site works
  * for both without branching itself. `status`/`done_at` on the task are
  * kept as a derived "done by everyone" flag: PATCHed alongside
- * `completed_by` here, not by a server-side hook — see HANDOFF.md.
+ * `completed_by` here, not by a server-side hook — see docs/HANDOFF.md.
  */
 export async function toggleTaskDoneFor(task: Task, memberId: MemberId, done: boolean): Promise<Task | null> {
   if (task.assignee.length <= 1) {

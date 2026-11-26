@@ -1,5 +1,5 @@
 /**
- * TS types mirroring §4 of family-day-planner-design.md.
+ * TS types mirroring §4 of docs/family-day-planner-design.md.
  * Collection names match the owner-created PocketBase schema (`vandag_*`).
  * If the owner's schema differs, only this file and src/data/ should need touching.
  */
@@ -61,7 +61,7 @@ export interface Task {
   title: string;
   notes?: string;
   /**
-   * Multi-relation (widened from a single relation — see HANDOFF.md).
+   * Multi-relation (widened from a single relation — see docs/HANDOFF.md).
    * Empty array means it's in the inbox pool. `length > 1` is a
    * multi-assign task: each assignee completes their own part
    * (`completed_by`), and `status`/`done_at` become a derived "done by

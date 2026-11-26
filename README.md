@@ -1,7 +1,7 @@
 # Vandag
 
 Multi-tenant family day-planner PWA. Design source of truth:
-[`family-day-planner-design.md`](./family-day-planner-design.md).
+[`docs/family-day-planner-design.md`](./docs/family-day-planner-design.md).
 
 Client (this repo) talks only to a PocketBase instance the owner runs and
 schemas (`vandag_households`, `vandag_members`, `vandag_tasks` — see

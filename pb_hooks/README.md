@@ -4,7 +4,7 @@ Empty at M0 by design. Hooks land here on schedule:
 
 - `stamp.pb.js` — M1 (§4.3 Hook 1): force `household` + `created_by` on create.
 - `recurrence.pb.js` — M2 (§4.3 Hook 2): generate next occurrence on chore done.
-- `device_auth.pb.js` — device-code sign-in for the TUI (`tui-design.md` §9):
+- `device_auth.pb.js` — device-code sign-in for the TUI (`docs/tui-design.md` §9):
   `POST /api/vandag/device/start`, `POST …/token`, `GET …/lookup`,
   `POST …/approve`. Backed by the `vandag_device_codes` collection (all API
   rules `null`; import it from `vandag-pb-schema.json`).

@@ -880,22 +880,16 @@ func withoutTask(ts []domain.Task, id domain.TaskID) []domain.Task {
 	return out
 }
 
-// write is the optimistic path: the patch (built from the local copy) is
+// writePatch is the optimistic path: the patch (built from the local copy) is
 // applied to the model's task at once, the write runs as a command, and
 // writeFailedMsg undoes it. A task with a write already in flight is left
 // alone until that settles.
 //
 // A multi-assign toggle sends the whole completed_by list, so building it
-// from a stale local copy would wipe other people's completions. For those
-// tasks the command first GETs the server's record and builds the real patch
-// from that, in the same command as the PATCH.
-func (m Model) write(task domain.Task, build func(domain.Task) map[string]any) (tea.Model, tea.Cmd) {
-	return m.writePatch(task, build, true, nil)
-}
-
-// writePatch is write; fresh says whether a multi-assign task's patch must be
-// rebuilt from the server's copy first. An edit's patch carries no list built
-// from local state, so it skips that GET.
+// from a stale local copy would wipe other people's completions. With fresh
+// set, the command first GETs the server's record and builds the real patch
+// from that, in the same command as the PATCH. An edit's patch carries no
+// list built from local state, so it passes fresh=false and skips that GET.
 func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]any, fresh bool, intent *writequeue.Intent) (tea.Model, tea.Cmd) {
 	if _, busy := m.inflight[task.ID]; busy {
 		return m.sync(), nil

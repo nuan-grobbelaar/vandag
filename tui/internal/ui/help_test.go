@@ -22,15 +22,6 @@ func col(line, sub string) int {
 }
 
 // itemLine finds the box line holding both the key and the text of an item.
-func itemLine(lines []string, key, desc string) (string, bool) {
-	for _, l := range lines {
-		if strings.Contains(l, key+" ") && strings.Contains(l, desc) {
-			return l, true
-		}
-	}
-	return "", false
-}
-
 func TestHelpColumnsContainEveryEnabledBindingFromFullHelp(t *testing.T) {
 	m := newS6(t, noon, 120, 30, nil, nil, nil)
 	m = go5(m, "?")

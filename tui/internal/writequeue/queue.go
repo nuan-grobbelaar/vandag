@@ -504,19 +504,6 @@ func (q *Queue) markMaybeSent(id string) error {
 	})
 }
 
-// Remap points every entry that targets oldID at newID (a queued create made
-// by an older version has just been given its server id).
-func (q *Queue) Remap(oldID, newID string) error {
-	return q.mutate(func(es []Entry) []Entry {
-		for i := range es {
-			if es[i].Action != Create && es[i].RecordID == oldID {
-				es[i].RecordID = newID
-			}
-		}
-		return es
-	})
-}
-
 // Verdict is what Replay does with an entry after its replay function ran.
 type Verdict int
 

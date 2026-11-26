@@ -18,12 +18,6 @@ const Me domain.MemberID = "m1"
 
 const tz = "Europe/Amsterdam"
 
-// Loader returns a ui.Loader that serves Data(now()) with no network. It
-// keeps no state; use NewStore when writes must survive a reload.
-func Loader(now func() time.Time) ui.Loader {
-	return func(context.Context) (ui.Data, error) { return Data(now()), nil }
-}
-
 // Store is the in-memory demo backend: it is both the ui.Loader and the
 // ui.Writer, so a change made through UpdateTask shows up in later loads, as
 // it would against a real server. Safe for concurrent use.

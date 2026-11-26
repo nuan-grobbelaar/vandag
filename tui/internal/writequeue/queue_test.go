@@ -127,17 +127,6 @@ func TestDroppedCreateTakesItsDependentsWithIt(t *testing.T) {
 	}
 }
 
-func TestRemapPersists(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "q.json")
-	q, _ := Open(path)
-	_, _ = q.Enqueue(upd("tmp-3"))
-	if err := q.Remap("tmp-3", "real"); err != nil {
-		t.Fatal(err)
-	}
-	q2, _ := Open(path)
-	eq(t, ids(q2.List()), []string{"update:real"})
-}
-
 func TestPersistsAcrossInstancesAndKeepsAllFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "q.json")
 	q, err := Open(path)

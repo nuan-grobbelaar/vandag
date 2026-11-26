@@ -1,7 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 // device_auth.pb.js — device-code sign-in (RFC 8628 style) for the TUI
-// (tui-design.md §9). Four routes under /api/vandag/device/:
+// (docs/tui-design.md §9). Four routes under /api/vandag/device/:
 //
 //   POST start   (no auth)    TUI asks for a device_code + user_code
 //   POST token   (no auth)    TUI polls; on approval gets a FRESH auth token
