@@ -12,7 +12,7 @@ export function AvatarSwitcher() {
   const { members } = useMembers();
   const { tasks } = useTasks();
 
-  const inboxCount = tasks.filter((t) => !t.assignee && t.status === 'open').length;
+  const inboxCount = tasks.filter((t) => t.assignee.length === 0 && t.status === 'open').length;
 
   return (
     <nav className="flex border-b-2 border-ink">

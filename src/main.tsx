@@ -10,9 +10,12 @@ import { AllTasksView } from './views/AllTasksView';
 import { InboxView } from './views/InboxView';
 import { TaskPage } from './views/TaskPage';
 import { NewTaskPage } from './views/NewTaskPage';
+import { UpdatesView } from './views/UpdatesView';
+import { LinkDevicePage } from './views/LinkDevicePage';
 import { DataProvider } from './data/DataContext';
 import { ToastProvider } from './data/ToastContext';
 import { WriteQueueProvider } from './data/WriteQueueContext';
+import { UpdatesProvider } from './data/UpdatesContext';
 import { useMembers } from './data/useMembers';
 import { disableZoom } from './pwa/disableZoom';
 import { registerServiceWorker } from './pwa/registerServiceWorker';
@@ -48,6 +51,8 @@ const router = createBrowserRouter([
       { path: 'inbox', element: <InboxView /> },
       { path: 'task/new', element: <NewTaskPage /> },
       { path: 'task/:taskId', element: <TaskPage /> },
+      { path: 'updates', element: <UpdatesView /> },
+      { path: 'link', element: <LinkDevicePage /> },
     ],
   },
 ], {
@@ -61,9 +66,11 @@ createRoot(document.getElementById('root')!).render(
     <AuthProvider>
       <DataProvider>
         <WriteQueueProvider>
-          <ToastProvider>
-            <RouterProvider router={router} />
-          </ToastProvider>
+          <UpdatesProvider>
+            <ToastProvider>
+              <RouterProvider router={router} />
+            </ToastProvider>
+          </UpdatesProvider>
         </WriteQueueProvider>
       </DataProvider>
     </AuthProvider>

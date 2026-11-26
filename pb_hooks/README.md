@@ -4,7 +4,38 @@ Empty at M0 by design. Hooks land here on schedule:
 
 - `stamp.pb.js` — M1 (§4.3 Hook 1): force `household` + `created_by` on create.
 - `recurrence.pb.js` — M2 (§4.3 Hook 2): generate next occurrence on chore done.
+- `device_auth.pb.js` — device-code sign-in for the TUI (`tui-design.md` §9):
+  `POST /api/vandag/device/start`, `POST …/token`, `GET …/lookup`,
+  `POST …/approve`. Backed by the `vandag_device_codes` collection (all API
+  rules `null`; import it from `vandag-pb-schema.json`).
 - `push.pb.js` — M4 (§5.4): fires push via the `push-sidecar/` on assignment.
 
 Dev loop: run `./pocketbase serve` from repo root with this directory present;
 PocketBase reloads `.pb.js` files on change. See §6 of the design doc.
+
+## device_auth.pb.js: config
+
+- `VANDAG_WEB_URL` (env on the PocketBase container): public base URL of the
+  web app, e.g. `https://vandag.example.com`. Used to build `verification_uri`
+  (`<url>/link`). If unset, falls back to PocketBase `settings.meta.appURL`.
+  The request's `Host` header is never used. If neither is set, `/start`
+  returns `500 {"error":"server_misconfigured"}`.
+- Recommended rate-limit rules (admin UI: Settings, Application, Rate limiting;
+  enable rate limiting, then add rules; labels are path prefixes):
+
+  | label | max requests | interval |
+  |---|---|---|
+  | `/api/vandag/device/start` | 10 | 60 s |
+  | `/api/vandag/device/token` | 30 | 60 s |
+  | `/api/vandag/device/lookup` | 20 | 60 s |
+  | `/api/vandag/device/approve` | 20 | 60 s |
+
+  `/token` is also throttled by the handler itself (`slow_down` if polled
+  within 5 s of the previous poll). Behind a reverse proxy, make sure
+  PocketBase sees the real client IP (Settings, Application, Trusted
+  proxy headers), or all clients share one bucket.
+
+## Tests
+
+`pb_hooks/test/` is a Go module that boots PocketBase in-process with these
+hooks and the schema file: `cd pb_hooks/test && go test ./...`.

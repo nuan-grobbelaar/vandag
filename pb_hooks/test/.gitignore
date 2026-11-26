@@ -1,0 +1,5 @@
+# test PocketBase data dirs (tests use t.TempDir(), but just in case)
+pb_data/
+*.db
+*.db-shm
+*.db-wal
