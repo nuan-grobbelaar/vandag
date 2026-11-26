@@ -20,6 +20,7 @@ export function App() {
   // newTaskMatch first wherever the two might disagree (see `title` below).
   const taskMatch = useMatch('/task/:taskId');
   const updatesMatch = useMatch('/updates');
+  const linkMatch = useMatch('/link');
 
   const today = new Date().toLocaleDateString('en-GB', {
     weekday: 'short',
@@ -28,14 +29,16 @@ export function App() {
   });
 
   if (!ready) return null;
-  if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
 
   const memberId = dayMatch?.params.memberId ?? allMatch?.params.memberId;
   const activeMember = memberId ? members.find((m) => m.id === memberId) : undefined;
   const memberName = (activeMember?.name ?? '').toUpperCase();
   const title = newTaskMatch
     ? 'NEW TASK'
-    : updatesMatch
+    : linkMatch
+      ? 'LINK DEVICE'
+      : updatesMatch
       ? 'UPDATES'
       : taskMatch
         ? 'TASK'
