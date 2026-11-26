@@ -29,6 +29,8 @@ type UpdatesProps struct {
 	Height   int
 	Footer   string
 	Status   string
+	// Pending is the set of task ids with a queued write (the SYNC badge).
+	Pending map[domain.TaskID]bool
 }
 
 // UpdatesIntent is what a key press asks the root to do.
@@ -298,18 +300,27 @@ func (u Updates) row(tk domain.Task, inner, rowH int, cursor bool) []string {
 	}
 
 	age := RelativeAge(tk.Created, u.p.Now)
+	right, rightW := seg(th.Muted).Render(age), lipgloss.Width(age)
+	if u.p.Pending[tk.ID] { // a queued write: the same SYNC badge as on a row
+		sync := seg(th.Accented).Render("SYNC")
+		if age != "" {
+			sync += seg(lipgloss.NewStyle()).Render("  ")
+			rightW += 2
+		}
+		right, rightW = sync+right, rightW+4
+	}
 	title := tk.Title
-	ageW := lipgloss.Width(age)
+	ageW := rightW
 	if ageW > 0 {
 		ageW += 2
 	}
 	if avail := max(cw-ageW, 1); lipgloss.Width(title) > avail {
 		title = ansi.Truncate(title, avail, "…")
 	}
-	gap := max(cw-lipgloss.Width(title)-lipgloss.Width(age), 1)
+	gap := max(cw-lipgloss.Width(title)-rightW, 1)
 	first := seg(lipgloss.NewStyle().Foreground(th.FG)).Render(title) +
-		seg(lipgloss.NewStyle()).Render(strings.Repeat(" ", gap)) + seg(th.Muted).Render(age)
-	if lipgloss.Width(title)+gap+lipgloss.Width(age) > cw { // too narrow for the age
+		seg(lipgloss.NewStyle()).Render(strings.Repeat(" ", gap)) + right
+	if lipgloss.Width(title)+gap+rightW > cw { // too narrow for the age
 		first = seg(lipgloss.NewStyle().Foreground(th.FG)).Render(title)
 	}
 	lines := []string{finish(first)}

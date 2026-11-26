@@ -107,7 +107,7 @@ func TestDefaultPathIsUnderTheVandagConfigDir(t *testing.T) {
 	}
 }
 
-func TestExistingLooseDirectoryIsTightened(t *testing.T) {
+func TestExistingLooseDirectoryIsLeftAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix modes")
 	}
@@ -121,8 +121,11 @@ func TestExistingLooseDirectoryIsTightened(t *testing.T) {
 	if err := New(filepath.Join(dir, "seen.json"), "s", "u").SetLastSeen(1); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
-		t.Errorf("dir mode %v, want 0700", fi.Mode().Perm())
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o755 {
+		t.Errorf("dir mode %v: a directory we did not create must not be chmod-ed", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "seen.json")); fi.Mode().Perm() != 0o600 {
+		t.Errorf("file mode %v", fi.Mode().Perm())
 	}
 }
 
@@ -133,7 +136,8 @@ func TestSymlinkedFileKeepsItsLink(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "dotfiles", "seen.json")
 	link := filepath.Join(root, "config", "seen.json")
-	_ = os.MkdirAll(filepath.Dir(real), 0o700)
+	_ = os.MkdirAll(filepath.Dir(real), 0o755)
+	_ = os.Chmod(filepath.Dir(real), 0o755)
 	_ = os.MkdirAll(filepath.Dir(link), 0o700)
 	if err := os.WriteFile(real, []byte(`{"version":1,"entries":[]}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -156,5 +160,8 @@ func TestSymlinkedFileKeepsItsLink(t *testing.T) {
 	}
 	if fi, _ := os.Stat(real); fi.Mode().Perm() != 0o600 {
 		t.Errorf("target mode %v", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Dir(real)); fi.Mode().Perm() != 0o755 {
+		t.Errorf("the target's directory mode changed to %v", fi.Mode().Perm())
 	}
 }

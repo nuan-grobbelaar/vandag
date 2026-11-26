@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,12 +22,14 @@ import (
 
 	"vandag/tui/internal/authstore"
 	"vandag/tui/internal/browser"
+	"vandag/tui/internal/cache"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
 	"vandag/tui/internal/ui/style"
+	"vandag/tui/internal/writequeue"
 )
 
 func main() {
@@ -191,6 +194,84 @@ type tuiDeps struct {
 	// seenPath is the file that remembers when Updates was last left; ""
 	// means os.UserConfigDir()/vandag/seen.json.
 	seenPath string
+	// queuePath and cachePath are the offline write queue and the read cache;
+	// "" means the per-server-and-user file in the default directory.
+	queuePath, cachePath string
+}
+
+// offlineFiles opens the write queue and the read cache of (base, user). A
+// queue file that was corrupt is set aside and said so in cfg.Notice; one that
+// cannot be used at all leaves the queue in memory for this run.
+func (d tuiDeps) offlineFiles(cfg *ui.Config, base, user string) {
+	qpath := d.queuePath
+	if qpath == "" {
+		qpath, _ = writequeue.DefaultPath(base, user)
+	}
+	if qpath != "" {
+		q, err := writequeue.Open(qpath)
+		cfg.Queue = q
+		if err != nil {
+			cfg.Notice = "offline queue: " + err.Error()
+		}
+	}
+	cpath := d.cachePath
+	if cpath == "" {
+		cpath, _ = cache.DefaultPath(base, user)
+	}
+	if cpath != "" {
+		cfg.Cache = cache.New(cpath)
+	}
+}
+
+// jwtUserID reads the `id` claim of a PocketBase token without verifying it.
+// It is only used to find this user's cache file when the server cannot be
+// reached; nothing it returns is trusted for anything else.
+func jwtUserID(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &claims) != nil {
+		return ""
+	}
+	return claims.ID
+}
+
+// offlineStart is the start when the server cannot be reached: with a stored
+// sign-in and a usable cache from an earlier run the app opens on that data
+// (marked OFFLINE) and keeps trying. ok is false when there is nothing to
+// show, and the caller reports the connection error as before.
+func (d tuiDeps) offlineStart(base string, client *pbapi.Client) (ui.Config, bool) {
+	creds, err := d.store.Load(base)
+	if err != nil {
+		return ui.Config{}, false
+	}
+	user := jwtUserID(creds.Token)
+	if user == "" {
+		return ui.Config{}, false
+	}
+	var cfg ui.Config
+	d.offlineFiles(&cfg, base, user)
+	c, ok := cfg.Cache.(*cache.Store)
+	if !ok {
+		return ui.Config{}, false
+	}
+	snap, err := c.Load()
+	if err != nil || snap.Me == "" || snap.Household.ID == "" {
+		return ui.Config{}, false
+	}
+	client.Token = creds.Token // not refreshed: the server could not be asked
+	cfg.Me = snap.Me
+	cfg.Load = ui.APILoader(client, snap.Household.ID)
+	cfg.Write = ui.APIWriter{C: client}
+	return cfg, true
 }
 
 // seenFile is where lastSeen is kept; "" when there is nowhere to put it
@@ -253,14 +334,30 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	client, me, err := connect(ctx, base, d.store, d.newClient(base))
+	newClient := d.newClient(base)
+	client, me, err := connect(ctx, base, d.store, newClient)
+	var cfg ui.Config
+	var user string
 	if err != nil {
-		fmt.Fprintln(stderr, "vandag-tui:", err)
-		return 1
+		off, ok := ui.Config{}, false
+		if pbapi.IsNetworkFailure(err) {
+			off, ok = d.offlineStart(base, newClient)
+		}
+		if !ok {
+			fmt.Fprintln(stderr, "vandag-tui:", err)
+			return 1
+		}
+		cfg = off
+		if creds, lerr := d.store.Load(base); lerr == nil {
+			user = jwtUserID(creds.Token)
+		}
+	} else {
+		cfg = ui.Config{Me: me.ID, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
+		d.offlineFiles(&cfg, base, me.User)
+		user = me.User
 	}
-	cfg := ui.Config{Me: me.ID, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
-	if path := d.seenFile(); path != "" && me.User != "" {
-		cfg.Seen = seenstore.New(path, base, me.User) // per server and user, apart from the sign-in file
+	if path := d.seenFile(); path != "" && user != "" {
+		cfg.Seen = seenstore.New(path, base, user) // per server and user, apart from the sign-in file
 	}
 	if err := d.start(cfg); err != nil {
 		fmt.Fprintln(stderr, "vandag-tui:", err)

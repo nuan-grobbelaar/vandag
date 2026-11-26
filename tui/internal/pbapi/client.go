@@ -51,6 +51,26 @@ func New(baseURL string) *Client {
 type APIError struct {
 	Status int
 	Code   string
+	// Fields are the per-field validation errors of a 400, from PocketBase's
+	// {"data": {"<field>": {"code": "validation_...", "message": "..."}}}.
+	Fields map[string]FieldError
+}
+
+// FieldError is one field's validation failure in a 400 response.
+type FieldError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// IDExists reports whether this is the 400 PocketBase answers a create whose
+// client-chosen id is already taken: a validation error on the id field,
+// code validation_not_unique (older releases also say validation_pk_...).
+func (e *APIError) IDExists() bool {
+	if e == nil || e.Status != 400 {
+		return false
+	}
+	f, ok := e.Fields["id"]
+	return ok && (f.Code == "validation_not_unique" || strings.HasPrefix(f.Code, "validation_pk"))
 }
 
 func (e *APIError) Error() string {
@@ -101,6 +121,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 		if json.Unmarshal(data, &eb) == nil {
 			apiErr.Code = eb.Error
+		}
+		var db struct {
+			Data map[string]FieldError `json:"data"`
+		}
+		if json.Unmarshal(data, &db) == nil { // a body of another shape just has no fields
+			apiErr.Fields = db.Data
 		}
 		return apiErr
 	}

@@ -714,11 +714,11 @@ func TestFailedDeleteRestoresTheRowOnceWithTheError(t *testing.T) {
 	if strings.Contains(statusLine(m), "could not delete") {
 		t.Error("error not cleared by a key")
 	}
-	// a network failure is "offline"
+	// a network failure queues the delete: the row stays gone (offline8_test.go)
 	fw2 := &fakeWriter{delErr: &url.Error{Op: "Delete", URL: "http://pb.invalid/x", Err: &net.DNSError{Err: "no such host", Name: "pb.invalid"}}}
 	m = go5(openTaskScreen(t, newW5(t, 80, 24, fw2, nil), "a1"), "d", "y")
-	if !strings.Contains(statusLine(m), "offline — not deleted") || countIn(m, "a1") != 1 {
-		t.Errorf("offline delete:\n%s", view(m))
+	if countIn(m, "a1") != 0 || m.queue.Len() != 1 || strings.Contains(statusLine(m), "could not") {
+		t.Errorf("offline delete should hide the row and queue the DELETE:\n%s", view(m))
 	}
 }
 

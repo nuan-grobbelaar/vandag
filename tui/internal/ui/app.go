@@ -23,6 +23,7 @@ import (
 	"vandag/tui/internal/ui/screens"
 	"vandag/tui/internal/ui/style"
 	"vandag/tui/internal/ui/widgets"
+	"vandag/tui/internal/writequeue"
 )
 
 // Screen identifies the active screen (§3). ScreenAllTasks is a mode of a
@@ -108,8 +109,9 @@ func (w APIWriter) DeleteTask(ctx context.Context, id string) error {
 	return w.C.DeleteTask(ctx, id)
 }
 
-// writeTimeout bounds one write. Until the offline queue exists (step 8) a
-// timeout is reported like any other network failure.
+// writeTimeout bounds one write. A timeout is a network failure like any
+// other: the write is queued (a create that did reach the server before the
+// timeout would then be made twice, as on the web).
 const writeTimeout = 20 * time.Second
 
 // SeenStore remembers when the Updates screen was last left (UpdatesContext's
@@ -129,6 +131,21 @@ type Config struct {
 	// Seen persists lastSeen across runs. nil keeps it in memory only (the
 	// --demo mode, and tests that do not care).
 	Seen SeenStore
+	// Queue is the offline write queue (§7). nil keeps it in memory only (the
+	// --demo mode, and tests that do not care): it still queues, but not
+	// across a restart.
+	Queue *writequeue.Queue
+	// Cache is the read cache. nil = none: a cold start with no server then
+	// shows "Offline — no data to show yet".
+	Cache Cache
+	// Notice is shown once on the error line at start (e.g. that the queue
+	// file was corrupt and has been set aside).
+	Notice string
+	// TickEvery is the clock's period; default one minute.
+	TickEvery time.Duration
+	// NewID makes the id of a task created here (see NewTaskID); tests inject
+	// their own.
+	NewID func() string
 }
 
 // Messages (§3).
@@ -146,8 +163,9 @@ type (
 	}
 	// createFailedMsg says a create failed; the temporary task is removed.
 	createFailedMsg struct {
-		tmpID domain.TaskID
-		err   error
+		tmpID   domain.TaskID
+		payload map[string]any // the POST body, to queue if offline
+		err     error
 	}
 	// taskDeletedMsg says the server deleted the task.
 	taskDeletedMsg struct{ id domain.TaskID }
@@ -168,6 +186,7 @@ type (
 		before domain.Task
 		patch  map[string]any // the optimistic patch; only its keys are restored
 		err    error
+		intent *writequeue.Intent // a shared-task toggle: what to queue if offline
 	}
 )
 
@@ -202,12 +221,22 @@ type Model struct {
 	// reload keep the temporary task instead of dropping it. Copied on
 	// change, like inflight.
 	creating map[domain.TaskID]bool
-	tmpSeq   int
 
 	// deleting is the set of task ids whose DELETE has not settled. Each also
 	// has an inflight entry. A reload leaves them out (the server still has
 	// them), and a failure puts the task back. Copied on change.
 	deleting map[domain.TaskID]bool
+
+	// The offline queue (§7). queue is shared by every copy of the model;
+	// qEntries is its contents as last read, pendingWrites the ids they
+	// touch (the SYNC badge). offline: the last load or send found no server.
+	// draining: a replay of the queue is running, so no second one starts.
+	queue         *writequeue.Queue
+	qEntries      []writequeue.Entry
+	pendingWrites map[domain.TaskID]bool
+	offline       bool
+	draining      bool
+	syncBlocked   bool // the sign-in was refused: no more drains this session
 
 	// The Task and Edit screens (§5.6) show taskID; history says where esc
 	// goes back to.
@@ -255,7 +284,13 @@ func New(cfg Config) Model {
 			lastSeen = ms
 		}
 	}
-	return Model{
+	if cfg.Queue == nil {
+		cfg.Queue = writequeue.NewMemory()
+	}
+	if cfg.TickEvery <= 0 {
+		cfg.TickEvery = time.Minute
+	}
+	m := Model{
 		lastSeen: lastSeen,
 		cfg:      cfg,
 		screen:   ScreenToday,
@@ -268,30 +303,22 @@ func New(cfg Config) Model {
 		task:     screens.NewTaskScreen(),
 		help:     h,
 		now:      cfg.Now(),
+		queue:    cfg.Queue,
+		writeErr: cfg.Notice,
 	}
+	if cfg.NewID == nil {
+		m.cfg.NewID = NewTaskID
+	}
+	return m.refreshQueue()
 }
 
 // Init starts the load and the minute clock.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadCmd(), tickCmd())
+	return tea.Batch(m.loadCmd(), m.tickCmd())
 }
 
-func (m Model) loadCmd() tea.Cmd {
-	load := m.cfg.Load
-	return func() tea.Msg {
-		if load == nil {
-			return apiErrorMsg{err: context.Canceled}
-		}
-		d, err := load(context.Background())
-		if err != nil {
-			return apiErrorMsg{err: err}
-		}
-		return tasksLoadedMsg(d)
-	}
-}
-
-func tickCmd() tea.Cmd {
-	return tea.Tick(time.Minute, func(t time.Time) tea.Msg { return tickMsg(t) })
+func (m Model) tickCmd() tea.Cmd {
+	return tea.Tick(m.cfg.TickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
 // Update implements tea.Model.
@@ -303,47 +330,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.sync(), nil
 
 	case tasksLoadedMsg:
-		// Server text is untrusted: strip terminal control sequences once,
-		// here, so no screen ever draws one.
-		old := m.tasks
-		m.members, m.household = domain.SanitizeMembers(msg.Members), domain.SanitizeHousehold(msg.Household)
-		m.tasks = domain.SanitizeTasks(msg.Tasks)
-		for _, t := range old { // a create that has not settled stays visible, once
-			if m.creating[t.ID] && !hasTask(m.tasks, t.ID) {
-				m.tasks = append(m.tasks, t)
-			}
-		}
-		if len(m.deleting) > 0 { // a delete that has not settled stays deleted
-			kept := m.tasks[:0:0]
-			for _, t := range m.tasks {
-				if !m.deleting[t.ID] {
-					kept = append(kept, t)
-				}
-			}
-			m.tasks = kept
-		}
-		for id, patch := range m.inflight { // keep unsettled writes visible
-			for i := range m.tasks {
-				if m.tasks[i].ID == id {
-					m.tasks[i] = domain.ApplyPatch(m.tasks[i], patch)
-				}
-			}
-		}
-		m.loaded, m.err = true, nil
-		m.now = m.cfg.Now()
-		m.keys = keymap.Default(len(m.members) + 1)
+		m = m.applyData(Data(msg))
+		m.err, m.offline = nil, false
+		m, drain := m.startDrain() // the server answers: send what is queued
+		return m.sync(), drain
+
+	case cachedLoadMsg: // cold start with no server: the last synced data
+		m = m.applyData(Data(msg))
+		m.err, m.offline = nil, true
 		return m.sync(), nil
 
+	case drainDoneMsg:
+		return m.onDrainDone(msg)
+
 	case apiErrorMsg:
+		if pbapi.IsNetworkFailure(msg.err) {
+			m.offline = true
+			if m.loaded { // the data on screen stays; the marker says why
+				return m.sync(), nil
+			}
+		}
 		m.err = msg.err
 		return m.sync(), nil
 
 	case tickMsg:
 		m.now = m.cfg.Now()
-		return m.sync(), tickCmd()
+		m = m.refreshQueue() // also picks up what another process queued, and a queue file that went bad
+		m, drain := m.startDrain()
+		cmds := []tea.Cmd{m.tickCmd(), drain}
+		if drain == nil && !m.draining && (m.offline || (!m.loaded && m.err != nil)) {
+			cmds = append(cmds, m.loadCmd()) // see whether the server is back
+		}
+		return m.sync(), tea.Batch(cmds...)
 
 	case taskSavedMsg:
 		saved := domain.SanitizeTask(msg.task)
+		m.offline = false
 		m = m.setInflight(saved.ID, nil)
 		// The server's record replaces the optimistic one.
 		m = m.replaceTask(saved)
@@ -351,6 +373,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case taskCreatedMsg:
 		onIt := m.today.CursorID() == msg.tmpID
+		m.offline = false
 		m = m.setInflight(msg.tmpID, nil).setCreating(msg.tmpID, false)
 		m = m.swapCreated(msg.tmpID, domain.SanitizeTask(msg.task))
 		m = m.sync()
@@ -361,12 +384,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case createFailedMsg:
 		m = m.setInflight(msg.tmpID, nil).setCreating(msg.tmpID, false)
+		if pbapi.IsNetworkFailure(msg.err) { // keep the temporary task and queue the create
+			m.offline = true
+			var ok bool
+			if m, ok = m.enqueue(writequeue.Entry{Action: writequeue.Create, TempID: msg.tmpID, Data: msg.payload,
+				MaybeSent: !pbapi.RequestNotSent(msg.err)}); ok {
+				return m.sync(), nil
+			}
+		}
 		m.tasks = withoutTask(m.tasks, msg.tmpID)
 		m.writeErr = writeErrorText(msg.err)
 		return m.sync(), nil
 
 	case writeFailedMsg:
 		m = m.setInflight(msg.before.ID, nil)
+		if pbapi.IsNetworkFailure(msg.err) { // keep the change, queue it, stay quiet (SYNC shows)
+			m.offline = true
+			var ok bool
+			if m, ok = m.queueUpdate(msg.before, msg.patch, msg.intent); ok {
+				return m.sync(), nil
+			}
+		}
 		// Undo only what the patch touched: a reload may have changed other
 		// fields of the task in the meantime.
 		for _, cur := range m.tasks {
@@ -375,15 +413,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
-		m.writeErr = writeErrorText(msg.err)
+		m.writeErr = m.errText(msg.err)
 		return m.sync(), nil
 
 	case taskDeletedMsg:
+		m.offline = false
 		m = m.setInflight(msg.id, nil).setDeleting(msg.id, false)
 		return m.sync(), nil
 
 	case deleteFailedMsg:
 		m = m.setInflight(msg.task.ID, nil).setDeleting(msg.task.ID, false)
+		if pbapi.IsNetworkFailure(msg.err) { // stays deleted here; queue the DELETE
+			m.offline = true
+			var ok bool
+			if m, ok = m.enqueue(writequeue.Entry{Action: writequeue.Delete, RecordID: msg.task.ID, Prior: &msg.task}); ok {
+				return m.sync(), nil
+			}
+		}
 		if !hasTask(m.tasks, msg.task.ID) { // back where it was, once
 			i := min(max(msg.index, 0), len(m.tasks))
 			tasks := make([]domain.Task, 0, len(m.tasks)+1)
@@ -491,13 +537,9 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case in.Toggle != nil:
 		// Done is from the viewed member's side, as in DayView.tsx, so a
 		// shared task toggles only that member's part.
-		done := !domain.IsTaskDoneFor(*in.Toggle, m.viewing)
-		now, who := m.cfg.Now(), m.viewing
-		return m.write(*in.Toggle, func(t domain.Task) map[string]any {
-			return domain.ToggleDoneForPatch(t, who, done, now)
-		})
+		return m.toggle(*in.Toggle, m.viewing)
 	case in.Claim != nil:
-		return m.write(*in.Claim, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+		return m.claim(*in.Claim)
 	case in.Open != nil:
 		return m.openTask(*in.Open, ScreenTask)
 	case in.Edit != nil:
@@ -522,9 +564,25 @@ func (m Model) updateUpdates(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case in.Open != nil:
 		return m.openTask(*in.Open, ScreenTask)
 	case in.Claim != nil:
-		return m.write(*in.Claim, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+		return m.claim(*in.Claim)
 	}
 	return m.sync(), nil
+}
+
+// claim assigns the task to me. A task with a queued write cannot be claimed
+// until it has synced (§5.4). A claim of a task nobody has yet carries an
+// intent, so that the server's copy is checked first, live and when replayed:
+// someone else's claim is not overwritten.
+func (m Model) claim(tk domain.Task) (tea.Model, tea.Cmd) {
+	if m.pendingWrites[tk.ID] {
+		m.writeErr = "still syncing — try again in a moment"
+		return m.sync(), nil
+	}
+	var in *writequeue.Intent
+	if cur, ok := m.taskByID(tk.ID); ok && len(cur.Assignee) == 0 {
+		in = &writequeue.Intent{Kind: writequeue.IntentClaim, Member: m.me}
+	}
+	return m.writePatch(tk, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) }, true, in)
 }
 
 // markSeen stamps lastSeen, in memory and, when there is a store, on disk. A
@@ -667,8 +725,8 @@ func (m Model) create(in domain.QuickAddInput) (tea.Model, tea.Cmd) {
 		m.qa = m.qa.SetMessage(err.Error())
 		return m.sync(), nil
 	}
-	m.tmpSeq++
-	id := fmt.Sprintf("tmp-%d", m.tmpSeq)
+	id := m.cfg.NewID() // the record's id, from the start: the POST sends it too
+	payload["id"] = id
 	tmp := domain.NewTaskFromPayload(id, m.household.ID, m.me, payload)
 	m.tasks = append(append([]domain.Task(nil), m.tasks...), tmp)
 	m = m.setInflight(id, payload).setCreating(id, true)
@@ -683,7 +741,7 @@ func (m Model) create(in domain.QuickAddInput) (tea.Model, tea.Cmd) {
 			err = errors.New("the server returned no record")
 		}
 		if err != nil {
-			return createFailedMsg{tmpID: id, err: err}
+			return createFailedMsg{tmpID: id, payload: payload, err: err}
 		}
 		return taskCreatedMsg{tmpID: id, task: saved}
 	}
@@ -711,7 +769,7 @@ func (m Model) setCreating(id domain.TaskID, on bool) Model {
 // is simply dropped and the loaded one updated, so there is never a copy too
 // many.
 func (m Model) swapCreated(tmpID domain.TaskID, saved domain.Task) Model {
-	known := hasTask(m.tasks, saved.ID)
+	known := hasTask(m.tasks, saved.ID) && saved.ID != tmpID
 	out := make([]domain.Task, 0, len(m.tasks))
 	for _, t := range m.tasks {
 		switch {
@@ -758,13 +816,13 @@ func withoutTask(ts []domain.Task, id domain.TaskID) []domain.Task {
 // tasks the command first GETs the server's record and builds the real patch
 // from that, in the same command as the PATCH.
 func (m Model) write(task domain.Task, build func(domain.Task) map[string]any) (tea.Model, tea.Cmd) {
-	return m.writePatch(task, build, true)
+	return m.writePatch(task, build, true, nil)
 }
 
 // writePatch is write; fresh says whether a multi-assign task's patch must be
 // rebuilt from the server's copy first. An edit's patch carries no list built
 // from local state, so it skips that GET.
-func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]any, fresh bool) (tea.Model, tea.Cmd) {
+func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]any, fresh bool, intent *writequeue.Intent) (tea.Model, tea.Cmd) {
 	if _, busy := m.inflight[task.ID]; busy {
 		return m.sync(), nil
 	}
@@ -783,21 +841,45 @@ func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]a
 	}
 	patch := build(before)
 	m = m.replaceTask(domain.ApplyPatch(before, patch))
+	if m.pendingWrites[task.ID] {
+		// An older write to this task is still queued: queue this one behind
+		// it, so the server sees them in the order they were made.
+		var ok bool
+		if m, ok = m.queueUpdate(before, patch, intent); !ok {
+			m = m.replaceTask(before)
+			return m.sync(), nil
+		}
+		m, drain := m.startDrainIfOnline()
+		return m.sync(), drain
+	}
 	m = m.setInflight(task.ID, patch)
 	cmd := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
 		send := patch
-		if fresh && len(before.Assignee) > 1 {
+		if intent != nil && intent.Kind == writequeue.IntentClaim {
 			server, err := w.GetTask(ctx, before.ID)
 			if err != nil {
-				return writeFailedMsg{before: before, patch: patch, err: err}
+				return writeFailedMsg{before: before, patch: patch, err: err, intent: intent}
+			}
+			server = domain.SanitizeTask(server)
+			if len(server.Assignee) == 1 && server.Assignee[0] == intent.Member {
+				return taskSavedMsg{task: server} // already mine
+			}
+			if len(server.Assignee) > 0 {
+				return writeFailedMsg{before: before, patch: patch, err: claimedError{by: server.Assignee}}
+			}
+		}
+		if fresh && intent != nil && intent.Kind == writequeue.IntentToggle {
+			server, err := w.GetTask(ctx, before.ID)
+			if err != nil {
+				return writeFailedMsg{before: before, patch: patch, err: err, intent: intent}
 			}
 			send = build(domain.SanitizeTask(server))
 		}
 		saved, err := w.UpdateTask(ctx, before.ID, send)
 		if err != nil {
-			return writeFailedMsg{before: before, patch: patch, err: err}
+			return writeFailedMsg{before: before, patch: patch, err: err, intent: intent}
 		}
 		if saved.ID == "" {
 			saved = domain.ApplyPatch(before, send)
@@ -837,8 +919,25 @@ func (m Model) replaceTask(t domain.Task) Model {
 	return m
 }
 
-// writeErrorText is the one-line error for a failed write. Until the offline
-// queue exists (step 8), a network failure is simply not saved.
+// loadErrorText is why nothing could be shown: no server and nothing cached.
+func loadErrorText(err error) string {
+	if pbapi.IsNetworkFailure(err) {
+		return offlineText
+	}
+	return domain.SanitizeText(err.Error())
+}
+
+// startDrainIfOnline starts a drain right away unless the server is known to
+// be unreachable (then the next tick tries).
+func (m Model) startDrainIfOnline() (Model, tea.Cmd) {
+	if m.offline {
+		return m, nil
+	}
+	return m.startDrain()
+}
+
+// writeErrorText is the one-line error for a failed write. A network failure
+// only gets here when the queue itself could not be written.
 func writeErrorText(err error) string {
 	if pbapi.IsNetworkFailure(err) {
 		return "offline — not saved"
@@ -898,6 +997,8 @@ func (m Model) sync() Model {
 		NewCount: len(m.newSince),
 		HelpOpen: m.screen == ScreenHelp,
 		HelpCols: screens.HelpColumnsFrom(m.keys),
+		Pending:  m.pendingWrites,
+		Offline:  m.offline,
 	})
 	// The footer depends on the cursor's context, which SetProps may have
 	// just changed (a drawer that emptied gives the cursor back).
@@ -914,7 +1015,7 @@ func (m Model) sync() Model {
 		m.updates = m.updates.SetProps(screens.UpdatesProps{
 			Theme: m.cfg.Theme, Members: m.members, Tasks: m.newSince, Timezone: m.household.Timezone,
 			Me: m.me, Now: m.now, Crumb: m.crumb(), Width: m.width, Height: m.height,
-			Footer: m.footerFor(m.keysNow()), Status: m.status(),
+			Footer: m.footerFor(m.keysNow()), Status: m.status(), Pending: m.pendingWrites,
 		})
 	case ScreenTask:
 		if tk, ok := m.taskByID(m.taskID); ok {
@@ -956,6 +1057,9 @@ func (m Model) status() string {
 	if m.writeErr != "" {
 		return m.writeErr
 	}
+	if m.syncBlocked {
+		return authExpiredText
+	}
 	if m.loaded && m.err != nil {
 		return "could not refresh: " + domain.SanitizeText(m.err.Error())
 	}
@@ -975,7 +1079,7 @@ func (m Model) View() string {
 	case m.err != nil && !m.loaded:
 		box := widgets.Box{
 			Label: "COULD NOT LOAD", Hint: "q quit", HintBottom: true, Focused: true,
-			Width: m.width, Body: "  " + lipgloss.NewStyle().Foreground(th.Late).Render(domain.SanitizeText(m.err.Error())),
+			Width: m.width, Body: "  " + lipgloss.NewStyle().Foreground(th.Late).Render(loadErrorText(m.err)),
 		}
 		return box.Render(th)
 	case !m.loaded:
@@ -1079,7 +1183,7 @@ func (m Model) updateTask(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case in.Toggle: // same path as Today's space, from the viewer's side (TaskPage.tsx)
 		return m.toggle(tk, m.me)
 	case in.Claim:
-		return m.write(tk, func(domain.Task) map[string]any { return domain.ClaimPatch(m.me) })
+		return m.claim(tk)
 	case in.Edit:
 		return m.openTask(tk, ScreenEdit)
 	case in.Delete:
@@ -1092,9 +1196,13 @@ func (m Model) updateTask(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) toggle(tk domain.Task, who domain.MemberID) (tea.Model, tea.Cmd) {
 	done := !domain.IsTaskDoneFor(tk, who)
 	now := m.cfg.Now()
-	return m.write(tk, func(t domain.Task) map[string]any {
+	var in *writequeue.Intent
+	if len(tk.Assignee) > 1 { // the patch carries a list built from what we know: queue the intent
+		in = &writequeue.Intent{Kind: writequeue.IntentToggle, Member: who, Done: done, At: domain.ISOUTC(now)}
+	}
+	return m.writePatch(tk, func(t domain.Task) map[string]any {
 		return domain.ToggleDoneForPatch(t, who, done, now)
-	})
+	}, true, in)
 }
 
 func (m Model) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1133,7 +1241,7 @@ func (m Model) saveEdit(patch map[string]any) (tea.Model, tea.Cmd) {
 		return m.sync(), nil
 	}
 	m = m.pop()
-	return m.writePatch(tk, func(domain.Task) map[string]any { return patch }, false)
+	return m.writePatch(tk, func(domain.Task) map[string]any { return patch }, false, nil)
 }
 
 // deleteTask is the optimistic delete: the task leaves the list at once, the
@@ -1156,6 +1264,24 @@ func (m Model) deleteTask(tk domain.Task) (tea.Model, tea.Cmd) {
 			idx, tk = i, t
 			break
 		}
+	}
+	if m.queuedCreate(tk.ID) && !m.draining {
+		// Its create never left this machine: forget it and everything queued
+		// after it, and send nothing. (While a drain runs the create may be in
+		// flight, so then the delete is queued behind it instead.)
+		if _, err := m.queue.Cancel(tk.ID); err == nil {
+			m.tasks = withoutTask(m.tasks, tk.ID)
+			return m.refreshQueue().pop().sync(), nil
+		}
+	}
+	if m.pendingWrites[tk.ID] { // behind an older queued write: queue the delete, in order
+		var ok bool
+		if m, ok = m.enqueue(writequeue.Entry{Action: writequeue.Delete, RecordID: tk.ID, Prior: &tk}); !ok {
+			return m.sync(), nil
+		}
+		m.tasks = withoutTask(m.tasks, tk.ID)
+		m, drain := m.startDrainIfOnline()
+		return m.pop().sync(), drain
 	}
 	m.tasks = withoutTask(m.tasks, tk.ID)
 	m = m.setInflight(tk.ID, map[string]any{"deleted": true}).setDeleting(tk.ID, true)

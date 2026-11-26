@@ -124,9 +124,8 @@ func (s *Scope) write(d doc) (err error) {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return fmt.Errorf("seenstore: create %s: %w", dir, err)
 	}
-	if err := os.Chmod(dir, dirPerm); err != nil { // a directory that already existed (0755) is tightened
-		return fmt.Errorf("seenstore: secure %s: %w", dir, err)
-	}
+	// A directory that already existed is never chmod-ed: it may be a symlink
+	// target's directory or someone else's. The file inside is 0600.
 	data, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err

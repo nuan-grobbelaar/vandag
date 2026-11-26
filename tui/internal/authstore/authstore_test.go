@@ -254,7 +254,7 @@ func TestDefaultPath(t *testing.T) {
 	}
 }
 
-func TestFileStoreTightensAnExistingLooseDirectory(t *testing.T) {
+func TestFileStoreLeavesAnExistingDirectoryAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix modes")
 	}
@@ -268,7 +268,52 @@ func TestFileStoreTightensAnExistingLooseDirectory(t *testing.T) {
 	if err := NewFileStore(filepath.Join(dir, "auth.json")).Save(Creds{Server: "https://x.example", Token: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o700 {
-		t.Errorf("dir mode %v, want 0700", fi.Mode().Perm())
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o755 {
+		t.Errorf("dir mode %v: a directory we did not create must not be chmod-ed", fi.Mode().Perm())
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "auth.json")); fi.Mode().Perm() != 0o600 {
+		t.Errorf("file mode %v", fi.Mode().Perm())
+	}
+	// a fresh directory is created 0700
+	fresh := filepath.Join(t.TempDir(), "new", "vandag")
+	if err := NewFileStore(filepath.Join(fresh, "auth.json")).Save(Creds{Server: "https://x.example", Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(fresh); fi.Mode().Perm() != 0o700 {
+		t.Errorf("new dir mode %v, want 0700", fi.Mode().Perm())
+	}
+}
+
+// A symlinked auth file: the link is replaced by the new file and the old
+// target's directory is never touched.
+func TestFileStoreNeverChmodsASymlinkTargetsDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	root := t.TempDir()
+	other := filepath.Join(root, "dotfiles")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(other, "auth.json")
+	if err := os.WriteFile(real, []byte(`{"servers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(root, "config")
+	if err := os.Mkdir(cfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cfg, "auth.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("cannot symlink:", err)
+	}
+	if err := NewFileStore(link).Save(Creds{Server: "https://x.example", Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(other); fi.Mode().Perm() != 0o755 {
+		t.Errorf("the link target's directory was chmod-ed to %v", fi.Mode().Perm())
 	}
 }

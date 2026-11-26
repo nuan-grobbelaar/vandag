@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/ui/screens"
 	"vandag/tui/internal/ui/style"
 )
@@ -27,12 +26,48 @@ func (f *fakeWriter) CreateTask(_ context.Context, payload map[string]any) (doma
 	defer f.mu.Unlock()
 	f.creates = append(f.creates, payload)
 	if f.createErr != nil {
+		if f.storeBeforeErr { // the answer is lost, not the write: it is stored all the same
+			f.storeCreate(payload)
+		}
 		return domain.Task{}, f.createErr
 	}
-	t := domain.NewTaskFromPayload(fmt.Sprintf("srv%d", len(f.creates)), "h1", "m1", payload)
+	if id, _ := payload["id"].(string); validClientID(id) {
+		for _, t := range f.tasks {
+			if t.ID == id { // PocketBase's answer to a client id that is taken
+				return domain.Task{}, &pbapi.APIError{Status: 400, Fields: map[string]pbapi.FieldError{
+					"id": {Code: "validation_not_unique", Message: "The value must be unique."}}}
+			}
+		}
+	}
+	return f.storeCreate(payload), nil
+}
+
+// validClientID is what PocketBase accepts as a client-chosen id for the
+// vandag_tasks id field: 15 characters of [a-z0-9].
+func validClientID(id string) bool {
+	if len(id) != 15 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// storeCreate records the record a create makes: with the client's id when it
+// is a valid one, else (the readable "tmp-N" ids most tests use stand for "the
+// server picks its own") srvN.
+func (f *fakeWriter) storeCreate(payload map[string]any) domain.Task {
+	id, _ := payload["id"].(string)
+	if !validClientID(id) {
+		id = fmt.Sprintf("srv%d", len(f.creates))
+	}
+	t := domain.NewTaskFromPayload(id, "h1", "m1", payload)
 	t.Created, t.Updated = "2025-11-26 10:00:00.000Z", "server"
 	f.tasks = append(f.tasks, t)
-	return t, nil
+	return t
 }
 
 // ---- helpers --------------------------------------------------------------
@@ -169,7 +204,19 @@ func sgrPrefix(st lipgloss.Style) string {
 func createsOf(fw *fakeWriter) []map[string]any {
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
-	return append([]map[string]any(nil), fw.creates...)
+	// The record id a create carries (step 8) is checked on its own
+	// (TestCreatesCarryAValidClientID); these tests are about the rest.
+	var out []map[string]any
+	for _, c := range fw.creates {
+		cp := map[string]any{}
+		for k, v := range c {
+			if k != "id" {
+				cp[k] = v
+			}
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 func countTitle(m Model, title string) int {
@@ -700,11 +747,10 @@ func TestOptimisticInsertThenServerRecord(t *testing.T) {
 }
 
 func TestFailedCreateRemovesTaskAndShowsError(t *testing.T) {
-	netErr := &url.Error{Op: "Post", URL: "http://pb.invalid/x", Err: &net.DNSError{Err: "no such host", Name: "pb.invalid"}}
 	for _, c := range []struct {
 		err  error
 		want string
-	}{{netErr, "offline — not saved"}, {errors.New("pocketbase: HTTP 400"), "could not save: pocketbase: HTTP 400"}} {
+	}{{errors.New("pocketbase: HTTP 400"), "could not save: pocketbase: HTTP 400"}} { // a network failure queues the create instead: see offline8_test.go
 		fw := &fakeWriter{createErr: c.err}
 		m := open(t, noon, 80, 24, fw)
 		m = typ(m, "Buy milk")
