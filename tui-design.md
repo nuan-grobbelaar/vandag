@@ -131,10 +131,13 @@ Messages:
   the active screen; a small set of keys (`q`, `esc`, `1-9`, `A`, `u`, `a`,
   `?`) are handled at the root, same as the header/footer chrome in
   `App.tsx` living outside `<Outlet/>`.
-- `realtimeEventMsg{collection, action, record}` — pushed from a goroutine
-  reading the SSE stream via `program.Send`; updates `tasks`/`members` in
-  place and recomputes `newSince` (port of `UpdatesContext`: created by
-  someone else, newer than last-seen, assigned to me or unassigned).
+- `realtimeEventMsg{collection, action, record}` — a goroutine reads the SSE
+  stream into a channel, and a re-armed `tea.Cmd` waits on it and returns one
+  message per event (testable without a `tea.Program`); updates
+  `tasks`/`members` in place and recomputes `newSince` (port of
+  `UpdatesContext`: created by someone else, newer than last-seen, assigned
+  to me or unassigned). Loads, events and write responses are merged by each
+  record's `updated` time, so an older copy never overwrites a newer one.
 - `tasksLoadedMsg` / `taskSavedMsg` / `apiErrorMsg{retryable bool}` — results
   of `tea.Cmd`s wrapping HTTP calls. A retryable error (network failure, not
   a 400) enqueues instead of surfacing, exactly like `isNetworkFailure`.

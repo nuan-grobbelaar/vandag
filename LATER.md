@@ -56,6 +56,15 @@ the client).
    (503 for a minute) deletes every queued write. Only 4xx validation errors
    should drop.
 
+## Web app — realtime (`src/data/DataContext.tsx`)
+
+1. `reconcile` ignores an update for an id it doesn't hold, and there's no
+   resync on realtime reconnect (only on `online` / tab visibility). A missed
+   event (stream down, tab hidden) is never repaired until the next resync.
+   The TUI reloads on every reconnect.
+2. No idle / half-open detection: relies on `EventSource` auto-reconnect, and
+   the SDK only sets up reconnection after a first successful connect.
+
 ## Web app — day bucketing (`src/data/dayBucketing.ts`)
 
 Kept as-is on purpose so the TUI matches; fix both together.
