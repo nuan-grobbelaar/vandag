@@ -40,7 +40,7 @@ jobs:
         working-directory: tui
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tui/go.mod
           cache-dependency-path: tui/go.sum
@@ -76,7 +76,7 @@ jobs:
         working-directory: pb_hooks/test
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: pb_hooks/test/go.mod
           cache-dependency-path: pb_hooks/test/go.sum
