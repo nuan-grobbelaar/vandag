@@ -107,9 +107,18 @@ onRecordAfterUpdateSuccess((e) => {
     return currentDueMs + interval * 7 * DAY_MS; // shouldn't happen with valid BYDAY
   }
 
+  // `assignee` is a multi relation (maxSelect 20 since multi-assign), so
+  // record.get("assignee") returns an array of ids, not a string. Comparing
+  // that array against rotation entries never matched, so every spawn fell
+  // back to rotation[0] and rotating chores never rotated. A rotating chore
+  // has a single assignee: take the first id.
   function nextAssigneeFor(rotation, currentAssignee) {
     if (!Array.isArray(rotation) || rotation.length === 0) return currentAssignee;
-    const idx = rotation.indexOf(currentAssignee);
+    let current = currentAssignee;
+    if (current && typeof current !== "string" && current.length !== undefined) {
+      current = current.length > 0 ? String(current[0]) : "";
+    }
+    const idx = rotation.indexOf(current);
     return idx === -1 ? rotation[0] : rotation[(idx + 1) % rotation.length];
   }
 

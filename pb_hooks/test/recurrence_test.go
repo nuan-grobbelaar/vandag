@@ -127,8 +127,29 @@ func TestRecurrenceDoneSpawnsOne(t *testing.T) {
 	if got := rs[0].GetDateTime("due").Time(); !got.Equal(baseDue.Add(24 * time.Hour)) {
 		t.Fatalf("next due = %v", got)
 	}
-	if rs[0].GetString("assignee") != f.members[1] {
-		t.Fatalf("assignee not rotated")
+	if got := rs[0].GetStringSlice("assignee"); len(got) != 1 || got[0] != f.members[1] {
+		t.Fatalf("assignee not rotated: %v", got)
+	}
+}
+
+// assignee is a multi relation (maxSelect 20 in the live schema), so the
+// hook gets an array back from record.get("assignee"). The rotation must
+// still advance: m0 -> m1 -> m0 across three completions.
+func TestRecurrenceRotationAdvancesWithMultiRelationAssignee(t *testing.T) {
+	f := newRecFixture(t)
+	a := f.task("Bins", "rot", "FREQ=DAILY")
+	want := []string{f.members[1], f.members[0], f.members[1]}
+	cur := a.Id
+	for i, w := range want {
+		f.setStatus(cur, "done")
+		rs, err := f.app.FindRecordsByFilter("vandag_tasks", "series_id = 'rot' && status = 'open'", "", 0, 0)
+		if err != nil || len(rs) != 1 {
+			t.Fatalf("step %d: want 1 open, got %d (%v)", i, len(rs), err)
+		}
+		if got := rs[0].GetStringSlice("assignee"); len(got) != 1 || got[0] != w {
+			t.Fatalf("step %d: assignee = %v, want [%s]", i, got, w)
+		}
+		cur = rs[0].Id
 	}
 }
 

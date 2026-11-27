@@ -24,6 +24,12 @@ session; it expires a week after 2026-11-26.
 4. **Timed repeats drift an hour across DST**, same cause. A 09:00 weekly made
    in winter lands at 10:00 after 29 Mar.
 
+5. **FIXED (2026-11-27, not yet deployed).** ~~Rotating chores never rotate.~~
+   Since multi-assign, `assignee` is a multi relation, so the hook got an
+   array and never matched it against `rotation`; every spawn went back to
+   `rotation[0]`. Found when the schema file was replaced with the live
+   export. The hook now uses the first assignee id.
+
 3 and 4 need a design decision: the hook has no `Intl`, so it can't compute
 an offset for a new date (options: read the household IANA zone plus an
 embedded DST rule table; keep all-day on the calendar date; precompute on
@@ -92,12 +98,14 @@ Fixed in both the web app and the TUI together.
 Also waiting to deploy (from the 2026-11-27 fixes):
 
 6. Copy the fixed `pb_hooks/recurrence.pb.js` (duplicate-occurrence guard,
-   weekly INTERVAL >= 58 fix).
+   weekly INTERVAL >= 58 fix, rotation fix), then restart PocketBase.
 7. Rebuild and redeploy the web app so the offline-queue fixes reach users.
    Queued entries already in browsers are compatible.
 
 ## Schema file drift
 
-**FIXED (2026-11-27).** `vandag_members.user` (relation to users, single, not
-required, no cascade) was added to `vandag-pb-schema.json`, inferred from
-`src/types.ts`; check it against the live server. The whole file now imports.
+**FIXED (2026-11-27).** `vandag-pb-schema.json` is now the live server's own
+export (vandag collections only): `vandag_tasks.assignee` is a multi relation
+(maxSelect 20), `vandag_tasks.completed_by` is json, and `vandag_members.user`
+has its real definition. The export already includes `vandag_device_codes`, so
+deploy step 1 may already be done; check the admin UI before importing.
