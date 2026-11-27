@@ -382,12 +382,10 @@ func TestStoreKeepsRecurrenceAndSpawnsTheNextOnDone(t *testing.T) {
 	}
 }
 
-// done -> undo -> done spawns a second occurrence with the same due. The real
-// hook (recurrence.pb.js) has the same flaw: it fires on every open->done edge
-// and never checks whether the next occurrence already exists. It is being
-// fixed separately; the demo mirrors it, and this pins the current behaviour so
-// the change is noticed (update this test when the hook is fixed).
-func TestStoreDoneUndoDoneSpawnsADuplicateLikeTheHook(t *testing.T) {
+// done -> undo -> done must not spawn a second occurrence: the hook
+// (recurrence.pb.js) skips a spawn when the series already has a task at the
+// next due, and the demo mirrors that.
+func TestStoreDoneUndoDoneDoesNotDuplicate(t *testing.T) {
 	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
 	s := NewStore(func() time.Time { return now })
 	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
@@ -410,8 +408,8 @@ func TestStoreDoneUndoDoneSpawnsADuplicateLikeTheHook(t *testing.T) {
 			dues = append(dues, tk.Due)
 		}
 	}
-	if len(dues) != 2 || dues[0] != dues[1] {
-		t.Fatalf("expected two spawned occurrences with the same due (the hook's behaviour), got %v", dues)
+	if len(dues) != 1 {
+		t.Fatalf("expected exactly one spawned occurrence, got %v", dues)
 	}
 }
 
@@ -456,5 +454,75 @@ func TestEventsKimberlyAddsATaskLive(t *testing.T) {
 	ccancel()
 	if _, ok := <-ch; ok {
 		t.Fatal("event after cancel")
+	}
+}
+
+func demoSeries(t *testing.T) (*Store, domain.Task, time.Time) {
+	t.Helper()
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", SeriesID: "sid", Repeat: &domain.Repeat{Freq: domain.FreqDaily},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.CreateTask(context.Background(), payload)
+	return s, saved, now
+}
+
+func seriesTasks(s *Store, skip string) []domain.Task {
+	d, _ := s.Load(context.Background())
+	var out []domain.Task
+	for _, tk := range d.Tasks {
+		if tk.SeriesID == "sid" && tk.ID != skip {
+			out = append(out, tk)
+		}
+	}
+	return out
+}
+
+func TestStoreMovedNextDoesNotDuplicate(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	b := seriesTasks(s, a.ID)[0]
+	moved := b.Due
+	if bt, ok := domain.ParsePBTime(b.Due); ok {
+		moved = pb(bt.Add(48 * time.Hour))
+	}
+	if _, err := s.UpdateTask(ctx, b.ID, map[string]any{"due": moved}); err != nil {
+		t.Fatal(err)
+	}
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(false, now))
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	if got := seriesTasks(s, a.ID); len(got) != 1 {
+		t.Fatalf("want 1 next occurrence, got %d", len(got))
+	}
+}
+
+func TestStoreDeletedNextRespawnsOnce(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	if err := s.DeleteTask(ctx, seriesTasks(s, a.ID)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []bool{false, true, false, true} {
+		s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(done, now))
+	}
+	if got := seriesTasks(s, a.ID); len(got) != 1 {
+		t.Fatalf("want exactly 1 respawn, got %d", len(got))
+	}
+}
+
+func TestStoreNormalChainStillSpawns(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	b := seriesTasks(s, a.ID)[0]
+	s.UpdateTask(ctx, b.ID, domain.ToggleDonePatch(true, now))
+	if got := seriesTasks(s, a.ID); len(got) != 2 {
+		t.Fatalf("want B and C, got %d", len(got))
 	}
 }

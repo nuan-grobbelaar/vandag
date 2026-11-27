@@ -97,6 +97,20 @@ func (s *Store) spawnNext(d *ui.Data, done domain.Task) {
 	if err != nil {
 		return
 	}
+	// Same guard as the hook: skip if the series already has any task (open
+	// or done) due later than the completed one, so done -> undo -> done
+	// doesn't duplicate, even if the next occurrence was moved. A deleted next
+	// occurrence respawns on re-completion (intended).
+	if done.SeriesID != "" {
+		for _, t := range d.Tasks {
+			if t.SeriesID != done.SeriesID {
+				continue
+			}
+			if td, ok := domain.ParsePBTime(t.Due); ok && td.After(due) {
+				return
+			}
+		}
+	}
 	var current domain.MemberID
 	if len(done.Assignee) > 0 {
 		current = done.Assignee[0]

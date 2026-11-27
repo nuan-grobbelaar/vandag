@@ -153,6 +153,35 @@ onRecordAfterUpdateSuccess((e) => {
       const rotation = getJsonField(e.record, "rotation") || [];
       const nextAssignee = nextAssigneeFor(rotation, e.record.get("assignee"));
 
+      // Idempotence guard: done -> undo -> done fires this edge again and
+      // would spawn a duplicate next occurrence. Skip if the series already
+      // has ANY task (open or done) with a `due` later than this task's own.
+      // Not an exact-due match on purpose: that misses a next occurrence the
+      // user has since moved, and ignores further occurrences down the chain.
+      // Not filtered by status: an already-completed later occurrence must
+      // also block a re-spawn. The normal chain still works: when B (spawned
+      // from A) is completed, nothing in the series is later than B.
+      // A deleted next occurrence WILL respawn on re-completion; that is
+      // intended: deleting the next one and re-completing means "I want the
+      // next one". `due` is bound in PocketBase's stored datetime format
+      // ("YYYY-MM-DD HH:MM:SS.mmmZ"), compared as datetimes.
+      const seriesId = e.record.get("series_id");
+      const curDueStored = new Date(currentDueMs).toISOString().replace("T", " ");
+      if (seriesId) {
+        const later = $app.findRecordsByFilter(
+          "vandag_tasks",
+          "series_id = {:sid} && due > {:cur}",
+          "",
+          1,
+          0,
+          { sid: seriesId, cur: curDueStored }
+        );
+        if (later.length > 0) {
+          e.next();
+          return;
+        }
+      }
+
       const collection = $app.findCollectionByNameOrId("vandag_tasks");
       const next = new Record(collection);
       next.set("household", e.record.get("household"));
