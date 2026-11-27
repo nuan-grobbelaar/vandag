@@ -118,6 +118,7 @@ const occCases = [
   { name: 'weekly start day is not a chosen day', date: '2026-11-25', freq: 'WEEKLY', byday: ['SA', 'MO'] },
   { name: 'weekly every 2, mo th, from a wednesday', date: '2026-11-25', freq: 'WEEKLY', interval: 2, byday: ['MO', 'TH'] },
   { name: 'weekly every 2, su mo, from a sunday', date: '2026-11-29', freq: 'WEEKLY', interval: 2, byday: ['SU', 'MO'] },
+  { name: 'weekly every 60, mo, from a wednesday', date: '2026-11-25', time: '20:00', freq: 'WEEKLY', interval: 60, byday: ['MO'] },
   { name: 'weekly every 3 no weekday', date: '2026-11-29', freq: 'WEEKLY', interval: 3 },
   { name: 'weekdays across New Year', date: '2026-12-29', freq: 'WEEKLY', byday: ['MO', 'TU', 'WE', 'TH', 'FR'] },
   { name: 'monthly on the 31st skips short months', date: '2026-01-31', freq: 'MONTHLY' },

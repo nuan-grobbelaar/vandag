@@ -93,7 +93,10 @@ onRecordAfterUpdateSuccess((e) => {
     const current = new Date(currentDueMs);
     const anchorWeekStartMs = currentDueMs - current.getUTCDay() * DAY_MS;
 
-    for (let i = 1; i <= 400; i++) {
+    // The scan must reach the next matching week, up to `interval` weeks
+    // away (a fixed 400-day cap missed it for INTERVAL >= 58).
+    const scanDays = 7 * Math.abs(interval) + 7;
+    for (let i = 1; i <= scanDays; i++) {
       const candidateMs = currentDueMs + i * DAY_MS;
       const weeksSinceAnchor = Math.floor((candidateMs - anchorWeekStartMs) / (7 * DAY_MS));
       if (weeksSinceAnchor % interval === 0 && targetDays.indexOf(new Date(candidateMs).getUTCDay()) !== -1) {

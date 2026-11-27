@@ -291,7 +291,8 @@ func hookNextMs(cur int64, freq string, interval int, byday []string, bymonthday
 		return cur + int64(interval)*7*dayMs
 	}
 	anchor := cur - int64(time.UnixMilli(cur).UTC().Weekday())*dayMs
-	for i := int64(1); i <= 400; i++ {
+	scanDays := 7*int64(max(interval, -interval)) + 7
+	for i := int64(1); i <= scanDays; i++ {
 		cand := cur + i*dayMs
 		weeks := floorDiv(cand-anchor, 7*dayMs)
 		if weeks%int64(interval) == 0 {

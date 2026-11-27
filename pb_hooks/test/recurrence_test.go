@@ -1,7 +1,7 @@
 package pbhookstest
 
 import (
-	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,8 +13,7 @@ import (
 )
 
 // newRecurrenceApp boots PocketBase with the real pb_hooks/ and the imported
-// schema (all API rules nulled, as in newEnv; the committed schema lacks
-// vandag_members.user). No HTTP server is needed: records are saved via the
+// schema (imported whole, rules included). No HTTP server is needed: records are saved via the
 // app directly, which fires the same record hooks.
 func newRecurrenceApp(t *testing.T) core.App {
 	t.Helper()
@@ -35,17 +34,7 @@ func newRecurrenceApp(t *testing.T) core.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cols []map[string]any
-	if err := json.Unmarshal(schema, &cols); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cols {
-		for _, k := range []string{"listRule", "viewRule", "createRule", "updateRule", "deleteRule"} {
-			c[k] = nil
-		}
-	}
-	patched, _ := json.Marshal(cols)
-	if err := app.ImportCollectionsByMarshaledJSON(patched, false); err != nil {
+	if err := app.ImportCollectionsByMarshaledJSON(schema, false); err != nil {
 		t.Fatalf("import schema: %v", err)
 	}
 	return app
@@ -261,5 +250,47 @@ func TestRecurrenceNormalChainStillSpawns(t *testing.T) {
 	open, _ := f.app.FindRecordsByFilter("vandag_tasks", "series_id = 's1' && status = 'open'", "", 0, 0)
 	if len(open) != 1 {
 		t.Fatalf("want 1 open, got %d", len(open))
+	}
+}
+
+// weeklyByday completes a Wednesday task and returns the next due.
+func weeklyByday(t *testing.T, interval int, byday string) time.Time {
+	t.Helper()
+	f := newRecFixture(t)
+	rule := fmt.Sprintf("FREQ=WEEKLY;INTERVAL=%d;BYDAY=%s;TZOFFSET=60", interval, byday)
+	a := f.task("Bins", "s1", rule)
+	f.setStatus(a.Id, "done")
+	return f.openOf("s1").GetDateTime("due").Time()
+}
+
+func TestRecurrenceWeeklyBigIntervalByday(t *testing.T) {
+	// baseDue is Wed 2026-11-25; the reported case (19:00Z) is in the hook test below.
+	for _, n := range []int{2, 57, 58, 60, 100} {
+		got := weeklyByday(t, n, "MO")
+		if got.Weekday() != time.Monday {
+			t.Errorf("INTERVAL=%d BYDAY=MO: %v is a %v", n, got, got.Weekday())
+		}
+		if !got.After(baseDue) {
+			t.Errorf("INTERVAL=%d: %v not after due", n, got)
+		}
+	}
+	for _, n := range []int{58, 100} {
+		if got := weeklyByday(t, n, "FR"); got.Weekday() != time.Friday {
+			t.Errorf("INTERVAL=%d BYDAY=FR: %v", n, got)
+		}
+	}
+}
+
+func TestRecurrenceWeeklyInterval60Reported(t *testing.T) {
+	f := newRecFixture(t)
+	a := f.task("Bins", "s1", "FREQ=WEEKLY;INTERVAL=60;BYDAY=MO;TZOFFSET=60")
+	a.Set("due", "2026-11-25 19:00:00.000Z")
+	if err := f.app.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	f.setStatus(a.Id, "done")
+	got := f.openOf("s1").GetDateTime("due").Time()
+	if got.Weekday() != time.Monday || !got.After(time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("got %v (%v)", got, got.Weekday())
 	}
 }

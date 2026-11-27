@@ -759,30 +759,22 @@ func TestRepeatPanelLayoutAtManySizes(t *testing.T) {
 	checkSizes(t, ws, hs, repeatWalks[1:2], false) // one walk: weekly, every row, on, rotate
 }
 
-// Weekly `every` stops at 52: the hook cannot find a BYDAY match 58+ weeks out
-// (400-day scan), so the TUI does not offer it. Other frequencies keep 999.
-func TestEveryIsCappedAt52ForWeekly(t *testing.T) {
+// Weekly `every` goes to 999 like the other frequencies (the hook now finds a
+// BYDAY match however far out the interval puts it).
+func TestEveryIsCappedAt999ForWeekly(t *testing.T) {
 	m := open(t, noon, 100, 30, &fakeWriter{})
 	m, _ = qtap(m, "ctrl+r", "tab", "tab", "tab", "right") // weekly
 	m, _ = qtap(m, "tab")                                  // every
 	m = typ(m, "99")
-	if m.qa.Interval() != 52 || !strings.Contains(rowText(m, "repeat"), "every 52") {
+	if m.qa.Interval() != 99 || !strings.Contains(rowText(m, "repeat"), "every 99") {
 		t.Fatalf("interval %d, row %q", m.qa.Interval(), rowText(m, "repeat"))
 	}
+	m = typ(m, "9")
 	m, _ = qtap(m, "+", "+")
-	if m.qa.Interval() != 52 {
+	if m.qa.Interval() != 999 {
 		t.Fatalf("+ past the cap: %d", m.qa.Interval())
 	}
-	// switching to monthly lifts the cap; going back to weekly caps what was typed
-	m, _ = qtap(m, "shift+tab", "right")
-	m, _ = qtap(m, "tab")
-	m, _ = qtap(m, "backspace", "backspace")
-	m = typ(m, "99")
-	if m.qa.Interval() != 99 {
-		t.Fatalf("monthly keeps 99: %d", m.qa.Interval())
-	}
-	m, _ = qtap(m, "shift+tab", "left")
-	if r := m.qa.Repeat(); r.Freq != domain.FreqWeekly || r.Interval != 52 {
+	if r := m.qa.Repeat(); r.Freq != domain.FreqWeekly || r.Interval != 999 {
 		t.Fatalf("repeat = %+v", r)
 	}
 }

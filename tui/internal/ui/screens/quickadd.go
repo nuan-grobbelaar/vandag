@@ -275,15 +275,8 @@ func (q QuickAdd) Interval() int {
 	return min(max(n, 1), q.maxEvery())
 }
 
-// maxEvery is the largest `every N`: 999 (the field's three digits), but 52
-// for WEEKLY. recurrence.pb.js looks for the next BYDAY match within 400 days
-// only, so a weekly INTERVAL of 58 or more with BYDAY finds none and falls back
-// to the completed task's own weekday. Capping at 52 keeps the TUI clear of
-// that until the hook is fixed.
+// maxEvery is the largest `every N`: 999, the field's three digits.
 func (q QuickAdd) maxEvery() int {
-	if q.freqRow.Cursor() == freqWeekly {
-		return 52
-	}
 	return 999
 }
 
