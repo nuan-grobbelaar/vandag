@@ -1,6 +1,7 @@
 import { ClientResponseError } from 'pocketbase';
 import { pb, tasksCollection } from '../pb';
-import { classifyReplayFailure } from './networkError';
+import { classifyReplayFailure, isAlreadyExists } from './networkError';
+import { judgeClaim } from './claim';
 import { mergeLegacyCompletions, buildTogglePatch } from './sharedToggle';
 import { list, recordFailure, remove, type QueueEntry } from './writeQueue';
 
@@ -13,10 +14,16 @@ import { list, recordFailure, remove, type QueueEntry } from './writeQueue';
 export const BACKOFF_MS = [5_000, 15_000, 60_000, 300_000, 900_000];
 export const STUCK_AFTER_MS = 30 * 60_000;
 
-let clock: () => number = Date.now;
+const realNow = () => Date.now(); // looked up at call time, so fake timers apply
+let clock: () => number = realNow;
 /** Tests only: swap the clock (pass nothing to restore). */
 export function setClock(fn?: () => number): void {
-  clock = fn ?? Date.now;
+  clock = fn ?? realNow;
+}
+
+/** The queue's current time (overridable with setClock): backoff, the retry timers and the tick all use this one source. */
+export function now(): number {
+  return clock();
 }
 
 export interface DrainHooks {
@@ -67,10 +74,23 @@ export function isDrainBlocked(): boolean {
   return authBlocked;
 }
 
-function isAlreadyExists(err: unknown): boolean {
-  if (!(err instanceof ClientResponseError) || err.status !== 400) return false;
-  const code = (err.response?.data as { id?: { code?: string } } | undefined)?.id?.code;
-  return code === 'validation_not_unique' || (typeof code === 'string' && code.startsWith('validation_pk'));
+/**
+ * An old-shape claim: no intent, and `data` is exactly `{ assignee: [x] }`
+ * (what `claim()` queued before intents). Entries from the detail page's edit
+ * form are flagged `plainEdit` and are deliberate reassignments, not claims.
+ */
+function isLegacyClaim(entry: QueueEntry): boolean {
+  const keys = Object.keys(entry.data);
+  return (
+    entry.action === 'update' &&
+    !entry.intent &&
+    !entry.plainEdit &&
+    keys.length === 1 &&
+    keys[0] === 'assignee' &&
+    Array.isArray(entry.data.assignee) &&
+    entry.data.assignee.length === 1 &&
+    typeof entry.data.assignee[0] === 'string'
+  );
 }
 
 async function replay(entry: QueueEntry, sentValid: boolean): Promise<void> {
@@ -92,6 +112,19 @@ async function replay(entry: QueueEntry, sentValid: boolean): Promise<void> {
       // valid session — an expired one gets 404 for everything.
       if (!(err instanceof ClientResponseError && err.status === 404 && sentValid && pb.authStore.isValid)) throw err;
     }
+  } else if (entry.intent?.kind === 'claim') {
+    // Claim: only if the task is still unassigned. Someone else's claim throws
+    // ClaimConflictError (a refusal: dropped, reverted, reported); mine already
+    // is done.
+    const fresh = await tasksCollection.getOne(entry.recordId!);
+    if (judgeClaim(fresh, entry.intent.member) === 'claim') {
+      await tasksCollection.update(entry.recordId!, { assignee: [entry.intent.member] });
+    }
+  } else if (isLegacyClaim(entry)) {
+    // Old-shape claim (queued before claim intents existed): same check.
+    const me = (entry.data.assignee as string[])[0];
+    const fresh = await tasksCollection.getOne(entry.recordId!);
+    if (judgeClaim(fresh, me) === 'claim') await tasksCollection.update(entry.recordId!, { assignee: [me] });
   } else if (entry.intent) {
     // Shared toggle: rebuild from the server's current copy so another
     // member's completion made meanwhile is kept.

@@ -4,7 +4,8 @@
 // rolled rather than a dependency (small dependency surface, per the
 // design doc) — the API surface needed here is tiny.
 
-import type { ToggleIntent } from './sharedToggle';
+import type { QueueIntent } from './sharedToggle';
+import { compareEntries } from './queueOrder';
 
 export interface QueueEntry {
   id: string;
@@ -15,11 +16,18 @@ export interface QueueEntry {
   queuedAt: number;
   /**
    * Optional (absent on entries queued before this field existed — those
-   * replay exactly as before). A shared-task toggle: replay GETs the record
-   * and rebuilds the patch from it instead of sending `data` verbatim;
-   * `data` is then only the optimistic overlay.
+   * replay exactly as before). A shared-task toggle or a claim: replay GETs
+   * the record and decides from it (rebuild the patch / check nobody else
+   * claimed it) instead of sending `data` verbatim; `data` is then only the
+   * optimistic overlay.
    */
-  intent?: ToggleIntent;
+  intent?: QueueIntent;
+  /**
+   * Optional: a plain field edit from the task page (updateTask). Marks an
+   * `{ assignee }`-only patch as a deliberate reassignment, so replay doesn't
+   * mistake it for an old-shape claim and check it.
+   */
+  plainEdit?: boolean;
   /** Optional task title, for the "Couldn't sync “…”" toast. */
   label?: string;
   /** Optional: consecutive server-error (5xx/429/408) replay failures. */
@@ -64,7 +72,8 @@ function openDb(): Promise<IDBDatabase> {
 
 // queuedAt is the replay order, and IndexedDB hands rows back in key (UUID)
 // order, so two writes in the same millisecond must not tie: keep it strictly
-// increasing within this tab.
+// increasing within this tab. (Across tabs a tie is still possible; list()
+// breaks it by id, see queueOrder.ts.)
 let lastQueuedAt = 0;
 
 /** The next strictly increasing queuedAt, given the clock. Exported for tests. */
@@ -100,7 +109,7 @@ export async function list(): Promise<QueueEntry[]> {
       req.onsuccess = () => resolve(req.result as QueueEntry[]);
       req.onerror = () => reject(req.error);
     });
-    return result.sort((a, b) => a.queuedAt - b.queuedAt);
+    return result.sort(compareEntries);
   } finally {
     db.close();
   }

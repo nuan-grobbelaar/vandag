@@ -1,5 +1,6 @@
 // Test-only: an in-memory stand-in for writeQueue.ts (IndexedDB), same API.
 import type { QueueEntry } from './writeQueue';
+import { compareEntries } from './queueOrder';
 
 let rows: QueueEntry[] = [];
 let n = 0;
@@ -15,7 +16,7 @@ export const memoryQueue = {
     return full;
   },
   async list(): Promise<QueueEntry[]> {
-    return [...rows].sort((a, b) => a.queuedAt - b.queuedAt);
+    return [...rows].sort(compareEntries);
   },
   async remove(id: string): Promise<void> {
     rows = rows.filter((r) => r.id !== id);

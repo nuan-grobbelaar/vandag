@@ -16,6 +16,17 @@ export interface ToggleIntent {
   at: string;
 }
 
+/**
+ * A claim of an unassigned task, recorded as intent: at replay the task is
+ * fetched first and the claim only goes through if nobody else took it.
+ */
+export interface ClaimIntent {
+  kind: 'claim';
+  member: MemberId;
+}
+
+export type QueueIntent = ToggleIntent | ClaimIntent;
+
 /** The fields of a task PATCH produced by a shared toggle. */
 export function buildTogglePatch(
   record: Pick<Task, 'assignee' | 'completed_by'>,
@@ -62,7 +73,8 @@ export function mergeLegacyCompletions(
 export function applyPendingOps(task: Task, ops: QueueEntry[]): Task {
   let t = task;
   for (const op of ops) {
-    t = op.intent ? { ...t, ...buildTogglePatch(t, op.intent) } : ({ ...t, ...op.data } as Task);
+    if (op.intent?.kind === 'toggle') t = { ...t, ...buildTogglePatch(t, op.intent) };
+    else t = { ...t, ...op.data } as Task; // a claim's data is { assignee: [member] }
   }
   return t;
 }

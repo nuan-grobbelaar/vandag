@@ -4,7 +4,8 @@ import { useAuth } from '../auth/AuthContext';
 import { useData } from './DataContext';
 import { useToast } from './ToastContext';
 import { failureReason } from './networkError';
-import { discardEntry, drainQueue, isDrainBlocked, resumeDrain, type DrainHooks } from './drain';
+import { ClaimConflictError, claimConflictMessage } from './claim';
+import { discardEntry, drainQueue, isDrainBlocked, now as queueNow, resumeDrain, type DrainHooks } from './drain';
 import { list, QUEUE_CHANGED_EVENT, type QueueEntry } from './writeQueue';
 
 interface WriteQueueContextValue {
@@ -23,9 +24,17 @@ interface WriteQueueContextValue {
   pendingDeletes: Set<string>;
   /** recordIds whose queued write is stuck (server keeps erroring): the Task page offers to discard it. */
   stuckRecordIds: Set<string>;
+  /**
+   * recordId -> its queued 'create' entry. useTasks() shows these as tasks
+   * (built from the create payload, which carries the client-chosen id) so an
+   * offline-created task is visible straight away.
+   */
+  pendingCreates: Map<string, QueueEntry>;
 }
 
 const QUEUE_DRAIN_DEBOUNCE_MS = 300;
+/** While entries are waiting and the tab is visible, try to drain this often (like the TUI's tick). */
+export const QUEUE_RETRY_INTERVAL_MS = 60_000;
 
 const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(undefined);
 
@@ -39,14 +48,17 @@ const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(unde
 export function WriteQueueProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
   const { notify } = useToast();
-  const { tasks } = useData();
+  const { tasks, members } = useData();
   const drainRef = useRef<(() => Promise<void>) | null>(null);
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
+  const membersRef = useRef(members);
+  membersRef.current = members;
   const [pendingRecordIds, setPendingRecordIds] = useState<Set<string>>(new Set());
   const [pendingOps, setPendingOps] = useState<Map<string, QueueEntry[]>>(new Map());
   const [pendingDeletes, setPendingDeletes] = useState<Set<string>>(new Set());
   const [stuckRecordIds, setStuckRecordIds] = useState<Set<string>>(new Set());
+  const [pendingCreates, setPendingCreates] = useState<Map<string, QueueEntry>>(new Map());
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -54,6 +66,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       setPendingOps(new Map());
       setPendingDeletes(new Set());
       setStuckRecordIds(new Set());
+      setPendingCreates(new Map());
       return;
     }
 
@@ -67,8 +80,13 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       // entries is oldest-first (writeQueue.ts's list()).
       const ops = new Map<string, QueueEntry[]>();
       const deletes = new Set<string>();
+      const creates = new Map<string, QueueEntry>();
       for (const entry of entries) {
-        if (!entry.recordId || entry.action === 'create') continue; // a create has no existing record to patch
+        if (!entry.recordId) continue;
+        if (entry.action === 'create') {
+          creates.set(entry.recordId, entry); // not a patch: useTasks() shows it as a task of its own
+          continue;
+        }
         if (entry.action === 'delete') {
           deletes.add(entry.recordId);
           ops.delete(entry.recordId);
@@ -77,6 +95,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
         }
       }
       setPendingOps(ops);
+      setPendingCreates(creates);
       setStuckRecordIds(new Set(entries.filter((e) => e.stuck && e.recordId).map((e) => e.recordId!)));
       scheduleRetry(entries);
       setPendingDeletes(deletes);
@@ -87,6 +106,10 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
     const hooks: DrainHooks = {
       shouldStop: () => cancelled,
       onRefused: (entry, err) => {
+        if (err instanceof ClaimConflictError) {
+          notify(claimConflictMessage(err, membersRef.current ?? []));
+          return;
+        }
         notify(`Couldn’t sync “${titleOf(entry)}”: ${failureReason(err)}`);
       },
       onStuck: (entry) => {
@@ -109,11 +132,11 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
     }
     drainRef.current = drain;
 
-    // No periodic retry exists, so wake up when the earliest backoff ends.
+    // Wake up when the earliest backoff ends (the periodic tick below is the slower fallback).
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     function scheduleRetry(entries: QueueEntry[]) {
       clearTimeout(retryTimer);
-      const now = Date.now();
+      const now = queueNow();
       const due = entries.map((e) => e.nextAttemptAt ?? 0).filter((t) => t > now);
       if (due.length === 0 || cancelled) return;
       retryTimer = setTimeout(drain, Math.min(...due) - now + 50);
@@ -145,6 +168,20 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       drainTimer = setTimeout(drain, QUEUE_DRAIN_DEBOUNCE_MS);
     }
 
+    // A flaky connection may never fire `online`, so also try on a timer: only
+    // with something waiting, the tab in view and no sign-in block. An entry
+    // still in backoff doesn't count (the drain would skip it anyway).
+    // Cleared on unmount, so a StrictMode remount doesn't leave two running.
+    const tick = setInterval(() => {
+      if (cancelled || document.visibilityState !== 'visible' || isDrainBlocked()) return;
+      void list()
+        .then((entries) => {
+          const now = queueNow();
+          if (!cancelled && entries.some((e) => !(e.nextAttemptAt && e.nextAttemptAt > now))) drain();
+        })
+        .catch(() => {});
+    }, QUEUE_RETRY_INTERVAL_MS);
+
     refreshPending();
     drain();
     window.addEventListener('online', drain);
@@ -156,6 +193,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       drainRef.current = null;
       clearTimeout(drainTimer);
       clearTimeout(retryTimer);
+      clearInterval(tick);
       window.removeEventListener('online', drain);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
@@ -175,7 +213,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <WriteQueueContext.Provider value={{ pendingRecordIds, pendingOps, pendingDeletes, stuckRecordIds }}>
+    <WriteQueueContext.Provider value={{ pendingRecordIds, pendingOps, pendingDeletes, stuckRecordIds, pendingCreates }}>
       {children}
     </WriteQueueContext.Provider>
   );
@@ -188,8 +226,13 @@ export function usePendingWrites(): Set<string> {
 }
 
 /** The queued-but-unsynced changes to lay over the last-synced tasks (useTasks.ts), plus records whose queued write is stuck (TaskPage.tsx). */
-export function usePendingTaskOps(): { ops: Map<string, QueueEntry[]>; deletes: Set<string>; stuck: Set<string> } {
+export function usePendingTaskOps(): {
+  ops: Map<string, QueueEntry[]>;
+  deletes: Set<string>;
+  stuck: Set<string>;
+  creates: Map<string, QueueEntry>;
+} {
   const ctx = useContext(WriteQueueContext);
   if (!ctx) throw new Error('usePendingTaskOps must be used within WriteQueueProvider');
-  return { ops: ctx.pendingOps, deletes: ctx.pendingDeletes, stuck: ctx.stuckRecordIds };
+  return { ops: ctx.pendingOps, deletes: ctx.pendingDeletes, stuck: ctx.stuckRecordIds, creates: ctx.pendingCreates };
 }

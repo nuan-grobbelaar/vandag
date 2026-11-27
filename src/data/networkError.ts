@@ -32,6 +32,17 @@ export function isRetryableFailure(err: unknown): boolean {
   return s === 0 || err.isAbort || s === 408 || s === 429 || s >= 500;
 }
 
+/**
+ * Did a create fail because the client-chosen id is already taken? That means
+ * an earlier attempt with the same id reached the server (its answer was lost)
+ * and the record should be adopted, not created again.
+ */
+export function isAlreadyExists(err: unknown): boolean {
+  if (!(err instanceof ClientResponseError) || err.status !== 400) return false;
+  const code = (err.response?.data as { id?: { code?: string } } | undefined)?.id?.code;
+  return code === 'validation_not_unique' || (typeof code === 'string' && code.startsWith('validation_pk'));
+}
+
 /** What to do with a queued entry whose replay just failed. */
 export type ReplayVerdict =
   /** Keep the entry and stop draining; try again at the next trigger. */

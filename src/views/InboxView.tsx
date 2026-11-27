@@ -2,6 +2,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useTasks } from '../data/useTasks';
 import { claim } from '../data/mutations';
+import { ClaimConflictError, claimConflictMessage } from '../data/claim';
+import { useMembers } from '../data/useMembers';
 import { useToast } from '../data/ToastContext';
 import { usePendingWrites } from '../data/WriteQueueContext';
 import { formatTaskDueDateTime } from '../data/dayBucketing';
@@ -11,7 +13,8 @@ export function InboxView() {
   const navigate = useNavigate();
   const { me, householdTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
-  const { attempt } = useToast();
+  const { attempt, notify } = useToast();
+  const { members } = useMembers();
   const pendingWrites = usePendingWrites();
 
   if ((loading && !offline) || !householdTimezone) {
@@ -55,7 +58,17 @@ export function InboxView() {
                 disabled={!me}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (me) attempt(() => claim(task.id, me.id, task.title), 'Could not claim task');
+                  if (me) {
+                    attempt(async () => {
+                      try {
+                        await claim(task.id, me.id, task.title);
+                      } catch (err) {
+                        // Someone got there first: not a failure to retry.
+                        if (!(err instanceof ClaimConflictError)) throw err;
+                        notify(claimConflictMessage(err, members));
+                      }
+                    }, 'Could not claim task');
+                  }
                 }}
                 className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
               >

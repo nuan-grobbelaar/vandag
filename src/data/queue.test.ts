@@ -13,13 +13,15 @@ const auth = vi.hoisted(() => ({ isValid: true }));
 vi.mock('../pb', () => ({ tasksCollection: col, pb: { authStore: auth } }));
 vi.mock('./writeQueue', async () => (await import('./queueTestkit')).memoryQueue);
 
-import { BACKOFF_MS, STUCK_AFTER_MS, discardEntry, drainQueue, resumeDrain, setClock } from './drain';
+import { BACKOFF_MS, STUCK_AFTER_MS, discardEntry, drainQueue, now, resumeDrain, setClock } from './drain';
 import { claim, deleteTask, toggleTaskDoneFor, updateTask } from './mutations';
 import { list } from './writeQueue';
 import { memoryQueue, resetMemoryQueue } from './queueTestkit';
 import { isNetworkFailure, isRetryableFailure } from './networkError';
 import { applyPendingOps } from './sharedToggle';
 import { SERIALISE_TIMEOUT_MS, createTask } from './mutations';
+import { ClaimConflictError, claimConflictMessage } from './claim';
+import { compareEntries } from './queueOrder';
 import type { Task } from '../types';
 
 const err = (status: number, message = 'nope') =>
@@ -234,6 +236,7 @@ describe('write ordering', () => {
 
   it('other records are unaffected and still go straight through', async () => {
     resetMemoryQueue([entry({ recordId: 'other' })]);
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: [] });
     col.update.mockResolvedValue({ id: 'r1' });
     expect(await claim('r1', 'm')).toEqual({ id: 'r1' });
     expect(col.update).toHaveBeenCalledTimes(1);
@@ -530,5 +533,247 @@ describe('serialise safety timeout', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const notUnique = () =>
+  new ClientResponseError({
+    status: 400,
+    response: { message: 'x', data: { id: { code: 'validation_not_unique' } } },
+  });
+
+describe('replay order tiebreak', () => {
+  const rows = [
+    entry({ id: 'c', queuedAt: 5 }),
+    entry({ id: 'a', queuedAt: 5 }),
+    entry({ id: 'b', queuedAt: 5 }),
+    entry({ id: 'z', queuedAt: 4 }),
+    entry({ id: 'y', queuedAt: 6 }),
+  ];
+
+  it('orders by queuedAt, then id, whatever order the rows arrive in', () => {
+    const want = ['z', 'a', 'b', 'c', 'y'];
+    for (const shuffled of [rows, [...rows].reverse(), [rows[3], rows[2], rows[4], rows[0], rows[1]]]) {
+      expect([...shuffled].sort(compareEntries).map((e) => e.id)).toEqual(want);
+    }
+  });
+
+  it('list() and so the drain replay tied entries in that stable order', async () => {
+    resetMemoryQueue([...rows].reverse().map((e) => ({ ...e, recordId: `r-${e.id}` })));
+    expect((await list()).map((e) => e.id)).toEqual(['z', 'a', 'b', 'c', 'y']);
+    col.update.mockResolvedValue({});
+    await drainQueue(hooks());
+    expect(col.update.mock.calls.map((c) => c[0])).toEqual(['r-z', 'r-a', 'r-b', 'r-c', 'r-y']);
+  });
+});
+
+describe('create retried from the form', () => {
+  it('a 5xx that actually committed, retried with the same id, gives one record', async () => {
+    const server = new Map<string, unknown>();
+    let first = true;
+    col.create.mockImplementation(async (d: { id: string }) => {
+      if (server.has(d.id)) throw notUnique();
+      server.set(d.id, d);
+      if (first) {
+        first = false;
+        throw err(502); // committed, answer lost
+      }
+      return d;
+    });
+    col.getOne.mockImplementation(async (id: string) => server.get(id));
+
+    const id = 'form123form123x';
+    await expect(createTask({ title: 'T' }, id)).rejects.toMatchObject({ status: 502 });
+    const saved = await createTask({ title: 'T' }, id); // the retry
+    expect(saved).toMatchObject({ id, title: 'T' });
+    expect(server.size).toBe(1);
+    expect(await list()).toEqual([]);
+  });
+
+  it('uses the given id, and a fresh one per call when none is given', async () => {
+    col.create.mockImplementation(async (d: object) => d);
+    await createTask({ title: 'T' }, 'given1given1giv');
+    await createTask({ title: 'T' });
+    await createTask({ title: 'T' });
+    const ids = col.create.mock.calls.map((c) => c[0].id);
+    expect(ids[0]).toBe('given1given1giv');
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('a live validation_not_unique on its own id is success: GET and return it', async () => {
+    col.create.mockRejectedValue(notUnique());
+    col.getOne.mockResolvedValue({ id: 'x1', title: 'T', status: 'open' });
+    expect(await createTask({ title: 'T' }, 'x1')).toEqual({ id: 'x1', title: 'T', status: 'open' });
+    expect(col.update).not.toHaveBeenCalled(); // nothing differed
+    expect(col.getOne).toHaveBeenCalledWith('x1');
+    expect(await list()).toEqual([]);
+  });
+
+  it('other 4xx still throw, and the adopt GET going offline queues the create', async () => {
+    col.create.mockRejectedValueOnce(err(400, 'bad'));
+    await expect(createTask({ title: 'T' }, 'x1')).rejects.toMatchObject({ status: 400 });
+    expect(await list()).toEqual([]);
+
+    col.create.mockRejectedValueOnce(notUnique());
+    col.getOne.mockRejectedValueOnce(err(0));
+    expect(await createTask({ title: 'T' }, 'x2')).toBeNull();
+    expect((await list())[0]).toMatchObject({ action: 'create', recordId: 'x2' });
+  });
+});
+
+describe('claim', () => {
+  const free = { id: 'r1', assignee: [] as string[] };
+
+  it('live: GETs first, and claims an unassigned task', async () => {
+    col.getOne.mockResolvedValue(free);
+    col.update.mockResolvedValue({ id: 'r1', assignee: ['me'] });
+    expect(await claim('r1', 'me')).toEqual({ id: 'r1', assignee: ['me'] });
+    expect(col.update).toHaveBeenCalledWith('r1', { assignee: ['me'] });
+  });
+
+  it('live: another member already holds it -> ClaimConflictError, nothing sent', async () => {
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: ['sam'] });
+    const e = await claim('r1', 'me').catch((x) => x);
+    expect(e).toBeInstanceOf(ClaimConflictError);
+    expect(e.by).toEqual(['sam']);
+    expect(col.update).not.toHaveBeenCalled();
+    expect(claimConflictMessage(e, [{ id: 'sam', name: 'Sam' }])).toBe('Already claimed by Sam');
+    expect(await list()).toEqual([]);
+  });
+
+  it('live: already mine counts as done, nothing sent', async () => {
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: ['me'] });
+    expect(await claim('r1', 'me')).toMatchObject({ id: 'r1' });
+    expect(col.update).not.toHaveBeenCalled();
+  });
+
+  it('offline: queues a claim intent (and the overlay applies it)', async () => {
+    col.getOne.mockRejectedValue(err(0));
+    expect(await claim('r1', 'me', 'Bins')).toBeNull();
+    const [q] = await list();
+    expect(q.intent).toEqual({ kind: 'claim', member: 'me' });
+    expect(q.data).toEqual({ assignee: ['me'] });
+    expect(applyPendingOps(sharedTask({ assignee: [] }), [q]).assignee).toEqual(['me']);
+  });
+
+  const queuedClaim = (over: Partial<QueueEntry> = {}) =>
+    entry({ data: { assignee: ['me'] }, intent: { kind: 'claim', member: 'me' }, ...over });
+
+  it('replay: still unassigned -> claims', async () => {
+    resetMemoryQueue([queuedClaim()]);
+    col.getOne.mockResolvedValue(free);
+    col.update.mockResolvedValue({});
+    const h = hooks();
+    await drainQueue(h);
+    expect(col.update).toHaveBeenCalledWith('r1', { assignee: ['me'] });
+    expect(h.onRefused).not.toHaveBeenCalled();
+    expect(await list()).toEqual([]);
+  });
+
+  it('replay: someone else claimed meanwhile -> dropped, reported, nothing overwritten, drain carries on', async () => {
+    resetMemoryQueue([queuedClaim({ id: 'a' }), entry({ id: 'b', recordId: 'r2', queuedAt: 2 })]);
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: ['sam'] });
+    col.update.mockResolvedValue({});
+    const h = hooks();
+    await drainQueue(h);
+    expect(h.onRefused).toHaveBeenCalledTimes(1);
+    const [refused, why] = h.onRefused.mock.calls[0];
+    expect(refused.id).toBe('a');
+    expect(why).toBeInstanceOf(ClaimConflictError);
+    expect(col.update.mock.calls.map((c) => c[0])).toEqual(['r2']);
+    expect(await list()).toEqual([]);
+  });
+
+  it('replay: already mine counts as done, no write, no report', async () => {
+    resetMemoryQueue([queuedClaim()]);
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: ['me'] });
+    const h = hooks();
+    await drainQueue(h);
+    expect(col.update).not.toHaveBeenCalled();
+    expect(h.onRefused).not.toHaveBeenCalled();
+    expect(await list()).toEqual([]);
+  });
+
+  it('replay: the GET failing offline keeps the claim for later', async () => {
+    resetMemoryQueue([queuedClaim()]);
+    col.getOne.mockRejectedValue(err(0));
+    await drainQueue(hooks());
+    expect((await list()).length).toBe(1);
+  });
+
+  it('an old-shape claim (no intent, data exactly {assignee:[x]}) is checked like a claim intent', async () => {
+    resetMemoryQueue([entry({ id: 'a', data: { assignee: ['me'] } }), entry({ id: 'b', recordId: 'r2', queuedAt: 2, data: { assignee: ['me'] } })]);
+    col.getOne.mockImplementation(async (id: string) => ({ id, assignee: id === 'r1' ? ['sam'] : [] }));
+    col.update.mockResolvedValue({});
+    const h = hooks();
+    await drainQueue(h);
+    expect(col.getOne).toHaveBeenCalledTimes(2);
+    expect(h.onRefused.mock.calls[0][1]).toBeInstanceOf(ClaimConflictError); // r1 was Sam's: not overwritten
+    expect(col.update.mock.calls).toEqual([['r2', { assignee: ['me'] }]]);
+    expect(await list()).toEqual([]);
+  });
+
+  it('an old-shape claim already mine is done without a write', async () => {
+    resetMemoryQueue([entry({ data: { assignee: ['me'] } })]);
+    col.getOne.mockResolvedValue({ id: 'r1', assignee: ['me'] });
+    await drainQueue(hooks());
+    expect(col.update).not.toHaveBeenCalled();
+  });
+
+  it('an assignee-only edit from the task page is a deliberate reassignment, replayed verbatim', async () => {
+    col.update.mockRejectedValueOnce(err(0));
+    await updateTask('r1', { assignee: ['sam'] });
+    const [q] = await list();
+    expect(q.plainEdit).toBe(true);
+    col.update.mockResolvedValue({});
+    await drainQueue(hooks());
+    expect(col.getOne).not.toHaveBeenCalled();
+    expect(col.update).toHaveBeenLastCalledWith('r1', { assignee: ['sam'] });
+  });
+});
+
+describe('create retry after the form was edited', () => {
+  const saved = (over: object = {}) => ({
+    id: 'x1', title: 'First', status: 'open', notes: '', assignee: [], due: '2030-01-01 10:00:00.000Z', recurrence: '', rotation: [], ...over,
+  });
+  const dupe = () => new ClientResponseError({ status: 400, response: { message: 'x', data: { id: { code: 'validation_not_unique' } } } });
+
+  it('PATCHes only the differing fields onto the adopted record', async () => {
+    col.create.mockRejectedValue(dupe());
+    col.getOne.mockResolvedValue(saved());
+    col.update.mockResolvedValue(saved({ title: 'Edited', notes: 'more' }));
+    const out = await createTask(
+      { title: 'Edited', notes: 'more', assignee: [], due: '2030-01-01T10:00:00.000Z', recurrence: null, rotation: null },
+      'x1',
+    );
+    expect(col.update).toHaveBeenCalledTimes(1);
+    expect(col.update).toHaveBeenCalledWith('x1', { title: 'Edited', notes: 'more' });
+    expect(out).toMatchObject({ title: 'Edited' });
+  });
+
+  it('no PATCH when only the stored formats differ (date format, null vs empty)', async () => {
+    col.create.mockRejectedValue(dupe());
+    col.getOne.mockResolvedValue(saved());
+    await createTask({ title: 'First', due: '2030-01-01T10:00:00.000Z', recurrence: null, rotation: null }, 'x1');
+    expect(col.update).not.toHaveBeenCalled();
+  });
+
+  it('offline: the PATCH is queued, and the adopted record is returned', async () => {
+    col.create.mockRejectedValue(dupe());
+    col.getOne.mockResolvedValue(saved());
+    col.update.mockRejectedValue(err(0));
+    const out = await createTask({ title: 'Edited' }, 'x1');
+    expect(out).toMatchObject({ id: 'x1', title: 'Edited' });
+    const [q] = await list();
+    expect(q).toMatchObject({ action: 'update', recordId: 'x1', data: { title: 'Edited' } });
+  });
+});
+
+describe('one clock', () => {
+  it('now() follows setClock', () => {
+    setClock(() => 42);
+    expect(now()).toBe(42);
+    setClock();
+    expect(now()).toBeGreaterThan(1_000_000);
   });
 });

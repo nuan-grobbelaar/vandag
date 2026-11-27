@@ -3,8 +3,9 @@
 import { tasksCollection } from '../pb';
 import { enqueue, hasPendingFor, type QueueEntry } from './writeQueue';
 import { newTaskId } from './taskId';
-import { buildTogglePatch, type ToggleIntent } from './sharedToggle';
-import { isNetworkFailure } from './networkError';
+import { buildTogglePatch, type ClaimIntent, type ToggleIntent } from './sharedToggle';
+import { judgeClaim } from './claim';
+import { isAlreadyExists, isNetworkFailure } from './networkError';
 import type { MemberId, NewTaskInput, Task, TaskId } from '../types';
 
 /** Fields editable from the task detail page. */
@@ -90,26 +91,77 @@ function sendOrQueue<T>(
 
 const orNull = <T>(r: SendResult<T>): T | null => (r.queued ? null : r.value);
 
-/** Returns the saved Task, or null if it was queued for later instead (offline). */
-export async function createTask(input: NewTaskInput): Promise<Task | null> {
-  // Client-chosen id: makes a replayed create idempotent (see taskId.ts).
-  const id = newTaskId();
+/**
+ * Returns the saved Task, or null if it was queued for later instead (offline).
+ *
+ * `id` is the client-chosen record id. A caller that may retry the same create
+ * (the new-task form after a 5xx) passes the same id every time: if an earlier
+ * attempt actually committed, the retry is answered "id not unique" and the
+ * existing record is returned instead of a duplicate being made.
+ */
+export async function createTask(input: NewTaskInput, id: string = newTaskId()): Promise<Task | null> {
   const data = { ...input, id, status: 'open' as const };
+  const queue = async () => {
+    await enqueue({ action: 'create', recordId: id, data, label: input.title });
+    return null;
+  };
   try {
     return await tasksCollection.create(data);
   } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'create', recordId: id, data, label: input.title });
-    return null;
+    if (isNetworkFailure(err)) return queue();
+    if (!isAlreadyExists(err)) throw err;
+    // An earlier attempt with this id reached the server: adopt that record.
+    try {
+      return await adoptWithEdits(await tasksCollection.getOne(id), data);
+    } catch (getErr) {
+      if (isNetworkFailure(getErr)) return queue(); // replay will adopt it
+      throw getErr;
+    }
   }
 }
 
+/** Treat null, '', [] and undefined alike: PocketBase returns '' / [] for fields the client sent as null. */
+const emptyToNull = (v: unknown) => (v === undefined || v === '' || (Array.isArray(v) && v.length === 0) ? null : v);
+
+function sameValue(key: string, a: unknown, b: unknown): boolean {
+  a = emptyToNull(a);
+  b = emptyToNull(b);
+  // PocketBase stores dates as "2026-01-01 10:00:00.000Z"; the client sends ISO.
+  if (key === 'due' && typeof a === 'string' && typeof b === 'string') return Date.parse(a) === Date.parse(b);
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The record already existed (an earlier attempt committed). If the form was
+ * edited before this retry, the saved copy is stale: PATCH the differing
+ * fields on, through the normal update path (queued if offline).
+ */
+async function adoptWithEdits(saved: Task, sent: Record<string, unknown>): Promise<Task> {
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sent)) {
+    if (key === 'id' || value === undefined) continue;
+    if (!sameValue(key, (saved as unknown as Record<string, unknown>)[key], value)) patch[key] = value;
+  }
+  if (Object.keys(patch).length === 0) return saved;
+  const updated = await updateTask(saved.id, patch as TaskEditInput, saved.title);
+  return updated ?? ({ ...saved, ...patch } as Task); // queued: it will sync; show what was asked for
+}
+
+/**
+ * Claim an unassigned task. The live path GETs the task first and throws
+ * ClaimConflictError if another member holds it (already mine: returns it
+ * untouched). Queued, it is stored as a claim intent and checked again at
+ * replay against the server's copy then.
+ */
 export async function claim(taskId: TaskId, memberId: MemberId, title?: string): Promise<Task | null> {
   const data = { assignee: [memberId] };
+  const intent: ClaimIntent = { kind: 'claim', member: memberId };
   return orNull(
-    await sendOrQueue({ action: 'update', recordId: taskId, data, label: title }, () =>
-      tasksCollection.update(taskId, data),
-    ),
+    await sendOrQueue({ action: 'update', recordId: taskId, data, intent, label: title }, async () => {
+      const fresh = await tasksCollection.getOne(taskId);
+      if (judgeClaim(fresh, memberId) === 'mine') return fresh;
+      return tasksCollection.update(taskId, data);
+    }),
   );
 }
 
@@ -164,7 +216,7 @@ export async function toggleTaskDoneFor(task: Task, memberId: MemberId, done: bo
 /** Returns the saved Task, or null if it was queued for later instead (offline). */
 export async function updateTask(taskId: TaskId, input: TaskEditInput, title?: string): Promise<Task | null> {
   return orNull(
-    await sendOrQueue({ action: 'update', recordId: taskId, data: input, label: title ?? input.title }, () =>
+    await sendOrQueue({ action: 'update', recordId: taskId, data: input, plainEdit: true, label: title ?? input.title }, () =>
       tasksCollection.update(taskId, input),
     ),
   );
