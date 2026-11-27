@@ -74,14 +74,14 @@ func (e errString) Error() string { return string(e) }
 func TestSanitisedDataCausesNoSpuriousDiff(t *testing.T) {
 	fw := &fakeWriter{}
 	m := editing(t, fw, evilData, "a1", "")
-	m, _ = do(m, "enter")
+	_, _ = do(m, "enter")
 	if fw.n() != 0 {
 		t.Fatalf("an untouched sanitised task was saved: %v", fw.calls)
 	}
 	// editing only the title leaves the (sanitised) notes alone
 	m = editing(t, fw, evilData, "a1", "")
 	m = typ(m, "!")
-	m = go5(m, "enter")
+	_ = go5(m, "enter")
 	if got := lastCall(t, fw).patch; len(got) != 1 || got["title"] == nil || strings.Contains(got["title"].(string), "\x1b") {
 		t.Errorf("patch %#v", got)
 	}
@@ -93,7 +93,7 @@ func TestRecurringNoOpSaveKeepsBothAssignees(t *testing.T) {
 	fw := &fakeWriter{}
 	m := editing(t, fw, setTask(rec), "rec2", "")
 	m = typ(m, "!")
-	m = go5(m, "enter")
+	_ = go5(m, "enter")
 	if got := lastCall(t, fw).patch; !reflect.DeepEqual(got, map[string]any{"title": "Duo!"}) {
 		t.Errorf("patch %#v", got)
 	}
@@ -104,14 +104,14 @@ func TestUnknownAssigneeSurvivesAToggle(t *testing.T) {
 		Due: "2025-11-26 08:30:00.000Z", Status: domain.StatusOpen}
 	fw := &fakeWriter{}
 	m := editing(t, fw, setTask(g), "gh", "")
-	m = go5(m, "tab", "right", "space", "enter") // add Kimberly
+	_ = go5(m, "tab", "right", "space", "enter") // add Kimberly
 	if got := lastCall(t, fw).patch["assignee"]; !reflect.DeepEqual(got, []string{"m1", "ghost", "m2"}) {
 		t.Errorf("assignee %v", got)
 	}
 	// leaving the chips alone keeps it out of the patch
 	fw = &fakeWriter{}
 	m = editing(t, fw, setTask(g), "gh", "")
-	m = go5(typ(m, "!"), "enter")
+	_ = go5(typ(m, "!"), "enter")
 	if _, ok := lastCall(t, fw).patch["assignee"]; ok {
 		t.Error("assignee sent without being changed")
 	}

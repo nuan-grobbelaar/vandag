@@ -1174,7 +1174,7 @@ func TestEditorErrorLeavesTheNotesAlone(t *testing.T) {
 	// a result that arrives when Edit is not showing is dropped, file removed
 	m, _ = do(m, "esc", "esc")
 	p = tempNotes(t, "late")
-	next, _ = m.Update(editorFinishedMsg{path: p})
+	_, _ = m.Update(editorFinishedMsg{path: p})
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Error("late result left its file")
 	}

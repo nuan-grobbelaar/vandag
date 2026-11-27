@@ -262,7 +262,7 @@ func TestDemoEditAndDeleteSurviveAReload(t *testing.T) {
 	}
 	cur = send(cur, r("e"), r("!"), tea.KeyMsg{Type: tea.KeyEnter})
 	// then the next row: open it and delete it
-	cur = send(cur, tea.KeyMsg{Type: tea.KeyEsc}, r("j"), tea.KeyMsg{Type: tea.KeyEnter}, r("d"), r("y"))
+	_ = send(cur, tea.KeyMsg{Type: tea.KeyEsc}, r("j"), tea.KeyMsg{Type: tea.KeyEnter}, r("d"), r("y"))
 	d, _ := s.Load(context.Background())
 	var titles []string
 	for _, tk := range d.Tasks {

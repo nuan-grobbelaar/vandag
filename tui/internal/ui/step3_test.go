@@ -1147,7 +1147,7 @@ func TestWatchingRowOfASharedTaskHasNoLabelButProgress(t *testing.T) {
 		d.Tasks = append(d.Tasks, domain.Task{ID: "sh", Title: "Family dinner", Assignee: []string{"m2", "m9"}, CreatedBy: "m1",
 			Due: "2025-11-26 00:00:00.000Z", AllDay: true, Status: domain.StatusOpen})
 	})
-	m = keys(m, "w", "j", "space")
+	_ = keys(m, "w", "j", "space")
 	if fw.n() != 0 {
 		t.Fatal("observer rows are read-only")
 	}

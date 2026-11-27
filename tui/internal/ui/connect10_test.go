@@ -1158,7 +1158,7 @@ func TestOfflineNoticeEnterRetriesTheStoredSignInBeforeAnyCode(t *testing.T) {
 				t.Fatalf("want %q:\n%s", tc.wantVal, v)
 			}
 			if tc.restore != nil && errors.Is(tc.restore, errNet) { // retry goes to Restore again, not to a code
-				m = p.key(m, kEnter)
+				_ = p.key(m, kEnter)
 				if restores != 2 || len(f.bases) != 0 {
 					t.Fatalf("retry: restores %d, device starts %d", restores, len(f.bases))
 				}

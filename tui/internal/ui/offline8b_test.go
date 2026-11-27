@@ -323,7 +323,7 @@ func TestUnknownReplayFailureIsKeptNotDropped(t *testing.T) {
 	o.fw.err = errNet
 	m = keys(m, "space")
 	o.fw.err = errors.New("pocketbase: decode response: unexpected EOF")
-	m = tick(m)
+	_ = tick(m)
 	if o.queue.Len() != 1 {
 		t.Fatal("only a refusal may drop a write")
 	}
@@ -375,7 +375,7 @@ func TestQueuedClaimGoesThroughWhenNobodyElseClaimed(t *testing.T) {
 	o.fw.getErr = errNet
 	m = keys(m, "c")
 	o.fw.getErr = nil
-	m = tick(m)
+	_ = tick(m)
 	c := lastCall(t, o.fw)
 	if o.queue.Len() != 0 || c.patch["assignee"] == nil {
 		t.Fatalf("calls %+v queue %d", o.fw.calls, o.queue.Len())
@@ -402,7 +402,7 @@ func TestLiveClaimChecksTheServerCopyFirst(t *testing.T) {
 	}
 	// and an unclaimed one goes through as before
 	o2, m2 := newOff8(t, nil)
-	m2 = keys(m2, "3", "c")
+	_ = keys(m2, "3", "c")
 	if o2.fw.n() != 1 || o2.fw.gets != 1 {
 		t.Fatalf("patches %d gets %d", o2.fw.n(), o2.fw.gets)
 	}

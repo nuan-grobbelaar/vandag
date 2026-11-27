@@ -99,15 +99,6 @@ func TaskDayKey(task Task, instant string, loc *time.Location) (string, bool) {
 	return dayKey(t, loc), true
 }
 
-// dayKeyOf is formatInTimeZone(new Date(s), tz, 'yyyy-MM-dd').
-func dayKeyOf(s string, loc *time.Location) (string, bool) {
-	t, ok := ParsePBTime(s)
-	if !ok {
-		return "", false
-	}
-	return dayKey(t, loc), true
-}
-
 // EffectiveDue is the instant a task is "on": done_at for a done task that
 // has one, otherwise due. "" = none (TS null).
 func EffectiveDue(task Task) string {

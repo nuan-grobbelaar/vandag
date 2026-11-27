@@ -11,12 +11,24 @@ scratch.
 ## Status
 
 `main` has M0–M3 and M5 merged (scaffold, core loop, recurrence, PWA/kiosk
-polish, offline read cache + write queue). **M4 (push notifications) is the
-only thing left from the design doc, not started.** A full plan for it exists
-at `~/.claude/plans/fuzzy-sleeping-barto.md` on this machine — read that
-before starting M4; it has verified PocketBase JSVM API signatures
-(`$http.send`, `$os.getenv`, `$app.findRecordsByFilter`) so you don't have to
-re-derive them. If that file is gone, the essentials: a new `push-sidecar/`
+polish, offline read cache + write queue), plus:
+
+- **`tui/`** — a Go terminal client (`vandag-tui`), all 10 build steps of
+  `docs/tui-design.md` done: day view, drawers, inbox/claim, quick add
+  (incl. repeating), task detail/edit, all tasks, updates, help, offline
+  queue + cache, realtime, and in-app device-code sign-in. See
+  `tui/README.md`.
+- **Device-code sign-in** for the TUI: `pb_hooks/device_auth.pb.js` plus the
+  web `/link` approve page.
+- Fixes to the web offline queue, realtime resync, all-day date handling and
+  the recurrence hook (duplicate occurrences, long weekly intervals,
+  rotation with multi-assign).
+
+**Open work lives in `docs/LATER.md`**: two DST bugs in the recurrence hook
+that need a design decision, and the deploy steps not yet done.
+
+**M4 (push notifications) is the only design-doc milestone left, not
+started.** The essentials: a new `push-sidecar/`
 Node service (LAN-only, holds VAPID keys, calls `web-push`), `pb_hooks/push.pb.js`
 calling it via `$http.send` on task assignment, and switching
 `vite-plugin-pwa` from `generateSW` to `injectManifest` so a custom
@@ -77,14 +89,13 @@ production logs, not by reading docs:
 - **`localhost` doesn't resolve on this Mac** (DNS quirk, not a Vite bug).
   `vite.config.ts` binds `server.host`/`preview.host` to `127.0.0.1`
   explicitly so plain `npm run dev` works without extra flags.
-- **The `docker` CLI's active context on this machine is `pi`**
-  (`docker context show` → `ssh://user@raspberrypi.local`), not local Docker
-  Desktop. Every `docker`/`docker compose` command run here executes
-  directly on the user's real Raspberry Pi, not a sandbox — this caused an
-  unintended live deploy once. Treat any docker command as touching
-  production; the user has asked to run builds/restarts themselves rather
-  than have the agent do it — ask before running `docker compose
-  build`/`up`/`restart` unless explicitly told otherwise for this session.
+- **Docker contexts: the default is local Docker Desktop, and a `pi`
+  context points at the real Raspberry Pi over SSH.** Deploy with
+  `docker --context pi compose build` / `up -d`. Check `docker context show`
+  first: the active context has been `pi` in the past, which caused an
+  unintended live deploy once. Treat anything aimed at the `pi` context as
+  touching production; the user runs builds/restarts themselves — ask before
+  running `docker compose build`/`up`/`restart` against it.
 - **PocketBase is shared infrastructure**, not vandag's own. It's a
   separate, pre-existing `docker compose` project
   (`pocketbase-pocketbase-1`, network `pocketbase_default`) on the same Pi,
@@ -92,8 +103,11 @@ production logs, not by reading docs:
   vandag's (`full_sync.pb.js`, `releasing_today.pb.js`, `sync_worker.pb.js`,
   `clear_terminal_sync_items.pb.js` — an unrelated game-release-tracker
   app). Never touch those files. Deploy vandag's hooks with
-  `scripts/copy-files-to-pi.sh` (the user's own script — don't modify it
-  without asking), which only copies `pb_hooks/*` from this repo.
+  `scripts/copy-files-to-pi.sh user@host` (the user's own script — don't
+  modify it without asking), which copies only `pb_hooks/*.pb.js` from this
+  repo. PocketBase reads `VANDAG_WEB_URL` from its compose `.env`
+  (`env_file: .env`); after changing it, recreate the container with
+  `docker compose up -d` in that project — a plain restart keeps the old env.
   PocketBase needs a restart after deploying a hook change (file-watch
   reload is unreliable in practice) — ask the user to do this rather than
   running it yourself, same reasoning as above.
@@ -124,7 +138,9 @@ This has caught real bugs that reasoning-through-the-code alone missed
 (e.g. M5's missing badge-refresh signal, and the auto-cancellation-as-
 permanent-failure bug) — always prefer this over "the logic looks right."
 
-Server-side hook behavior is verified via `ssh user@raspberrypi.local "docker
+Hook logic is first covered by the in-process PocketBase tests in
+`pb_hooks/test/` (`go test ./...`), which load the real hooks and
+`vandag-pb-schema.json`. Live behaviour is verified via `ssh <pi> "docker
 logs pocketbase-pocketbase-1"` — add a temporary `console.log` to a hook,
 deploy, ask the user to trigger the action (or trigger it yourself if you
 can reach a real record id), read the log line, remove the debug log once
@@ -132,10 +148,10 @@ confirmed. This was the pattern for every `pb_hooks` bug found this project.
 
 ## Deployment (current, real)
 
-- App: `vandag.example.com` → Cloudflare Tunnel → Docker container (root
+- App: `vandag.<domain>` → Cloudflare Tunnel → Docker container (root
   `Dockerfile`/`docker-compose.yml`, nginx serving the static build, port
   from `VANDAG_PORT` env, currently `8081`).
-- PocketBase: `pb.example.com` → Cloudflare Tunnel → `pocketbase-pocketbase-1`
+- PocketBase: `pb.<domain>` → Cloudflare Tunnel → `pocketbase-pocketbase-1`
   (separate compose project, see above). Admin UI (`/_/*`) is gated behind
   Cloudflare Access (email OTP); `/api/*` is open (needed for the app's own
   live `fetch`/realtime calls — gating the whole domain would break those,
@@ -158,9 +174,6 @@ invent new row markup for a new view.
 
 ## Things that look like bugs but aren't
 
-- `scripts/` is the user's own file (a Pi deploy script), not tracked by
-  git as part of this project's history — it's intentionally left
-  untracked. Don't `git add` it without asking.
 - Lint warnings about "Fast refresh only works when a file only exports
   components" on every Context file (`AuthContext`, `DataContext`,
   `ToastContext`, `WriteQueueContext`) and `main.tsx` are expected and
