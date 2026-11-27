@@ -15,6 +15,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -162,6 +163,27 @@ type Config struct {
 	// error that is pbapi.ErrUnauthorized means the sign-in really expired. nil
 	// = never refresh.
 	Refresh func(ctx context.Context) error
+	// TokenOK says whether the sign-in token is good for at least another
+	// minute (judged by its expiry), and Renew refreshes it now. The offline
+	// drain uses them: PocketBase treats an expired token as anonymous, so a
+	// replay with one answers 404 / 403 where the truth is "signed out". nil =
+	// no check (tests, --demo).
+	TokenOK func() bool
+	Renew   func(ctx context.Context) error
+	// Connect makes the Connect screen possible (§5.1): the first sign-in, and
+	// the sign-in that comes back when a session loses its token. nil = no
+	// Connect screen (tests, --demo): an expired sign-in then only shows a hint
+	// on the status line.
+	Connect *Connector
+	// ConnectFirst starts on the Connect screen instead of Today (no token, a
+	// rejected one, or nothing to show offline).
+	ConnectFirst bool
+	// Account is who is signed in (empty while ConnectFirst); a later sign-in
+	// as the same Account carries on, any other one switches stores.
+	Account Identity
+	// Stop ends the first session's background work (its stream) when another
+	// account takes over. May be nil.
+	Stop func()
 }
 
 // Messages (§3).
@@ -260,7 +282,8 @@ type Model struct {
 	pendingWrites map[domain.TaskID]bool
 	offline       bool
 	draining      bool
-	syncBlocked   bool // the sign-in was refused: no more drains this session
+	drainCancel   context.CancelFunc // stops the running drain between entries
+	syncBlocked   bool               // the sign-in was refused: no more drains this session
 
 	// Realtime (§7): rtStarted says the stream was asked for (once per run),
 	// rtCh is its channel while it is open, rtAuth that the server refused the
@@ -270,8 +293,13 @@ type Model struct {
 	rtCh       <-chan pbapi.Event
 	rtAuth     bool
 	refreshing bool // a token refresh is running
-	gone       map[domain.TaskID]bool
-	goneOrder  []domain.TaskID
+	// rtEpoch is shared by every copy of the model; waits on a stream that was
+	// replaced (a different account signed in) see it has moved and report
+	// the channel closed instead of delivering events.
+	rtEpoch   *atomic.Int64
+	rtMine    int64
+	gone      map[domain.TaskID]bool
+	goneOrder []domain.TaskID
 
 	// Ordering of copies from different sources (load, event, write response):
 	// the one with the newer `updated` wins (see wins). loadGen is shared by
@@ -302,6 +330,22 @@ type Model struct {
 	height int
 
 	today screens.Today
+
+	// The Connect screen (connect.go): connGen numbers the sign-in attempts,
+	// connCtx / connCancel belong to the running one. account is who is
+	// signed in; stop ends that session's stream. minGen is the oldest load
+	// generation this model takes an answer from (a switch of account
+	// leaves the old account's loads behind).
+	connect    screens.Connect
+	connGen    int64
+	connCtx    context.Context
+	connCancel context.CancelFunc
+	connBase   string
+	noStored   bool // Restore said there is no usable stored sign-in
+	restoring  bool // the running attempt is a Restore
+	account    Identity
+	stop       func()
+	minGen     int64
 }
 
 // New builds the model; it starts on Today in the loading state.
@@ -350,6 +394,13 @@ func New(cfg Config) Model {
 		queue:    cfg.Queue,
 		loadGen:  new(atomic.Int64),
 		writeErr: cfg.Notice,
+		rtEpoch:  new(atomic.Int64),
+		account:  cfg.Account,
+		stop:     cfg.Stop,
+	}
+	if cfg.ConnectFirst && cfg.Connect != nil {
+		m.screen = ScreenConnect
+		m.connect = screens.NewConnect(th, cfg.Connect.Server, cfg.Connect.Notice)
 	}
 	if cfg.NewID == nil {
 		m.cfg.NewID = NewTaskID
@@ -359,6 +410,9 @@ func New(cfg Config) Model {
 
 // Init starts the load and the minute clock.
 func (m Model) Init() tea.Cmd {
+	if m.screen == ScreenConnect { // nothing to load until someone has signed in
+		return m.tickCmd()
+	}
 	return tea.Batch(m.loadCmd(), m.tickCmd())
 }
 
@@ -375,6 +429,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.sync(), nil
 
 	case tasksLoadedMsg:
+		if msg.Gen != 0 && msg.Gen < m.minGen {
+			return m, nil // asked for by an account that has since signed out
+		}
 		m = m.applyData(Data(msg))
 		m.err, m.offline = nil, false
 		m.okGen = max(m.okGen, msg.Gen)
@@ -398,11 +455,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tokenRefreshedMsg:
 		m.refreshing = false
 		if errors.Is(msg.err, pbapi.ErrUnauthorized) { // the sign-in itself is dead, as a drain's 401 says
-			m.syncBlocked, m.writeErr = true, authExpiredText
+			if m.cfg.Connect != nil {
+				m = m.signOut()
+			} else {
+				m.syncBlocked, m.writeErr = true, authExpiredText
+			}
 		}
 		return m.sync(), nil
 
+	case spinner.TickMsg:
+		return m.spinnerTick(msg)
+
+	case connectStartedMsg, connectPolledMsg, connectDoneMsg, connectTickMsg:
+		return m.onConnect(msg)
+
 	case apiErrorMsg:
+		if msg.gen > 0 && msg.gen < m.minGen {
+			return m, nil // a load of an account that has since signed out
+		}
 		if msg.gen > 0 && (msg.gen < m.okGen || msg.gen <= m.evGen) {
 			return m, nil // an older load than one that worked, or than a live event: stale news
 		}
@@ -420,10 +490,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m = m.refreshQueue() // also picks up what another process queued, and a queue file that went bad
 		m, drain := m.startDrain()
 		cmds := []tea.Cmd{m.tickCmd(), drain}
-		if drain == nil && !m.draining && (m.offline || (!m.loaded && m.err != nil)) {
+		if m.screen != ScreenConnect && drain == nil && !m.draining && (m.offline || (!m.loaded && m.err != nil)) {
 			cmds = append(cmds, m.loadCmd()) // see whether the server is back
 		}
-		if r := m.cfg.Refresh; r != nil && !m.refreshing {
+		if r := m.cfg.Refresh; r != nil && !m.refreshing && m.screen != ScreenConnect { // nothing to refresh while signed out
 			m.refreshing = true
 			cmds = append(cmds, func() tea.Msg {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -536,6 +606,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.screen == ScreenConnect { // the sign-in owns every key, an open quick-add panel's included
+		return m.updateConnect(msg)
+	}
 	if m.quickAddOpen { // the panel owns every key, q included; only ctrl+c still quits
 		return m.updateQuickAdd(msg)
 	}
@@ -1043,6 +1116,9 @@ func (m Model) sync() Model {
 	m = m.leaveIfGone()
 	// UpdatesContext.newTasks: recomputed whenever the data or lastSeen moved.
 	m.newSince = domain.NewTasksFor(m.tasks, m.me, m.lastSeen)
+	if m.screen == ScreenConnect {
+		m.connect = m.connect.SetLayout(m.width, m.height, m.footerFor(m.connectKeys()))
+	}
 	var qa *screens.QuickAdd
 	if m.quickAddOpen {
 		q := m.qa.SetWidth(m.width).SetNow(m.now)
@@ -1145,6 +1221,9 @@ func (m Model) View() string {
 	th := m.cfg.Theme
 	if m.width < screens.MinWidth || m.height < screens.MinHeight {
 		return screens.TooSmallView(m.width, m.height)
+	}
+	if m.screen == ScreenConnect {
+		return m.connect.View()
 	}
 	switch {
 	case m.err != nil && !m.loaded:

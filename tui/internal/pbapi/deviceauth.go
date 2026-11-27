@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // DeviceStart is the server's answer to POST /api/vandag/device/start.
@@ -54,7 +58,41 @@ func (c *Client) StartDeviceAuth(ctx context.Context, deviceName string) (*Devic
 	if out.DeviceCode == "" || out.UserCode == "" {
 		return nil, errors.New("pbapi: start response missing codes")
 	}
+	if err := out.validate(); err != nil {
+		return nil, err
+	}
 	return &out, nil
+}
+
+var userCodeRE = regexp.MustCompile(`^[A-Z0-9-]{4,16}$`)
+
+// validate refuses a start response that could put anything but a plain code
+// and plain web links on the person's screen: a server of ours never sends
+// control characters, so one that does is hostile or broken.
+//
+// The links are not required to be on the API server's own host: the server
+// builds them from VANDAG_WEB_URL, which may be a different host than
+// PocketBase's. They must be http(s) with a host, and carry no credentials.
+func (s *DeviceStart) validate() error {
+	if !userCodeRE.MatchString(s.UserCode) {
+		return errors.New("pbapi: the server sent a user code in an unexpected format")
+	}
+	for _, raw := range []string{s.VerificationURI, s.VerificationURIComplete} {
+		if raw == "" {
+			continue
+		}
+		if strings.IndexFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || unicode.IsSpace(r) }) >= 0 {
+			return errors.New("pbapi: the server sent a verification link with control characters or spaces")
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+			return errors.New("pbapi: the server sent a verification link that is not a plain http(s) URL")
+		}
+	}
+	if s.VerificationURI == "" {
+		return errors.New("pbapi: start response missing the verification link")
+	}
+	return nil
 }
 
 func (c *Client) defaultDeviceName() string {
@@ -145,4 +183,16 @@ func (c *Client) Refresh(ctx context.Context) (*AuthResult, error) {
 		return nil, errors.New("pbapi: refresh response had no token")
 	}
 	return &res, nil
+}
+
+// SetClock replaces the clock and the wait used by PollDeviceToken (tests of
+// the callers use it to poll without waiting). A nil argument keeps the real
+// one.
+func (c *Client) SetClock(now func() time.Time, sleep func(ctx context.Context, d time.Duration) error) {
+	if now != nil {
+		c.now = now
+	}
+	if sleep != nil {
+		c.sleep = sleep
+	}
 }

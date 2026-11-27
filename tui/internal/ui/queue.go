@@ -77,9 +77,20 @@ type (
 	cachedLoadMsg Data
 	// drainDoneMsg is the outcome of one queue drain.
 	drainDoneMsg struct {
-		results []writequeue.Result
-		saved   map[string]domain.Task // entry id -> the server's record
-		err     error                  // the queue itself failed (disk)
+		// q is the queue the drain ran on; a result for a queue that is not
+		// the model's now (another account signed in) is dropped. nil = the
+		// model's (tests). cancelled: the drain was told to stop.
+		q         *writequeue.Queue
+		cancelled bool
+		// authDead: the token was too old to replay with and its refresh was
+		// refused (401): the sign-in is gone and the queue is untouched.
+		// preErr is any other failure of that refresh (the server is not
+		// reachable): nothing was sent.
+		authDead bool
+		preErr   error
+		results  []writequeue.Result
+		saved    map[string]domain.Task // entry id -> the server's record
+		err      error                  // the queue itself failed (disk)
 	}
 )
 
@@ -387,13 +398,31 @@ func (m Model) startDrain() (Model, tea.Cmd) {
 	}
 	m.draining = true
 	q := m.queue
+	ctx, cancel := context.WithCancel(context.Background())
+	m.drainCancel = cancel // signOut and a change of account stop it between entries
+	valid, renew := m.cfg.TokenOK, m.cfg.Renew
 	return m, func() tea.Msg {
-		saved := map[string]domain.Task{}
-		results, err := q.Replay(context.Background(), replayFunc(w, saved))
-		if errors.Is(err, writequeue.ErrBusy) { // another drain owns the queue
-			return drainDoneMsg{}
+		defer cancel()
+		// Never replay with a token that is known to be (nearly) expired: the
+		// server would take it for anonymous and answer 404 / 403, which look
+		// like "deleted" and "refused" and would lose the queue.
+		if valid != nil && renew != nil && !valid() {
+			if err := renew(ctx); err != nil {
+				if errors.Is(err, pbapi.ErrUnauthorized) {
+					return drainDoneMsg{q: q, authDead: true}
+				}
+				return drainDoneMsg{q: q, preErr: err}
+			}
 		}
-		return drainDoneMsg{results: results, saved: saved, err: err}
+		saved := map[string]domain.Task{}
+		results, err := q.Replay(ctx, replayFunc(w, saved, sessionCheck(valid, renew)))
+		if errors.Is(err, writequeue.ErrBusy) { // another drain owns the queue
+			return drainDoneMsg{q: q}
+		}
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return drainDoneMsg{q: q, results: results, saved: saved, cancelled: true}
+		}
+		return drainDoneMsg{q: q, results: results, saved: saved, err: err}
 	}
 }
 
@@ -414,6 +443,50 @@ func verdictOf(err error) writequeue.Verdict {
 	return writequeue.Retry // not a refusal we recognise: keep the write
 }
 
+func statusOf(err error) int {
+	var ae *pbapi.APIError
+	if errors.As(err, &ae) {
+		return ae.Status
+	}
+	return 0
+}
+
+// sessionCheck is the question "is the sign-in good?" asked when a replay
+// gets 404 or 403. An expired token is no; otherwise one refresh is tried per
+// drain (a refresh 401 is no). nil when there is nothing to ask.
+func sessionCheck(valid func() bool, renew func(context.Context) error) func(context.Context) error {
+	if valid == nil || renew == nil {
+		return nil
+	}
+	var done bool
+	var res error
+	return func(ctx context.Context) error {
+		if !valid() {
+			return pbapi.ErrUnauthorized
+		}
+		if !done {
+			done, res = true, renew(ctx)
+		}
+		return res
+	}
+}
+
+// notSure runs the session check for a 404 that would be taken as success: bad
+// is true, with the outcome that keeps the entry, when the session is not known
+// to be good.
+func notSure(ctx context.Context, check func(context.Context) error) (writequeue.Outcome, bool) {
+	if check == nil {
+		return writequeue.Outcome{}, false
+	}
+	if err := check(ctx); err != nil {
+		if errors.Is(err, pbapi.ErrUnauthorized) {
+			err = &pbapi.APIError{Status: http.StatusUnauthorized}
+		}
+		return writequeue.Outcome{Verdict: writequeue.Retry, Err: err}, true
+	}
+	return writequeue.Outcome{}, false
+}
+
 func isUnauthorized(err error) bool {
 	var ae *pbapi.APIError
 	return errors.As(err, &ae) && ae.Status == http.StatusUnauthorized
@@ -425,11 +498,21 @@ func isNotFound(err error) bool {
 }
 
 // replayFunc sends one queued entry to the server and says what became of it.
-func replayFunc(w Writer, saved map[string]domain.Task) writequeue.ReplayFunc {
+func replayFunc(w Writer, saved map[string]domain.Task, check func(context.Context) error) writequeue.ReplayFunc {
 	return func(ctx context.Context, e writequeue.Entry) writequeue.Outcome {
 		ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		defer cancel()
 		fail := func(err error) writequeue.Outcome {
+			// 404 and 403 are what an expired token looks like (it is anonymous
+			// to PocketBase): drop the entry only if the session is known good.
+			if status := statusOf(err); (status == http.StatusNotFound || status == http.StatusForbidden) && check != nil {
+				if cerr := check(ctx); cerr != nil {
+					if errors.Is(cerr, pbapi.ErrUnauthorized) {
+						cerr = &pbapi.APIError{Status: http.StatusUnauthorized}
+					}
+					return writequeue.Outcome{Verdict: writequeue.Retry, Err: cerr}
+				}
+			}
 			return writequeue.Outcome{Verdict: verdictOf(err), Err: err}
 		}
 		switch e.Action {
@@ -452,6 +535,9 @@ func replayFunc(w Writer, saved map[string]domain.Task) writequeue.ReplayFunc {
 		case writequeue.Delete:
 			err := w.DeleteTask(ctx, e.RecordID)
 			if isNotFound(err) {
+				if out, bad := notSure(ctx, check); bad {
+					return out // the 404 may be the expired token's, not "already gone"
+				}
 				err = nil // already gone: what the user wanted
 			}
 			if err != nil {
@@ -496,18 +582,42 @@ func replayFunc(w Writer, saved map[string]domain.Task) writequeue.ReplayFunc {
 
 // onDrainDone applies a drain's results to the model.
 func (m Model) onDrainDone(msg drainDoneMsg) (Model, tea.Cmd) {
+	if msg.q != nil && msg.q != m.queue {
+		return m, nil // the old account's drain: nothing of it belongs to this one
+	}
 	m.draining = false
 	m = m.refreshQueue()
+	if msg.authDead { // the token could not be renewed: the sign-in is gone, the queue is kept
+		if m.cfg.Connect != nil {
+			m = m.signOut()
+		} else {
+			m.syncBlocked, m.writeErr = true, authExpiredText
+		}
+		return m.sync(), nil
+	}
+	if msg.preErr != nil {
+		if pbapi.IsNetworkFailure(msg.preErr) {
+			m.offline = true
+		}
+		return m.sync(), nil
+	}
 	progress := false
 	for _, r := range msg.results {
 		e := r.Entry
+		if msg.cancelled && r.Outcome.Verdict == writequeue.Retry {
+			continue // stopped by us, not refused: says nothing about the server
+		}
 		switch r.Outcome.Verdict {
 		case writequeue.Retry:
 			switch {
 			case isUnauthorized(r.Outcome.Err):
 				// The web would drop the write; here it stays queued and
 				// nothing more is sent until the user has signed in again.
-				m.syncBlocked, m.writeErr = true, authExpiredText
+				if m.cfg.Connect != nil {
+					m = m.signOut()
+				} else {
+					m.syncBlocked, m.writeErr = true, authExpiredText
+				}
 			case pbapi.IsNetworkFailure(r.Outcome.Err):
 				m.offline = true
 			}

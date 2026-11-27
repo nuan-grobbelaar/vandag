@@ -92,9 +92,9 @@ func TestOfflineStartUsesTheCache(t *testing.T) {
 		})
 		return code, errOut.String(), started
 	}
-	// nothing cached yet: as before, the connection error
-	if code, stderr, started := run(); code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server") {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
+	// nothing cached yet: the Connect screen, with an offline notice
+	if code, stderr, started := run(); code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "offline") {
+		t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 	}
 	// a previous run cached data
 	c := cache.New(cp)
@@ -111,9 +111,10 @@ func TestOfflineStartUsesTheCache(t *testing.T) {
 	// a token that is not a JWT cannot name a cache: no offline start
 	store2 := newMemStore(base, "OLD")
 	var errOut bytes.Buffer
+	var started2 *ui.Config
 	if code := runTUIWith([]string{"--server", base}, &errOut, tuiDeps{store: store2, newClient: pbapi.New, queuePath: filepath.Join(dir, "q.json"), cachePath: cp,
-		start: func(ui.Config) error { t.Fatal("started"); return nil }}); code != 1 {
-		t.Fatalf("code %d", code)
+		start: func(c ui.Config) error { started2 = &c; return nil }}); code != 0 || started2 == nil || !started2.ConnectFirst {
+		t.Fatalf("code %d cfg %+v", code, started2)
 	}
 }
 

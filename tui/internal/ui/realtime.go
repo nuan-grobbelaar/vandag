@@ -45,7 +45,12 @@ import (
 // Realtime messages.
 type (
 	// realtimeStartedMsg carries the channel of a stream that was just opened.
-	realtimeStartedMsg struct{ ch <-chan pbapi.Event }
+	realtimeStartedMsg struct {
+		ch <-chan pbapi.Event
+		// epoch is the stream epoch when it was asked for; a stream of an
+		// account that has since been replaced is ignored.
+		epoch int64
+	}
 	// realtimeEventMsg is one create/update/delete of a record.
 	realtimeEventMsg struct {
 		collection, action string
@@ -57,8 +62,9 @@ type (
 	realtimeDisconnectedMsg struct{ err error }
 	// realtimeAuthMsg: the server refused the subscription; the stream is done.
 	realtimeAuthMsg struct{ err error }
-	// realtimeClosedMsg: the channel closed (the program is ending).
-	realtimeClosedMsg struct{}
+	// realtimeClosedMsg: the channel closed (the program is ending, or the
+	// stream was replaced). ch is the channel that closed; nil = the current one.
+	realtimeClosedMsg struct{ ch <-chan pbapi.Event }
 )
 
 const realtimeAuthText = "live updates off: sign-in refused — run vandag-tui login"
@@ -90,7 +96,12 @@ func (m Model) startRealtime() (Model, tea.Cmd) {
 	}
 	m.rtStarted = true
 	start := m.cfg.Realtime
-	return m, func() tea.Msg { return realtimeStartedMsg{ch: start()} }
+	var ep int64
+	if m.rtEpoch != nil {
+		ep = m.rtEpoch.Load()
+	}
+	m.rtMine = ep
+	return m, func() tea.Msg { return realtimeStartedMsg{ch: start(), epoch: ep} }
 }
 
 // waitRealtime blocks for the next event of ch and turns it into a message.
@@ -101,7 +112,7 @@ func waitRealtime(ch <-chan pbapi.Event) tea.Cmd {
 	return func() tea.Msg {
 		ev, ok := <-ch
 		if !ok {
-			return realtimeClosedMsg{}
+			return realtimeClosedMsg{ch: ch}
 		}
 		switch ev.Kind {
 		case pbapi.EventConnected:
@@ -116,11 +127,31 @@ func waitRealtime(ch <-chan pbapi.Event) tea.Cmd {
 	}
 }
 
+// waitRT is waitRealtime on the current stream, ended early when the stream
+// has been replaced since the wait began (rtEpoch moved).
+func (m Model) waitRT() tea.Cmd {
+	ch := m.rtCh
+	if ch == nil {
+		return nil
+	}
+	epoch, mine := m.rtEpoch, m.rtMine
+	return func() tea.Msg {
+		msg := waitRealtime(ch)()
+		if epoch != nil && epoch.Load() != mine {
+			return realtimeClosedMsg{ch: ch}
+		}
+		return msg
+	}
+}
+
 // onRealtime handles every realtime message and re-arms the wait.
 func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var extra tea.Cmd
 	switch msg := msg.(type) {
 	case realtimeStartedMsg:
+		if m.rtEpoch != nil && msg.epoch != m.rtEpoch.Load() {
+			return m, nil // started for an account that has been replaced
+		}
 		m.rtCh = msg.ch
 	case realtimeConnectedMsg:
 		m.rtAuth = false
@@ -136,8 +167,14 @@ func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case realtimeAuthMsg:
 		m.rtAuth = true
-		m.rtCh = nil // the stream has stopped
+		m.rtCh = nil              // the stream has stopped
+		if m.cfg.Connect != nil { // its own refresh did not help: the sign-in is gone
+			m = m.signOut()
+		}
 	case realtimeClosedMsg:
+		if msg.ch != nil && msg.ch != m.rtCh {
+			return m, nil // a replaced stream: the current one has its own wait
+		}
 		m.rtCh = nil
 	case realtimeEventMsg:
 		if m.loaded { // before the first load there is nothing to reconcile with; the load brings it all
@@ -146,7 +183,7 @@ func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.evGen = m.loadGen.Load() // loads asked for before now cannot tell us the server is down
 		}
 	}
-	return m.sync(), batch(extra, waitRealtime(m.rtCh))
+	return m.sync(), batch(extra, m.waitRT())
 }
 
 // applyRealtime reconciles one record event into tasks or members.

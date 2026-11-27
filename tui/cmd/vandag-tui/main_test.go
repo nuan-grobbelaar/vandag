@@ -278,7 +278,6 @@ func TestRunArgs(t *testing.T) {
 		wantOut  string
 		wantErr  string
 	}{
-		{"no subcommand without a server", nil, 2, "", "--server (or VANDAG_SERVER) is required"},
 		{"flag only, http non-local server", []string{"--server", "http://example.com"}, 2, "", "must use https"},
 		{"help", []string{"help"}, 0, "usage: vandag-tui", ""},
 		{"unknown subcommand", []string{"nope"}, 2, "", "unknown command"},
@@ -383,8 +382,8 @@ func TestRunTUIConnect(t *testing.T) {
 	t.Run("no stored token", func(t *testing.T) {
 		srv := refreshAPI(t, 200, linkedMembers)
 		code, stderr, started := run(srv.URL, newMemStore(srv.URL, ""))
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+srv.URL) {
-			t.Fatalf("code=%d started=%v stderr=%q", code, started != nil, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || started.Connect == nil || started.Connect.Server != srv.URL || started.Connect.Notice != "" {
+			t.Fatalf("code=%d started=%+v stderr=%q", code, started, stderr)
 		}
 	})
 
@@ -392,8 +391,8 @@ func TestRunTUIConnect(t *testing.T) {
 		srv := refreshAPI(t, 401, linkedMembers)
 		store := newMemStore(srv.URL, "OLD")
 		code, stderr, started := run(srv.URL, store)
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+srv.URL) {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "signed out") || started.Connect.Server != srv.URL {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if len(store.deleted) != 1 || store.deleted[0] != srv.URL {
 			t.Fatalf("deleted = %v", store.deleted)
@@ -409,8 +408,8 @@ func TestRunTUIConnect(t *testing.T) {
 		store := newMemStore(base, "OLD")
 		srv.Close() // connection refused
 		code, stderr, started := run(base, store)
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+base) {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "offline") {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if len(store.deleted) != 0 {
 			t.Fatalf("token deleted on a network error: %v", store.deleted)
@@ -423,8 +422,8 @@ func TestRunTUIConnect(t *testing.T) {
 	t.Run("no linked member", func(t *testing.T) {
 		srv := refreshAPI(t, 200, `[{"id":"m2","household":"h1","name":"Kid"}]`)
 		code, stderr, started := run(srv.URL, newMemStore(srv.URL, "OLD"))
-		if code != 1 || started != nil || !strings.Contains(stderr, "not linked to a household member") {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "not linked to a household member") {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 	})
 
@@ -432,7 +431,8 @@ func TestRunTUIConnect(t *testing.T) {
 		srv := refreshAPI(t, 200, linkedMembers)
 		store := newMemStore(srv.URL, "OLD")
 		code, stderr, started := run(srv.URL, store)
-		if code != 0 || started == nil || started.Me != "m1" || started.Load == nil || started.Write == nil {
+		if code != 0 || started == nil || started.ConnectFirst || started.Me != "m1" || started.Load == nil || started.Write == nil ||
+			started.Account != (ui.Identity{Server: srv.URL, User: "u1"}) {
 			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if c, _ := store.Load(srv.URL); c.Token != "NEW-TOKEN" {

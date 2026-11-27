@@ -165,3 +165,16 @@ func (c *Client) SetToken(t string) {
 	c.Token = t
 	c.tokMu.Unlock()
 }
+
+// SwapToken sets the token to next only if it is still prev, and says whether
+// it did. A refresh uses it so that a token replaced meanwhile (another
+// account signed in) is never overwritten by the refresh of the old one.
+func (c *Client) SwapToken(prev, next string) bool {
+	c.tokMu.Lock()
+	defer c.tokMu.Unlock()
+	if c.Token != prev {
+		return false
+	}
+	c.Token = next
+	return true
+}

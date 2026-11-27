@@ -27,6 +27,7 @@ const (
 	CtxFilter                  // typing in All tasks' `/` filter: it owns every key
 	CtxUpdates                 // the Updates screen (§5.5)
 	CtxHelp                    // the Help screen (§5.8)
+	CtxConnect                 // the Connect screen (§5.1): it owns every key but ctrl+c
 )
 
 // Map holds the bindings. Use For to get the set for one context: bindings
@@ -76,6 +77,10 @@ type Map struct {
 	HelpScroll   key.Binding // j/k: scroll the Help screen when it is taller than the terminal
 	HelpEsc      key.Binding // esc: close the Help screen
 
+	// Connect screen (CtxConnect only). Whatever is not listed is typed into
+	// the server field.
+	ConnEnter, ConnBack, ConnQuit key.Binding
+
 	// help-only combined entries (j/k shown as one item in the footer).
 	moveHelp, topBotHelp, drawersHelp, qaChangeHelp, scrollHelp, openFooter key.Binding
 
@@ -122,6 +127,9 @@ func Default(tabs int) Map {
 		HelpScroll:   key.NewBinding(key.WithKeys("j", "k", "up", "down"), key.WithHelp("j/k", "scroll")),
 		HelpEsc:      key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
 		openFooter:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
+		ConnEnter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "continue")),
+		ConnBack:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+		ConnQuit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
 		Delete:       key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
 		Yes:          key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "delete")),
 		No:           key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n", "cancel")),
@@ -154,6 +162,7 @@ func (m Map) For(ctx Context) Map {
 		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
 		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
+		&m.ConnEnter, &m.ConnBack, &m.ConnQuit,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
 	for _, b := range all {
 		b.SetEnabled(false)
@@ -181,6 +190,9 @@ func (m Map) For(ctx Context) Map {
 		return m
 	case CtxConfirm:
 		on(&m.Yes, &m.No)
+		return m
+	case CtxConnect:
+		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit)
 		return m
 	case CtxFilter: // typing: enter keeps, esc clears, arrows still move; everything else is text
 		on(&m.FilterKeep, &m.FilterClear)
@@ -223,6 +235,23 @@ func (m Map) For(ctx Context) Map {
 		m.Back.SetHelp("w/esc", "back")
 	case CtxTomorrow:
 		m.Back.SetHelp("t/esc", "back")
+	}
+	return m
+}
+
+// WithConnect returns the map with the Connect footer's `enter` and `esc`
+// texts for the screen's step; an empty text turns that binding off (the
+// server field has no esc, a running sign-in has no enter).
+func (m Map) WithConnect(enter, esc string) Map {
+	if enter == "" {
+		m.ConnEnter.SetEnabled(false)
+	} else {
+		m.ConnEnter.SetHelp("enter", enter)
+	}
+	if esc == "" {
+		m.ConnBack.SetEnabled(false)
+	} else {
+		m.ConnBack.SetHelp("esc", esc)
 	}
 	return m
 }
@@ -292,6 +321,7 @@ func (m Map) entries() []entry {
 		{m.Help, 8},
 		{m.HelpEsc, 9},
 		{m.Quit, 10},
+		{m.ConnEnter, 10}, {m.ConnBack, 9}, {m.ConnQuit, 10},
 		// quick-add panel: footer order is the order here
 		{m.QANext, 6},
 		{m.qaChangeHelp, 5},
@@ -435,6 +465,7 @@ var helpOnly = map[string]string{
 	"QAToggle": "panel keys", "QASave": "panel keys", "QACancel": "panel keys", "QADayUp": "panel keys",
 	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
+	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only",
 	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",
 }
 
