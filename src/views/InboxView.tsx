@@ -55,7 +55,7 @@ export function InboxView() {
                 disabled={!me}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (me) attempt(() => claim(task.id, me.id), 'Could not claim task');
+                  if (me) attempt(() => claim(task.id, me.id, task.title), 'Could not claim task');
                 }}
                 className="border-2 border-ink bg-paper px-2 py-1 text-[11px] font-extrabold uppercase text-ink disabled:opacity-40"
               >

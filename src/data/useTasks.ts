@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useData } from './DataContext';
-import { usePendingTaskPatches } from './WriteQueueContext';
+import { usePendingTaskOps } from './WriteQueueContext';
+import { applyPendingOps } from './sharedToggle';
 import type { Task } from '../types';
 
 /**
@@ -18,17 +19,17 @@ import type { Task } from '../types';
  */
 export function useTasks(): { tasks: Task[]; loading: boolean; offline: boolean } {
   const { tasks, loadingTasks, offline } = useData();
-  const { patches, deletes } = usePendingTaskPatches();
+  const { ops, deletes } = usePendingTaskOps();
 
   const merged = useMemo(() => {
-    if (patches.size === 0 && deletes.size === 0) return tasks;
+    if (ops.size === 0 && deletes.size === 0) return tasks;
     return tasks
       .filter((t) => !deletes.has(t.id))
       .map((t) => {
-        const patch = patches.get(t.id);
-        return patch ? ({ ...t, ...patch } as Task) : t;
+        const taskOps = ops.get(t.id);
+        return taskOps ? applyPendingOps(t, taskOps) : t;
       });
-  }, [tasks, patches, deletes]);
+  }, [tasks, ops, deletes]);
 
   return { tasks: merged, loading: loadingTasks, offline };
 }

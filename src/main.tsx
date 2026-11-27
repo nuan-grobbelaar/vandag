@@ -64,15 +64,15 @@ registerServiceWorker();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AuthProvider>
-      <DataProvider>
-        <WriteQueueProvider>
-          <UpdatesProvider>
-            <ToastProvider>
+      <ToastProvider>
+        <DataProvider>
+          <WriteQueueProvider>
+            <UpdatesProvider>
               <RouterProvider router={router} />
-            </ToastProvider>
-          </UpdatesProvider>
-        </WriteQueueProvider>
-      </DataProvider>
+            </UpdatesProvider>
+          </WriteQueueProvider>
+        </DataProvider>
+      </ToastProvider>
     </AuthProvider>
   </StrictMode>,
 );

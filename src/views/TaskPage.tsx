@@ -8,6 +8,8 @@ import { useMembers } from '../data/useMembers';
 import { useTasks } from '../data/useTasks';
 import { updateTask, deleteTask, toggleTaskDoneFor } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
+import { usePendingTaskOps } from '../data/WriteQueueContext';
+import { discardRecord } from '../data/drain';
 import { formatTaskDueDateTime, daysOverdue, isTaskDoneFor } from '../data/dayBucketing';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
@@ -31,6 +33,7 @@ export function TaskPage() {
   const { members } = useMembers();
   const { tasks, loading } = useTasks();
   const { attempt, notify } = useToast();
+  const stuck = usePendingTaskOps().stuck.has(taskId ?? '');
 
   const task = tasks.find((t) => t.id === taskId);
   const tz = householdTimezone ?? 'UTC';
@@ -103,7 +106,7 @@ export function TaskPage() {
         assignee,
         due: due ? due.toISOString() : null,
         all_day: date ? !time : undefined,
-      });
+      }, task.title);
       if (result === null) notify('Will save once back online');
       setMode('view');
     } catch (err) {
@@ -118,7 +121,7 @@ export function TaskPage() {
     setDeleting(true);
     setError(null);
     try {
-      const deletedNow = await deleteTask(task.id);
+      const deletedNow = await deleteTask(task.id, task.title);
       if (!deletedNow) notify('Will delete once back online');
       navigate(-1);
     } catch (err) {
@@ -147,6 +150,18 @@ export function TaskPage() {
 
     return (
       <div className="flex flex-col gap-4 p-[18px]">
+        {stuck && (
+          <p className="flex items-center justify-between gap-2 border-2 border-ink bg-paper px-3 py-2 text-[12px] font-bold text-danger">
+            <span>Changes not synced — server keeps refusing.</span>
+            <button
+              type="button"
+              onClick={() => void discardRecord(task.id)}
+              className="border-2 border-ink bg-ink px-2 py-1 text-[11px] font-extrabold uppercase text-accent"
+            >
+              Discard
+            </button>
+          </p>
+        )}
         {task.recurrence && (
           <p className="border-2 border-ink bg-paper px-3 py-2 text-[11px] font-extrabold uppercase tracking-wide text-ink/50">
             Part of a recurring series
