@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,6 +35,21 @@ import (
 	"vandag/tui/internal/writequeue"
 )
 
+// version is set at build time with -ldflags "-X main.version=v0.1.0" (the
+// Homebrew formula does this). A plain go build or go install falls back to
+// the module version from the build info, or "dev".
+var version = ""
+
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return "dev"
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -50,12 +66,17 @@ stored sign-in it opens on a sign-in screen (approve a code in your browser).
 
 commands:
   login --server URL   sign in with a code approved in your browser
+  version              print the version (also --version)
   help                 show this message
 `)
 }
 
 // run dispatches the subcommand and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "version" || args[0] == "--version") {
+		fmt.Fprintln(stdout, "vandag-tui", versionString())
+		return 0
+	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") && args[0] != "-h" && args[0] != "--help" {
 		return runTUI(args, stderr)
 	}

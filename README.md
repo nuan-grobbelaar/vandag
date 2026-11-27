@@ -46,6 +46,17 @@ the `src/data/*` hooks. Styling is a neo-brutalist Tailwind v4 theme (tokens in
 
 ## Terminal client
 
+Install with Homebrew (private repo, over https; see
+[`tui/README.md`](tui/README.md#install-homebrew-private-repo-over-https) for the
+one-time credential setup):
+
+```bash
+brew tap nuan-grobbelaar/tap https://github.com/nuan-grobbelaar/homebrew-tap.git
+brew install nuan-grobbelaar/tap/vandag-tui
+```
+
+From source:
+
 ```bash
 cd tui
 go run ./cmd/vandag-tui --demo     # try it on built-in sample data

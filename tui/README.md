@@ -4,6 +4,31 @@ A terminal client for vandag, built with bubbletea, lipgloss and bubbles.
 It talks to the same PocketBase backend as the web app. The full spec is
 [`../docs/tui-design.md`](../docs/tui-design.md).
 
+## Install (Homebrew, private repo over https)
+
+The formula lives in the `nuan-grobbelaar/tap` tap and builds from source,
+fetching this repo over **https**. While the repo is private, git needs your
+GitHub credentials in the macOS keychain first, because Homebrew runs git
+without prompting:
+
+1. Create a fine-grained personal access token on GitHub with read-only
+   **Contents** access to `nuan-grobbelaar/vandag` (and `homebrew-tap` if
+   that is private too).
+2. Store it once by cloning over https; use the token as the password when
+   asked, and the macOS keychain (`osxkeychain`) remembers it:
+   ```bash
+   git clone https://github.com/nuan-grobbelaar/vandag.git /tmp/vandag-auth-check && rm -rf /tmp/vandag-auth-check
+   ```
+3. Tap over https and install:
+   ```bash
+   brew tap nuan-grobbelaar/tap https://github.com/nuan-grobbelaar/homebrew-tap.git
+   brew install nuan-grobbelaar/tap/vandag-tui
+   vandag-tui --version
+   ```
+
+Upgrades: `brew upgrade vandag-tui`. Without Homebrew: `make tui-install` from
+the repo root.
+
 ## Run
 
 ```bash

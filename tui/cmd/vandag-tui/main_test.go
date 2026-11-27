@@ -280,6 +280,8 @@ func TestRunArgs(t *testing.T) {
 	}{
 		{"flag only, http non-local server", []string{"--server", "http://example.com"}, 2, "", "must use https"},
 		{"help", []string{"help"}, 0, "usage: vandag-tui", ""},
+		{"version", []string{"version"}, 0, "vandag-tui ", ""},
+		{"--version", []string{"--version"}, 0, "vandag-tui ", ""},
 		{"unknown subcommand", []string{"nope"}, 2, "", "unknown command"},
 		{"login without server", []string{"login"}, 2, "", "--server is required"},
 	}
@@ -613,5 +615,15 @@ func TestTokenRefreshRejectedIsUnauthorized(t *testing.T) {
 	}
 	if _, ok := jwtExp("not.a.jwt"); ok {
 		t.Fatal("garbage has no exp")
+	}
+}
+
+func TestVersionComesFromLdflags(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v9.9.9"
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--version"}, &out, &errOut); code != 0 || out.String() != "vandag-tui v9.9.9\n" {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
 }
