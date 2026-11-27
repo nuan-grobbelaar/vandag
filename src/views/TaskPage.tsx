@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ClientResponseError } from 'pocketbase';
-import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
+import { fromZonedTime } from 'date-fns-tz';
 import Markdown from 'markdown-to-jsx';
 import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
@@ -10,7 +10,7 @@ import { updateTask, deleteTask, toggleTaskDoneFor } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
 import { usePendingTaskOps } from '../data/WriteQueueContext';
 import { discardRecord } from '../data/drain';
-import { formatTaskDueDateTime, daysOverdue, isTaskDoneFor } from '../data/dayBucketing';
+import { formatTaskDueDateTime, daysOverdueFor, isTaskDoneFor, taskDateParts } from '../data/dayBucketing';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
 function describeError(err: ClientResponseError): string {
@@ -73,8 +73,9 @@ export function TaskPage() {
     setTitle(task.title);
     setNotes(task.notes ?? '');
     setAssignee(task.assignee);
-    setDate(task.due ? formatInTimeZone(new Date(task.due), tz, 'yyyy-MM-dd') : '');
-    setTime(task.due && !task.all_day ? formatInTimeZone(new Date(task.due), tz, 'HH:mm') : '');
+    const parts = taskDateParts(task, tz);
+    setDate(parts.date);
+    setTime(parts.time);
     setNotesPreview(false);
     setError(null);
   }
@@ -100,12 +101,16 @@ export function TaskPage() {
     setSubmitting(true);
     setError(null);
     try {
+      // Send due/all_day only when the date, time or all-day flag changed, so a
+      // title-only edit never rewrites the stored due (e.g. an all-day task
+      // stored at UTC midnight must not shift a day in a zone behind UTC).
+      const orig = taskDateParts(task, tz);
+      const dueChanged = date !== orig.date || time !== orig.time;
       const result = await updateTask(task.id, {
         title: title.trim(),
         notes: notes.trim() || undefined,
         assignee,
-        due: due ? due.toISOString() : null,
-        all_day: date ? !time : undefined,
+        ...(dueChanged ? { due: due ? due.toISOString() : null, all_day: date ? !time : undefined } : {}),
       }, task.title);
       if (result === null) notify('Will save once back online');
       setMode('view');
@@ -145,7 +150,7 @@ export function TaskPage() {
         ? task.assignee.map((id) => members.find((m) => m.id === id)?.name ?? '?').join(', ')
         : 'Inbox (unassigned)';
     const dueText = task.due ? formatTaskDueDateTime(task, tz) : 'No date';
-    const lateDays = !done && task.due ? daysOverdue(task.due, tz) : 0;
+    const lateDays = !done ? daysOverdueFor(task, tz) : 0;
     const showBreakdown = isMultiAssign && !!me && me.id === task.created_by;
 
     return (

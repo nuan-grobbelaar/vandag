@@ -135,17 +135,16 @@ func NewEditScreen(p EditProps) EditScreen {
 	return e.SetLayout(80, 24, "", "", "")
 }
 
-// dueParts is the task's due as the form's date and time inputs hold it:
-// formatInTimeZone(due, tz, 'yyyy-MM-dd') and, unless all-day, 'HH:mm'.
+// dueParts is the task's due as the form's date and time inputs hold it: the
+// household day (domain.TaskDayKey) and, unless all-day, 'HH:mm'.
 func dueParts(tk domain.Task, loc *time.Location) (date, clock string) {
 	due, ok := domain.ParsePBTime(tk.Due)
 	if tk.Due == "" || !ok {
 		return "", ""
 	}
-	local := due.In(loc)
-	date = local.Format("2006-01-02")
+	date, _ = domain.TaskDayKey(tk, tk.Due, loc) // all-day at UTC midnight keeps its UTC date
 	if !tk.AllDay {
-		clock = local.Format("15:04")
+		clock = due.In(loc).Format("15:04")
 	}
 	return date, clock
 }

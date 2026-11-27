@@ -907,7 +907,7 @@ func rowFor(p Props, tk domain.Task, observer bool) widgets.Row {
 		r.Time = domain.FormatTaskTime(tk.Due, p.Timezone)
 	}
 	if !done {
-		r.Late = domain.DaysOverdue(tk.Due, p.Timezone, p.Now)
+		r.Late = domain.DaysOverdueFor(tk, p.Timezone, p.Now)
 	}
 	if observer {
 		// A multi-assign row has no label (TaskRow.tsx); the progress badge

@@ -344,7 +344,7 @@ func (t TaskScreen) lateDays() int {
 	if t.done() || t.p.Task.Due == "" {
 		return 0
 	}
-	return domain.DaysOverdue(t.p.Task.Due, t.p.Timezone, t.p.Now)
+	return domain.DaysOverdueFor(t.p.Task, t.p.Timezone, t.p.Now)
 }
 
 // completionBox is the per-person breakdown of a shared task you created.

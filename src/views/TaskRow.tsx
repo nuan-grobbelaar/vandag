@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import type { Task } from '../types';
-import { formatTaskTime, daysOverdue, effectiveDue } from '../data/dayBucketing';
+import { formatTaskTime, daysOverdueFor, effectiveDue } from '../data/dayBucketing';
 import { usePendingWrites } from '../data/WriteQueueContext';
 
 /** M5: small muted badge for a task with a queued-but-not-synced write. */
@@ -50,7 +50,7 @@ export function TaskRow({
 }: TaskRowProps) {
   const navigate = useNavigate();
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
-  const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
+  const lateDays = !done ? daysOverdueFor(task, householdTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
   const displayDue = effectiveDue(task);
 
@@ -119,7 +119,7 @@ export function AnytimeRow({
   progress?: string;
 }) {
   const navigate = useNavigate();
-  const lateDays = !done && task.due ? daysOverdue(task.due, householdTimezone) : 0;
+  const lateDays = !done ? daysOverdueFor(task, householdTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
   return (
     <div

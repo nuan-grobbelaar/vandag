@@ -21,6 +21,44 @@ export function effectiveDue(task: Task): string | null {
   return task.due ?? null;
 }
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Whether `iso` is exactly 00:00:00.000 UTC (false for an unparseable value). */
+function isUtcMidnight(iso: string): boolean {
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) && ms % MS_PER_DAY === 0;
+}
+
+/**
+ * The `yyyy-MM-dd` day an instant falls on for `task`. An all-day task has no
+ * time of day, so its date is a floating calendar date. Current writers store
+ * it at household-local midnight (the household-local date is then right), but
+ * older data and other writers hold UTC midnight, which would read a day early
+ * in zones behind UTC. So: an all-day task's `due` that is exactly
+ * 00:00:00.000 UTC takes its date from the UTC date; everything else uses the
+ * household-local date. Safe for zones ahead of UTC (local midnight there is
+ * the previous day's 2x:00Z, never 00:00Z) and for UTC+0 (both agree).
+ * Only `task.due` is treated this way — `done_at` etc. are real instants.
+ */
+export function taskDayKey(task: Pick<Task, 'due' | 'all_day'>, instant: string, householdTimezone: string): string {
+  if (task.all_day && instant === task.due && isUtcMidnight(instant)) {
+    return new Date(instant).toISOString().slice(0, 10);
+  }
+  return formatInTimeZone(new Date(instant), householdTimezone, 'yyyy-MM-dd');
+}
+
+/**
+ * A task's due as an edit form's date/time inputs hold it: the household day
+ * key (UTC-midnight rule for all-day tasks) and 'HH:mm' unless all-day.
+ */
+export function taskDateParts(task: Task, householdTimezone: string): { date: string; time: string } {
+  if (!task.due) return { date: '', time: '' };
+  return {
+    date: taskDayKey(task, task.due, householdTimezone),
+    time: task.all_day ? '' : formatInTimeZone(new Date(task.due), householdTimezone, 'HH:mm'),
+  };
+}
+
 /**
  * `effectiveDue` from `memberId`'s own point of view. For a multi-assign
  * task where they've finished their part, that's their own `completed_by`
@@ -110,7 +148,11 @@ export function observerLabelFor(task: Task, members: Member[]): string {
  */
 export function taskProgressFor(task: Task, memberId: string): string | undefined {
   if (task.created_by !== memberId || task.assignee.length <= 1) return undefined;
-  const doneCount = (task.completed_by ?? []).length;
+  // Only members still assigned count: someone since removed from `assignee`
+  // must not push the numerator past the denominator (3/2).
+  const doneCount = new Set(
+    (task.completed_by ?? []).map((c) => c.member).filter((m) => task.assignee.includes(m)),
+  ).size;
   return `${doneCount}/${task.assignee.length}`;
 }
 
@@ -135,12 +177,11 @@ export function bucketTasksForDay(tasks: Task[], memberId: string, householdTime
     if (!t.due) return false;
 
     if (isTaskDoneFor(t, memberId)) {
-      const completedKey = formatInTimeZone(new Date(effectiveDueFor(t, memberId)!), householdTimezone, 'yyyy-MM-dd');
+      const completedKey = taskDayKey(t, effectiveDueFor(t, memberId)!, householdTimezone);
       return completedKey === todayKey;
     }
 
-    const dueKey = formatInTimeZone(new Date(t.due), householdTimezone, 'yyyy-MM-dd');
-    return dueKey <= todayKey;
+    return taskDayKey(t, t.due, householdTimezone) <= todayKey;
   });
 
   const timed = relevantTasks
@@ -167,7 +208,7 @@ export function bucketAssignedTasksForTomorrow(tasks: Task[], memberId: string, 
 
   const relevantTasks = tasks.filter((t) => {
     if (!t.assignee.includes(memberId) || !t.due) return false;
-    return formatInTimeZone(new Date(t.due), householdTimezone, 'yyyy-MM-dd') === tomorrowKey;
+    return taskDayKey(t, t.due, householdTimezone) === tomorrowKey;
   });
 
   const timed = relevantTasks
@@ -184,12 +225,16 @@ export function bucketAssignedTasksForTomorrow(tasks: Task[], memberId: string, 
  * due today or in the future. Used to badge tasks that rolled over from an
  * earlier day (e.g. "3D"), separate from the same-day coral overdue text.
  */
-export function daysOverdue(due: string, householdTimezone: string): number {
+export function daysOverdue(due: string, householdTimezone: string, allDay = false): number {
   const todayKey = formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd');
-  const dueKey = formatInTimeZone(new Date(due), householdTimezone, 'yyyy-MM-dd');
+  const dueKey = taskDayKey({ due, all_day: allDay }, due, householdTimezone);
   if (dueKey >= todayKey) return 0;
-  const msPerDay = 24 * 60 * 60 * 1000;
-  return Math.round((Date.parse(`${todayKey}T00:00:00Z`) - Date.parse(`${dueKey}T00:00:00Z`)) / msPerDay);
+  return Math.round((Date.parse(`${todayKey}T00:00:00Z`) - Date.parse(`${dueKey}T00:00:00Z`)) / MS_PER_DAY);
+}
+
+/** `daysOverdue` for a task: applies the all-day UTC-midnight rule. 0 without a due. */
+export function daysOverdueFor(task: Task, householdTimezone: string): number {
+  return task.due ? daysOverdue(task.due, householdTimezone, !!task.all_day) : 0;
 }
 
 /** Format a task's `due` in the household's timezone, e.g. "08:00". */
@@ -204,7 +249,10 @@ export function formatTaskTime(due: string, householdTimezone: string): string {
  */
 export function formatTaskDueDateTime(task: Task, householdTimezone: string): string {
   if (!task.due) return '';
+  if (task.all_day) {
+    // Format the (floating) day key itself, so the UTC-midnight rule holds.
+    return formatInTimeZone(new Date(`${taskDayKey(task, task.due, householdTimezone)}T12:00:00Z`), 'UTC', 'd MMM');
+  }
   const datePart = formatInTimeZone(new Date(task.due), householdTimezone, 'd MMM');
-  if (task.all_day) return datePart;
   return `${datePart}, ${formatTaskTime(task.due, householdTimezone)}`;
 }

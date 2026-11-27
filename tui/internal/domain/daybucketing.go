@@ -1,8 +1,8 @@
 package domain
 
 // Port of src/data/dayBucketing.ts. The TS file is the source of truth: the
-// TUI must bucket tasks exactly like the web app, so quirks are preserved
-// (each is marked "TS quirk" below) rather than fixed.
+// TUI must bucket tasks exactly like the web app; fixes are made in both
+// together (the all-day UTC-midnight rule and TaskProgressFor).
 //
 // Differences forced by the language, applied uniformly:
 //   - Everything that reads "now" (`new Date()` / Date.now() in TS) takes a
@@ -74,6 +74,30 @@ func ParsePBTime(s string) (time.Time, bool) {
 const dayKeyLayout = "2006-01-02" // date-fns 'yyyy-MM-dd'
 
 func dayKey(t time.Time, loc *time.Location) string { return t.In(loc).Format(dayKeyLayout) }
+
+// isUTCMidnight: t is exactly 00:00:00.000 UTC.
+func isUTCMidnight(t time.Time) bool {
+	u := t.UTC()
+	return u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
+}
+
+// TaskDayKey is the yyyy-MM-dd day an instant falls on for task (port of
+// taskDayKey). An all-day task has no time of day: an `all_day` task's Due that
+// is exactly 00:00:00.000 UTC takes its date from the UTC date (older data and
+// other writers store UTC midnight, which reads a day early in zones behind
+// UTC); everything else uses the household-local date. Current writers store
+// all-day tasks at household-local midnight, which this leaves alone. Only
+// task.Due gets the rule; done_at etc. are real instants.
+func TaskDayKey(task Task, instant string, loc *time.Location) (string, bool) {
+	t, ok := ParsePBTime(instant)
+	if !ok {
+		return "", false
+	}
+	if task.AllDay && instant == task.Due && isUTCMidnight(t) {
+		return t.UTC().Format(dayKeyLayout), true
+	}
+	return dayKey(t, loc), true
+}
 
 // dayKeyOf is formatInTimeZone(new Date(s), tz, 'yyyy-MM-dd').
 func dayKeyOf(s string, loc *time.Location) (string, bool) {
@@ -171,13 +195,19 @@ func ObserverLabelFor(task Task, members []Member) string {
 }
 
 // TaskProgressFor returns "x/y" for a multi-assign task's creator, or ""
-// (TS undefined) otherwise. Note x is len(completed_by), not filtered to
-// current assignees (TS quirk, preserved).
+// (TS undefined) otherwise. x counts distinct completions by members still in
+// Assignee, so a member removed since never pushes it past y.
 func TaskProgressFor(task Task, memberID MemberID) string {
 	if task.CreatedBy != memberID || len(task.Assignee) <= 1 {
 		return ""
 	}
-	return itoa(len(task.CompletedBy)) + "/" + itoa(len(task.Assignee))
+	done := map[MemberID]bool{}
+	for _, c := range task.CompletedBy {
+		if contains(task.Assignee, c.Member) {
+			done[c.Member] = true
+		}
+	}
+	return itoa(len(done)) + "/" + itoa(len(task.Assignee))
 }
 
 func itoa(n int) string {
@@ -229,13 +259,13 @@ func BucketTasksForDay(tasks []Task, memberID MemberID, householdTimezone string
 			continue
 		}
 		if IsTaskDoneFor(t, memberID) {
-			k, ok := dayKeyOf(EffectiveDueFor(t, memberID), loc)
+			k, ok := TaskDayKey(t, EffectiveDueFor(t, memberID), loc)
 			if ok && k == todayKey {
 				relevant = append(relevant, t)
 			}
 			continue
 		}
-		k, ok := dayKeyOf(t.Due, loc)
+		k, ok := TaskDayKey(t, t.Due, loc)
 		if ok && k <= todayKey {
 			relevant = append(relevant, t)
 		}
@@ -254,7 +284,7 @@ func BucketAssignedTasksForTomorrow(tasks []Task, memberID MemberID, householdTi
 		if !contains(t.Assignee, memberID) || t.Due == "" {
 			continue
 		}
-		if k, ok := dayKeyOf(t.Due, loc); ok && k == tomorrowKey {
+		if k, ok := TaskDayKey(t, t.Due, loc); ok && k == tomorrowKey {
 			relevant = append(relevant, t)
 		}
 	}
@@ -262,11 +292,25 @@ func BucketAssignedTasksForTomorrow(tasks []Task, memberID MemberID, householdTi
 }
 
 // DaysOverdue: whole household-calendar days between due's day and today;
-// 0 if due today/future (or unparseable).
+// 0 if due today/future (or unparseable). Treats due as a timed instant; use
+// DaysOverdueFor for a task so the all-day UTC-midnight rule applies.
 func DaysOverdue(due string, householdTimezone string, now time.Time) int {
+	return daysOverdue(Task{Due: due}, householdTimezone, now)
+}
+
+// DaysOverdueFor is DaysOverdue for a task (port of daysOverdueFor): 0 without
+// a due, and an all-day task at UTC midnight counts by its UTC date.
+func DaysOverdueFor(task Task, householdTimezone string, now time.Time) int {
+	if task.Due == "" {
+		return 0
+	}
+	return daysOverdue(task, householdTimezone, now)
+}
+
+func daysOverdue(task Task, householdTimezone string, now time.Time) int {
 	loc := mustLoc(householdTimezone)
 	todayKey := dayKey(now, loc)
-	dueKey, ok := dayKeyOf(due, loc)
+	dueKey, ok := TaskDayKey(task, task.Due, loc)
 	if !ok || dueKey >= todayKey {
 		return 0
 	}
@@ -294,9 +338,12 @@ func FormatTaskDueDateTime(task Task, householdTimezone string) string {
 	if !ok {
 		return ""
 	}
-	date := t.In(mustLoc(householdTimezone)).Format("2 Jan")
 	if task.AllDay {
-		return date
+		// Format the (floating) day key itself, so the UTC-midnight rule holds.
+		key, _ := TaskDayKey(task, task.Due, mustLoc(householdTimezone))
+		d, _ := time.Parse(dayKeyLayout, key)
+		return d.Format("2 Jan")
 	}
+	date := t.In(mustLoc(householdTimezone)).Format("2 Jan")
 	return date + ", " + FormatTaskTime(task.Due, householdTimezone)
 }

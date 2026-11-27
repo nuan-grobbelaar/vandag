@@ -15,6 +15,7 @@ import {
   isTaskDoneFor,
   isObserverRow,
   observerLabelFor,
+  taskDayKey,
   taskProgressFor,
 } from '../data/dayBucketing';
 import type { Task } from '../types';
@@ -83,7 +84,7 @@ export function AllTasksView() {
   const dateGroups: { key: string; label: string; tasks: Task[] }[] = [];
   for (const task of dated) {
     const due = effectiveDueFor(task, memberId)!;
-    const key = formatInTimeZone(new Date(due), householdTimezone, 'yyyy-MM-dd');
+    const key = taskDayKey(task, due, householdTimezone);
     let group = dateGroups[dateGroups.length - 1];
     if (!group || group.key !== key) {
       const label =
@@ -93,7 +94,7 @@ export function AllTasksView() {
             ? 'Yesterday'
             : key === tomorrowKey
               ? 'Tomorrow'
-              : formatInTimeZone(new Date(due), householdTimezone, 'EEE d MMM');
+              : formatInTimeZone(new Date(`${key}T12:00:00Z`), 'UTC', 'EEE d MMM');
       group = { key, label, tasks: [] };
       dateGroups.push(group);
     }

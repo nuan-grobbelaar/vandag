@@ -112,6 +112,8 @@ func TestRelevantObserverLabelProgress(t *testing.T) {
 		{"multi, creator observing", Task{Assignee: []string{"a", "b"}, CreatedBy: "c", CompletedBy: []Completion{{Member: "a"}}}, "c", true, true, "", "1/2"},
 		{"multi, creator is assignee", Task{Assignee: []string{"a", "b"}, CreatedBy: "a", CompletedBy: []Completion{{Member: "a"}, {Member: "b"}}}, "a", true, false, "", "2/2"},
 		{"multi, non-creator assignee sees no progress", Task{Assignee: []string{"a", "b"}, CreatedBy: "c", CompletedBy: []Completion{{Member: "a"}}}, "a", true, false, "", ""},
+		{"multi, removed member not counted", Task{Assignee: []string{"a", "b"}, CreatedBy: "a", CompletedBy: []Completion{{Member: "a"}, {Member: "x"}, {Member: "y"}}}, "a", true, false, "", "1/2"},
+		{"multi, duplicate completion counted once", Task{Assignee: []string{"a", "b"}, CreatedBy: "a", CompletedBy: []Completion{{Member: "a"}, {Member: "a"}}}, "a", true, false, "", "1/2"},
 		{"multi, zero done", Task{Assignee: []string{"a", "b", "c"}, CreatedBy: "c"}, "c", true, false, "", "0/3"},
 	}
 	for _, tc := range tests {
@@ -394,7 +396,7 @@ func TestFormatTaskDueDateTime(t *testing.T) {
 		{"single digit day, no pad", Task{Due: "2025-09-05 07:30:00.000Z"}, ams, "5 Sep, 09:30"},
 		{"no due", Task{}, ams, ""},
 		{"date crosses in zone", Task{Due: "2025-07-31 22:30:00.000Z"}, ams, "1 Aug, 00:30"},
-		{"all-day stored at UTC midnight shifts in a negative zone (TS quirk)", Task{Due: "2025-07-31 00:00:00.000Z", AllDay: true}, "America/New_York", "30 Jul"},
+		{"all-day stored at UTC midnight keeps its UTC date in a negative zone", Task{Due: "2025-07-31 00:00:00.000Z", AllDay: true}, "America/New_York", "31 Jul"},
 		{"all-day at UTC midnight in Amsterdam", Task{Due: "2025-07-31 00:00:00.000Z", AllDay: true}, ams, "31 Jul"},
 	}
 	for _, tc := range tests {
