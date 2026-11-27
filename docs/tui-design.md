@@ -131,10 +131,13 @@ Messages:
   the active screen; a small set of keys (`q`, `esc`, `1-9`, `A`, `u`, `a`,
   `?`) are handled at the root, same as the header/footer chrome in
   `App.tsx` living outside `<Outlet/>`.
-- `realtimeEventMsg{collection, action, record}` — pushed from a goroutine
-  reading the SSE stream via `program.Send`; updates `tasks`/`members` in
-  place and recomputes `newSince` (port of `UpdatesContext`: created by
-  someone else, newer than last-seen, assigned to me or unassigned).
+- `realtimeEventMsg{collection, action, record}` — a goroutine reads the SSE
+  stream into a channel, and a re-armed `tea.Cmd` waits on it and returns one
+  message per event (testable without a `tea.Program`); updates
+  `tasks`/`members` in place and recomputes `newSince` (port of
+  `UpdatesContext`: created by someone else, newer than last-seen, assigned
+  to me or unassigned). Loads, events and write responses are merged by each
+  record's `updated` time, so an older copy never overwrites a newer one.
 - `tasksLoadedMsg` / `taskSavedMsg` / `apiErrorMsg{retryable bool}` — results
   of `tea.Cmd`s wrapping HTTP calls. A retryable error (network failure, not
   a 400) enqueues instead of surfacing, exactly like `isNetworkFailure`.
@@ -176,18 +179,63 @@ j/k move  space done  e edit  1-3 person  a add  A all tasks  w/t drawers  ? hel
 
 ## 5. Screens
 
-### 5.1 Connect (first run only, not wireframed)
+### 5.1 Connect (`screens/connect.go`, first run and signed-out; not wireframed)
 The TUI never asks for a password: sign-in happens in the browser, using the
-device-code flow in §9. The screen has a text input for the PocketBase server
-URL, then a titled box showing the user code (`WDJB-MJHT`), the link, a
-spinner and "waiting for approval in your browser…". `esc` cancels. On
-success the token goes to `authstore`, then the app fetches the household
-timezone and members and opens Today for the member linked to this login.
-If no member is linked, it shows an error and stops.
+device-code flow in §9. The screen has two parts.
 
-On later starts: load the token from `authstore`, call `auth-refresh`, and go
-straight to Today. A 401 from refresh (or from any request) clears the
-stored token and returns here.
+1. **Server field.** A titled `SERVER` box with a text input, prefilled from
+   `--server`, else `$VANDAG_SERVER`, else the last server signed in to (kept in
+   `os.UserConfigDir()/vandag/state.json`, `0600`, written atomically). The URL is
+   checked as for `login` (https only, plain http for loopback); an error shows
+   inline under the field. `enter` continues.
+2. **Code box.** A titled `SIGN IN` box with the user code (`WDJB-MJHT`, as a
+   highlighted chip), the verification link, a spinner with "waiting for approval
+   in your browser…" and a countdown to expiry. The app tries to open
+   `verification_uri_complete` (skipped over SSH or with no display, see
+   `browser.Open`); when it did not open anything the full link is shown too. The
+   device code and the token are never shown. The start response is validated first: the user code must match `[A-Z0-9-]{4,16}` and both links must be plain http(s) URLs with a host, no credentials and no control characters (they need not be on the API host, since the server builds them from `VANDAG_WEB_URL`); anything else is refused. `esc` cancels the poll (its context
+   is cancelled) and returns to the field.
+
+A failure (denied, expired, unknown code, network, or a login with no linked
+member) replaces the box with `SIGN-IN FAILED` and a plain message; `enter`
+starts a new code, `esc` goes back to the field. The footer comes from the
+keymap and follows the step: `enter continue  ctrl+c quit` on the field,
+`esc cancel  ctrl+c quit` while waiting, `enter new code  esc back  ctrl+c quit`
+after a failure. The screen lays out down to 20×6.
+
+On success the token goes to `authstore`, is set on the client, and the app
+resolves the member linked to the login (same logic as at start). If no member
+is linked it shows the error on this screen and stops. Otherwise it opens that
+account's own queue, cache and seen stores, loads, starts the stream and the
+token refresher, and lands on Today.
+
+**Start.** The program always starts the bubbletea app:
+
+| stored token | start |
+| --- | --- |
+| none | Connect, field prefilled |
+| refresh succeeds | Today |
+| refresh gives 401 | the token is deleted, Connect with a "signed out" notice |
+| server unreachable, cache exists | Today from the cache, marked OFFLINE |
+| server unreachable, no cache | Connect with an "offline" notice; `enter` retries the stored sign-in (refresh and resolve again), and asks for a device code only if that sign-in is gone or rejected |
+| (`--demo`) | Today on sample data; never Connect |
+
+`vandag-tui login --server URL` stays as the plain-text sign-in.
+
+**Mid-session expiry.** A 401 from the queue drain, from a token refresh, or an
+auth error from the realtime stream after its own refresh failed, pushes Connect
+over the current screen: "signed out — sign in again; N queued changes are kept",
+prefilled with the server. Sync stops (a running drain is cancelled before its next entry; queued changes stay on disk). After
+signing in again:
+
+- *as the same user on the same server*: Connect pops, the queue is drained, the
+  stream is restarted if it had stopped, and the person is back where they were.
+  Unsaved text in an open Edit or quick-add panel is kept (nothing was lost by
+  signing out).
+- *as another user, or on another server*: the old account's queue is not
+  replayed. The app switches to the new account's own queue, cache and seen
+  stores, lands on Today, and says so in one line; an open Edit or quick-add panel
+  is dropped. The old queue file stays on disk for when that user signs in again.
 
 ### 5.2 Today (`screens/today.go`)
 Port of `DayView.tsx`, top to bottom:
@@ -360,9 +408,11 @@ var (
 7. Quick add repeating (rotate field, RRULE builder, next-dates preview).
 8. Write queue + read cache.
 9. Realtime SSE.
-10. Connect screen on top of the §9 device flow. The server hook, the web
-    `/link` page and the Go client land first, independently; until then,
-    read URL/token from env for development.
+10. Connect screen on top of the §9 device flow (§5.1): the server field and
+    code box, the start-up decision (token → refresh → Today, else Connect),
+    and a return to Connect when the token is lost mid-session, with the queue
+    kept and per-account stores. The server hook, the web `/link` page and the
+    Go client landed first, independently.
 
 Each step is demoable on its own with `go run ./cmd/vandag-tui`.
 

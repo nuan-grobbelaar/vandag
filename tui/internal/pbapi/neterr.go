@@ -52,3 +52,20 @@ func IsRetryable(err error) bool {
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
+
+// RequestNotSent reports whether err proves the request never reached the
+// server: the connection could not even be made (DNS failure, connection
+// refused, no route). A timeout, a reset or a cancelled context says nothing
+// about whether the server stored the write, so it is not "not sent".
+func RequestNotSent(err error) bool {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(ue.Err, &dns) {
+		return !dns.IsTimeout
+	}
+	var op *net.OpError
+	return errors.As(ue.Err, &op) && op.Op == "dial" && !op.Timeout()
+}

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"reflect"
@@ -37,7 +38,13 @@ type fakeWriter struct {
 	tasks []domain.Task
 	// quick add (see CreateTask in quickadd_test.go)
 	createErr error
-	creates   []map[string]any
+	// storeBeforeErr: a create that fails with createErr was stored first (the
+	// answer was lost, not the write: a timeout after the server committed).
+	storeBeforeErr bool
+	creates        []map[string]any
+	// delete (step 5)
+	delErr  error
+	deletes []string
 }
 
 type writeCall struct {
@@ -84,6 +91,13 @@ func (f *fakeWriter) n() int {
 	return len(f.calls)
 }
 
+// seqIDs hands out "tmp-1", "tmp-2", ...: readable ids for tests that do not
+// care about the real id format (see TestNewTaskIDFormat for that).
+func seqIDs() func() string {
+	n := 0
+	return func() string { n++; return fmt.Sprintf("tmp-%d", n) }
+}
+
 // newWModel is newModel with a Writer and optional edits to the fixture.
 func newWModel(t *testing.T, now time.Time, w, h int, fw *fakeWriter, edit func(*Data)) Model {
 	t.Helper()
@@ -94,7 +108,7 @@ func newWModel(t *testing.T, now time.Time, w, h int, fw *fakeWriter, edit func(
 	if fw != nil {
 		fw.tasks = append([]domain.Task(nil), d.Tasks...)
 	}
-	cfg := Config{Me: "m1", Now: func() time.Time { return now }, Theme: style.Dark(),
+	cfg := Config{Me: "m1", Now: func() time.Time { return now }, Theme: style.Dark(), NewID: seqIDs(),
 		Load: func(context.Context) (Data, error) { return d, nil }}
 	if fw != nil {
 		cfg.Write = fw
@@ -426,7 +440,10 @@ func TestFailedWriteRevertsAndShowsError(t *testing.T) {
 	}
 }
 
-func TestNetworkFailureSaysOffline(t *testing.T) {
+// Step 8: a network failure no longer reverts; the write is queued (see
+// offline8_test.go for the full queue behaviour). A server rejection still
+// reverts and still shows the error.
+func TestNetworkFailureQueuesInsteadOfReverting(t *testing.T) {
 	netErr := &url.Error{Op: "Patch", URL: "http://pb.invalid/x", Err: &net.DNSError{Err: "no such host", Name: "pb.invalid"}}
 	if !pbapi.IsNetworkFailure(netErr) {
 		t.Fatal("setup: not a network failure")
@@ -434,13 +451,16 @@ func TestNetworkFailureSaysOffline(t *testing.T) {
 	fw := &fakeWriter{err: netErr}
 	m := newWModel(t, noon, 80, 24, fw, nil)
 	m = keys(m, "space")
-	if got := statusLine(m); !strings.Contains(got, "offline — not saved") {
-		t.Fatalf("status = %q", got)
+	if got := statusLine(m); strings.Contains(got, "offline") || strings.Contains(got, "could not") {
+		t.Fatalf("a queued write keeps the error line quiet, got %q", got)
 	}
-	if tk := taskByID(m, "t0"); tk.Status != domain.StatusOpen {
-		t.Fatalf("network failure must revert: %+v", tk)
+	if tk := taskByID(m, "t0"); tk.Status != domain.StatusDone || !m.pendingWrites["t0"] {
+		t.Fatalf("network failure must keep the change and queue it: %+v pending=%v", tk, m.pendingWrites)
 	}
-	// a server-side rejection is not "offline"
+	if got := line(m, "Standup"); !strings.Contains(got, "SYNC") || !strings.Contains(got, "[x]") {
+		t.Fatalf("row should show SYNC and stay done: %q", got)
+	}
+	// a server-side rejection is not "offline": it reverts and says so
 	fw.err = &pbapi.APIError{Status: 400}
 	m = keys(m, "j", "space")
 	if got := statusLine(m); !strings.Contains(got, "could not save: pocketbase: HTTP 400") || strings.Contains(got, "offline") {
@@ -1022,7 +1042,7 @@ func TestSharedToggleBuildsThePatchFromTheServersRecord(t *testing.T) {
 	}
 }
 
-func TestSharedToggleGetFailureRevertsWithoutPatching(t *testing.T) {
+func TestSharedToggleGetFailureQueuesWithoutPatching(t *testing.T) {
 	netErr := &url.Error{Op: "Get", URL: "http://pb.invalid/x", Err: &net.DNSError{Err: "no such host", Name: "pb.invalid"}}
 	fw := &fakeWriter{getErr: netErr}
 	m := newWModel(t, noon, 80, 24, fw, nil)
@@ -1030,14 +1050,21 @@ func TestSharedToggleGetFailureRevertsWithoutPatching(t *testing.T) {
 	if fw.gets != 1 || fw.n() != 0 {
 		t.Fatalf("gets=%d patches=%d: a failed GET must not send a PATCH", fw.gets, fw.n())
 	}
-	if got := line(m, "Pack bags"); !strings.Contains(got, "1/2") || strings.Contains(got, "[x]") {
-		t.Fatalf("must revert: %q", got)
+	if got := line(m, "Pack bags"); !strings.Contains(got, "2/2") || !strings.Contains(got, "SYNC") {
+		t.Fatalf("a network failure keeps the change and queues it: %q", got)
 	}
-	if !strings.Contains(statusLine(m), "offline — not saved") {
-		t.Fatalf("status = %q", statusLine(m))
+	if es := m.queue.List(); len(es) != 1 || es[0].Intent == nil {
+		t.Fatalf("the toggle must be queued as an intent: %+v", es)
 	}
-	fw.getErr = errors.New("HTTP 404")
+	// the queued row is toggled again: it queues behind the first, no network
 	m = keys(m, "space")
+	if fw.gets != 1 || m.queue.Len() != 2 {
+		t.Fatalf("gets=%d queue=%d", fw.gets, m.queue.Len())
+	}
+	// a refusal (not a network failure) still reverts. Use a fresh row.
+	fw2 := &fakeWriter{getErr: errors.New("HTTP 404")}
+	m = newWModel(t, noon, 80, 24, fw2, nil)
+	m = keys(m, "G", "space")
 	if !strings.Contains(statusLine(m), "could not save: HTTP 404") {
 		t.Fatalf("status = %q", statusLine(m))
 	}
@@ -1120,15 +1147,19 @@ func TestWatchingRowOfASharedTaskHasNoLabelButProgress(t *testing.T) {
 		d.Tasks = append(d.Tasks, domain.Task{ID: "sh", Title: "Family dinner", Assignee: []string{"m2", "m9"}, CreatedBy: "m1",
 			Due: "2025-11-26 00:00:00.000Z", AllDay: true, Status: domain.StatusOpen})
 	})
-	m = keys(m, "w", "j", "space")
+	_ = keys(m, "w", "j", "space")
 	if fw.n() != 0 {
 		t.Fatal("observer rows are read-only")
 	}
 }
 
-func TestHeaderHasNoAllTasksHintUntilTheKeyExists(t *testing.T) {
+func TestHeaderShowsTheAllTasksHintOnAMembersTabOnly(t *testing.T) {
 	m := newWModel(t, noon, 80, 24, nil, nil)
-	if first := strings.Split(view(m), "\n")[0]; strings.Contains(first, "ALL TASKS") || !strings.Contains(first, "WED 26 NOV") {
+	first := strings.Split(view(m), "\n")[0]
+	if !strings.Contains(first, "[A] ALL TASKS →") || !strings.Contains(first, "WED 26 NOV") {
 		t.Fatalf("header = %q", first)
+	}
+	if inbox := strings.Split(view(keys(m, "3")), "\n")[0]; strings.Contains(inbox, "ALL TASKS") || !strings.Contains(inbox, "WED 26 NOV") {
+		t.Fatalf("inbox header = %q", inbox)
 	}
 }

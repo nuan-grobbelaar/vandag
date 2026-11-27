@@ -1,8 +1,11 @@
 // createTask, assign/claim, toggleDone (§3.4 flows). Wired in M1.
 // Client never sends `household` on create — stamp.pb.js sets it server-side (§4.4).
 import { tasksCollection } from '../pb';
-import { enqueue } from './writeQueue';
-import { isNetworkFailure } from './networkError';
+import { enqueue, hasPendingFor, type QueueEntry } from './writeQueue';
+import { newTaskId } from './taskId';
+import { buildTogglePatch, type ClaimIntent, type ToggleIntent } from './sharedToggle';
+import { judgeClaim } from './claim';
+import { isAlreadyExists, isNetworkFailure } from './networkError';
 import type { MemberId, NewTaskInput, Task, TaskId } from '../types';
 
 /** Fields editable from the task detail page. */
@@ -15,41 +18,163 @@ export type TaskEditInput = Partial<
 // so it keeps surfacing through the existing retry toast (ToastContext)
 // unchanged for every existing caller.
 
-/** Returns the saved Task, or null if it was queued for later instead (offline). */
-export async function createTask(input: NewTaskInput): Promise<Task | null> {
-  const data = { ...input, status: 'open' as const };
+type SendResult<T> = { queued: true } | { queued: false; value: T };
+
+// Writes to one record run one at a time, in call order. Without this, a
+// write that is still in flight (not queued yet, so invisible to
+// hasPendingFor) can be overtaken by a later one, then fail offline and be
+// queued *behind* it — replay would then put the older change over the newer.
+const chains = new Map<string, Promise<unknown>>();
+
+/** A write that hasn't settled after this long stops holding up later writes to its record. */
+export const SERIALISE_TIMEOUT_MS = 30_000;
+
+/**
+ * `fn` gets `timedOut`: true when the earlier write was still unsettled after
+ * SERIALISE_TIMEOUT_MS (a hung fetch). It can't be known to be finished, so
+ * the caller queues instead of sending live.
+ */
+function serialise<T>(key: string, fn: (timedOut: boolean) => Promise<T>): Promise<T> {
+  const prev = chains.get(key);
+  let timedOut = false;
+  let wait: Promise<unknown> = Promise.resolve();
+  if (prev) {
+    wait = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        timedOut = true;
+        resolve(undefined);
+      }, SERIALISE_TIMEOUT_MS);
+      void prev.then(() => {
+        clearTimeout(timer);
+        resolve(undefined);
+      });
+    });
+  }
+  const run = wait.then(() => fn(timedOut));
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  chains.set(key, tail);
+  void tail.then(() => {
+    if (chains.get(key) === tail) chains.delete(key);
+  });
+  return run;
+}
+
+/**
+ * Run a write live, or queue it. Two reasons to queue: the network is down
+ * (isNetworkFailure), or the record already has an older queued write — a
+ * direct write would reach the server first and the queued patch would then
+ * overwrite it when the queue drains, so it goes in behind it instead.
+ * Per-record serialisation (above) makes that check see every earlier write.
+ */
+function sendOrQueue<T>(
+  entry: Omit<QueueEntry, 'id' | 'queuedAt'>,
+  live: () => Promise<T>,
+): Promise<SendResult<T>> {
+  const run = async (timedOut = false): Promise<SendResult<T>> => {
+    if (entry.recordId && (timedOut || (await hasPendingFor(entry.recordId)))) {
+      await enqueue(entry);
+      return { queued: true };
+    }
+    try {
+      return { queued: false, value: await live() };
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
+      await enqueue(entry);
+      return { queued: true };
+    }
+  };
+  return entry.recordId ? serialise(entry.recordId, run) : run();
+}
+
+const orNull = <T>(r: SendResult<T>): T | null => (r.queued ? null : r.value);
+
+/**
+ * Returns the saved Task, or null if it was queued for later instead (offline).
+ *
+ * `id` is the client-chosen record id. A caller that may retry the same create
+ * (the new-task form after a 5xx) passes the same id every time: if an earlier
+ * attempt actually committed, the retry is answered "id not unique" and the
+ * existing record is returned instead of a duplicate being made.
+ */
+export async function createTask(input: NewTaskInput, id: string = newTaskId()): Promise<Task | null> {
+  const data = { ...input, id, status: 'open' as const };
+  const queue = async () => {
+    await enqueue({ action: 'create', recordId: id, data, label: input.title });
+    return null;
+  };
   try {
     return await tasksCollection.create(data);
   } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'create', data });
-    return null;
+    if (isNetworkFailure(err)) return queue();
+    if (!isAlreadyExists(err)) throw err;
+    // An earlier attempt with this id reached the server: adopt that record.
+    try {
+      return await adoptWithEdits(await tasksCollection.getOne(id), data);
+    } catch (getErr) {
+      if (isNetworkFailure(getErr)) return queue(); // replay will adopt it
+      throw getErr;
+    }
   }
 }
 
-export async function claim(taskId: TaskId, memberId: MemberId): Promise<Task | null> {
+/** Treat null, '', [] and undefined alike: PocketBase returns '' / [] for fields the client sent as null. */
+const emptyToNull = (v: unknown) => (v === undefined || v === '' || (Array.isArray(v) && v.length === 0) ? null : v);
+
+function sameValue(key: string, a: unknown, b: unknown): boolean {
+  a = emptyToNull(a);
+  b = emptyToNull(b);
+  // PocketBase stores dates as "2026-01-01 10:00:00.000Z"; the client sends ISO.
+  if (key === 'due' && typeof a === 'string' && typeof b === 'string') return Date.parse(a) === Date.parse(b);
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The record already existed (an earlier attempt committed). If the form was
+ * edited before this retry, the saved copy is stale: PATCH the differing
+ * fields on, through the normal update path (queued if offline).
+ */
+async function adoptWithEdits(saved: Task, sent: Record<string, unknown>): Promise<Task> {
+  const patch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(sent)) {
+    if (key === 'id' || value === undefined) continue;
+    if (!sameValue(key, (saved as unknown as Record<string, unknown>)[key], value)) patch[key] = value;
+  }
+  if (Object.keys(patch).length === 0) return saved;
+  const updated = await updateTask(saved.id, patch as TaskEditInput, saved.title);
+  return updated ?? ({ ...saved, ...patch } as Task); // queued: it will sync; show what was asked for
+}
+
+/**
+ * Claim an unassigned task. The live path GETs the task first and throws
+ * ClaimConflictError if another member holds it (already mine: returns it
+ * untouched). Queued, it is stored as a claim intent and checked again at
+ * replay against the server's copy then.
+ */
+export async function claim(taskId: TaskId, memberId: MemberId, title?: string): Promise<Task | null> {
   const data = { assignee: [memberId] };
-  try {
-    return await tasksCollection.update(taskId, data);
-  } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'update', recordId: taskId, data });
-    return null;
-  }
+  const intent: ClaimIntent = { kind: 'claim', member: memberId };
+  return orNull(
+    await sendOrQueue({ action: 'update', recordId: taskId, data, intent, label: title }, async () => {
+      const fresh = await tasksCollection.getOne(taskId);
+      if (judgeClaim(fresh, memberId) === 'mine') return fresh;
+      return tasksCollection.update(taskId, data);
+    }),
+  );
 }
 
-export async function toggleDone(taskId: TaskId, done: boolean): Promise<Task | null> {
+export async function toggleDone(taskId: TaskId, done: boolean, title?: string): Promise<Task | null> {
   const data = {
     status: done ? 'done' : 'open',
     done_at: done ? new Date().toISOString() : null,
   };
-  try {
-    return await tasksCollection.update(taskId, data);
-  } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'update', recordId: taskId, data });
-    return null;
-  }
+  return orNull(
+    await sendOrQueue({ action: 'update', recordId: taskId, data, label: title }, () =>
+      tasksCollection.update(taskId, data),
+    ),
+  );
 }
 
 /**
@@ -58,50 +183,49 @@ export async function toggleDone(taskId: TaskId, done: boolean): Promise<Task | 
  * unchanged for a single-assignee task, so every existing call site works
  * for both without branching itself. `status`/`done_at` on the task are
  * kept as a derived "done by everyone" flag: PATCHed alongside
- * `completed_by` here, not by a server-side hook — see HANDOFF.md.
+ * `completed_by` here, not by a server-side hook — see docs/HANDOFF.md.
+ *
+ * The patch is built from the server's current record (a fresh GET), never
+ * from local state, so it can't wipe another member's completion. Queued, it
+ * is stored as an intent and rebuilt from a fresh GET at replay time too;
+ * the `data` stored beside it only feeds the optimistic overlay.
  */
 export async function toggleTaskDoneFor(task: Task, memberId: MemberId, done: boolean): Promise<Task | null> {
   if (task.assignee.length <= 1) {
-    return toggleDone(task.id, done);
+    return toggleDone(task.id, done, task.title);
   }
 
-  const completedBy = (task.completed_by ?? []).filter((c) => c.member !== memberId);
-  if (done) completedBy.push({ member: memberId, done_at: new Date().toISOString() });
-  const allDone = task.assignee.every((id) => completedBy.some((c) => c.member === id));
-
-  const data = {
-    completed_by: completedBy,
-    status: allDone ? ('done' as const) : ('open' as const),
-    done_at: allDone ? new Date().toISOString() : null,
-  };
-  try {
-    return await tasksCollection.update(task.id, data);
-  } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'update', recordId: task.id, data });
-    return null;
-  }
+  const intent: ToggleIntent = { kind: 'toggle', member: memberId, done, at: new Date().toISOString() };
+  return orNull(
+    await sendOrQueue(
+      {
+        action: 'update',
+        recordId: task.id,
+        data: buildTogglePatch(task, intent),
+        intent,
+        label: task.title,
+      },
+      async () => {
+        const fresh = await tasksCollection.getOne(task.id);
+        return tasksCollection.update(task.id, buildTogglePatch(fresh, intent));
+      },
+    ),
+  );
 }
 
 /** Returns the saved Task, or null if it was queued for later instead (offline). */
-export async function updateTask(taskId: TaskId, input: TaskEditInput): Promise<Task | null> {
-  try {
-    return await tasksCollection.update(taskId, input);
-  } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'update', recordId: taskId, data: input });
-    return null;
-  }
+export async function updateTask(taskId: TaskId, input: TaskEditInput, title?: string): Promise<Task | null> {
+  return orNull(
+    await sendOrQueue({ action: 'update', recordId: taskId, data: input, plainEdit: true, label: title ?? input.title }, () =>
+      tasksCollection.update(taskId, input),
+    ),
+  );
 }
 
 /** Returns true if deleted immediately, false if queued for later instead (offline). */
-export async function deleteTask(taskId: TaskId): Promise<boolean> {
-  try {
-    await tasksCollection.delete(taskId);
-    return true;
-  } catch (err) {
-    if (!isNetworkFailure(err)) throw err;
-    await enqueue({ action: 'delete', recordId: taskId, data: {} });
-    return false;
-  }
+export async function deleteTask(taskId: TaskId, title?: string): Promise<boolean> {
+  const r = await sendOrQueue({ action: 'delete', recordId: taskId, data: {}, label: title }, () =>
+    tasksCollection.delete(taskId),
+  );
+  return !r.queued;
 }

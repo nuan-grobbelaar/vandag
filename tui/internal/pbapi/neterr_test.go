@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -112,4 +114,19 @@ func asAPIError(err error) (*APIError, bool) {
 	var e *APIError
 	ok := errors.As(err, &e)
 	return e, ok
+}
+
+func TestRequestNotSent(t *testing.T) {
+	dns := &url.Error{Op: "Post", Err: &net.DNSError{Err: "no such host", Name: "x"}}
+	refused := &url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}
+	reset := &url.Error{Op: "Post", Err: &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}}
+	timeout := &url.Error{Op: "Post", Err: context.DeadlineExceeded}
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{{dns, true}, {refused, true}, {reset, false}, {timeout, false}, {errors.New("x"), false}, {&APIError{Status: 500}, false}} {
+		if got := RequestNotSent(c.err); got != c.want {
+			t.Errorf("%v: got %v", c.err, got)
+		}
+	}
 }

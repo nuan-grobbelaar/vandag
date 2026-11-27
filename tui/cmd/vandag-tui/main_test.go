@@ -3,18 +3,24 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"vandag/tui/internal/authstore"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
 )
@@ -272,7 +278,6 @@ func TestRunArgs(t *testing.T) {
 		wantOut  string
 		wantErr  string
 	}{
-		{"no subcommand without a server", nil, 2, "", "--server (or VANDAG_SERVER) is required"},
 		{"flag only, http non-local server", []string{"--server", "http://example.com"}, 2, "", "must use https"},
 		{"help", []string{"help"}, 0, "usage: vandag-tui", ""},
 		{"unknown subcommand", []string{"nope"}, 2, "", "unknown command"},
@@ -377,8 +382,8 @@ func TestRunTUIConnect(t *testing.T) {
 	t.Run("no stored token", func(t *testing.T) {
 		srv := refreshAPI(t, 200, linkedMembers)
 		code, stderr, started := run(srv.URL, newMemStore(srv.URL, ""))
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+srv.URL) {
-			t.Fatalf("code=%d started=%v stderr=%q", code, started != nil, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || started.Connect == nil || started.Connect.Server != srv.URL || started.Connect.Notice != "" {
+			t.Fatalf("code=%d started=%+v stderr=%q", code, started, stderr)
 		}
 	})
 
@@ -386,8 +391,8 @@ func TestRunTUIConnect(t *testing.T) {
 		srv := refreshAPI(t, 401, linkedMembers)
 		store := newMemStore(srv.URL, "OLD")
 		code, stderr, started := run(srv.URL, store)
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+srv.URL) {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "signed out") || started.Connect.Server != srv.URL {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if len(store.deleted) != 1 || store.deleted[0] != srv.URL {
 			t.Fatalf("deleted = %v", store.deleted)
@@ -403,8 +408,8 @@ func TestRunTUIConnect(t *testing.T) {
 		store := newMemStore(base, "OLD")
 		srv.Close() // connection refused
 		code, stderr, started := run(base, store)
-		if code != 1 || started != nil || !strings.Contains(stderr, "vandag-tui login --server "+base) {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "offline") {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if len(store.deleted) != 0 {
 			t.Fatalf("token deleted on a network error: %v", store.deleted)
@@ -417,8 +422,8 @@ func TestRunTUIConnect(t *testing.T) {
 	t.Run("no linked member", func(t *testing.T) {
 		srv := refreshAPI(t, 200, `[{"id":"m2","household":"h1","name":"Kid"}]`)
 		code, stderr, started := run(srv.URL, newMemStore(srv.URL, "OLD"))
-		if code != 1 || started != nil || !strings.Contains(stderr, "not linked to a household member") {
-			t.Fatalf("code=%d stderr=%q", code, stderr)
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "not linked to a household member") {
+			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 	})
 
@@ -426,7 +431,8 @@ func TestRunTUIConnect(t *testing.T) {
 		srv := refreshAPI(t, 200, linkedMembers)
 		store := newMemStore(srv.URL, "OLD")
 		code, stderr, started := run(srv.URL, store)
-		if code != 0 || started == nil || started.Me != "m1" || started.Load == nil || started.Write == nil {
+		if code != 0 || started == nil || started.ConnectFirst || started.Me != "m1" || started.Load == nil || started.Write == nil ||
+			started.Account != (ui.Identity{Server: srv.URL, User: "u1"}) {
 			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 		if c, _ := store.Load(srv.URL); c.Token != "NEW-TOKEN" {
@@ -462,5 +468,150 @@ func TestDemoModeNeedsNoServerOrStore(t *testing.T) {
 	}
 	if d2, _ := got.Load(context.Background()); len(domain.InboxTasks(d2.Tasks)) != len(domain.InboxTasks(d.Tasks))-1 {
 		t.Fatal("demo claim did not survive a reload")
+	}
+}
+
+// The last-seen stamp is kept per server and user in its own file, apart
+// from auth.json, and --demo keeps it in memory only.
+func TestSeenStoreWiring(t *testing.T) {
+	t.Setenv("VANDAG_SERVER", "")
+	srv := refreshAPI(t, 200, linkedMembers)
+	path := filepath.Join(t.TempDir(), "vandag", "seen.json")
+	var started *ui.Config
+	var errOut bytes.Buffer
+	code := runTUIWith([]string{"--server", srv.URL}, &errOut, tuiDeps{
+		store: newMemStore(srv.URL, "OLD"), newClient: pbapi.New, seenPath: path,
+		start: func(cfg ui.Config) error { started = &cfg; return nil },
+	})
+	if code != 0 || started == nil || started.Seen == nil {
+		t.Fatalf("code=%d stderr=%q seen=%v", code, errOut.String(), started != nil && started.Seen != nil)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the state file must not be created before anything is seen")
+	}
+	if err := started.Seen.SetLastSeen(1234); err != nil {
+		t.Fatal(err)
+	}
+	// it is the (server, user u1) scope of that very file
+	if ms, _ := seenstore.New(path, srv.URL, "u1").LastSeen(); ms != 1234 {
+		t.Errorf("stored under the wrong scope: %d", ms)
+	}
+	if ms, _ := seenstore.New(path, srv.URL, "u2").LastSeen(); ms != 0 {
+		t.Errorf("another user shares it: %d", ms)
+	}
+	if filepath.Base(path) == "auth.json" {
+		t.Fatal("must not be the auth file")
+	}
+	if p, err := seenstore.DefaultPath(); err != nil || filepath.Base(p) != "seen.json" {
+		t.Errorf("default path %q %v", p, err)
+	}
+
+	var demoCfg ui.Config
+	if code := runTUIWith([]string{"--demo"}, &errOut, tuiDeps{start: func(cfg ui.Config) error { demoCfg = cfg; return nil }, seenPath: path}); code != 0 {
+		t.Fatal(code)
+	}
+	if demoCfg.Seen != nil {
+		t.Error("--demo must keep last-seen in memory only")
+	}
+}
+
+// Live updates: both modes hand the UI a stream source, and it ends with the
+// program (run's context is cancelled when it returns, so a stream opened
+// afterwards is closed at once, with no network touched).
+func TestRealtimeSourceIsWiredAndTiedToTheProgram(t *testing.T) {
+	t.Setenv("VANDAG_SERVER", "")
+	closed := func(t *testing.T, name string, cfg ui.Config) {
+		t.Helper()
+		if cfg.Realtime == nil {
+			t.Fatalf("%s: no realtime source", name)
+		}
+		select {
+		case _, ok := <-cfg.Realtime():
+			if ok {
+				t.Fatalf("%s: event from a stopped program", name)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: the stream outlived the program", name)
+		}
+	}
+	var demoCfg ui.Config
+	if code := runTUIWith([]string{"--demo"}, io.Discard, tuiDeps{start: func(cfg ui.Config) error { demoCfg = cfg; return nil }}); code != 0 {
+		t.Fatal(code)
+	}
+	closed(t, "demo", demoCfg)
+
+	srv := refreshAPI(t, 200, linkedMembers)
+	var cfg ui.Config
+	code := runTUIWith([]string{"--server", srv.URL}, io.Discard, tuiDeps{
+		store: newMemStore(srv.URL, "TOK"), newClient: pbapi.New,
+		start: func(c ui.Config) error { cfg = c; return nil },
+	})
+	if code != 0 {
+		t.Fatal(code)
+	}
+	closed(t, "server", cfg)
+	if cfg.Refresh == nil {
+		t.Fatal("no token refresh wired")
+	}
+}
+
+func tokenExpiring(in time.Duration, now time.Time) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	claims := fmt.Sprintf(`{"id":"u1","exp":%d}`, now.Add(in).Unix())
+	return enc([]byte(`{"alg":"HS256"}`)) + "." + enc([]byte(claims)) + ".sig"
+}
+
+func TestTokenIsRefreshedNearExpiryAndSaved(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		in   time.Duration
+		want bool
+	}{"30 min left": {30 * time.Minute, true}, "expired": {-time.Minute, true}, "5 h left": {5 * time.Hour, false}} {
+		var calls int
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/collections/users/auth-refresh", func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"NEW-TOKEN","record":{"id":"u1"}}`))
+		})
+		srv := httptest.NewServer(mux)
+		old := tokenExpiring(tc.in, now)
+		store := newMemStore(srv.URL, old)
+		c := pbapi.New(srv.URL)
+		c.Token = old
+		rf := &refresher{base: srv.URL, client: c, store: store, now: func() time.Time { return now }}
+		if err := rf.maybe(context.Background()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		srv.Close()
+		if (calls == 1) != tc.want || (calls > 1) {
+			t.Fatalf("%s: %d refresh calls, want refresh=%v", name, calls, tc.want)
+		}
+		got, _ := store.Load(srv.URL)
+		if tc.want && (c.CurrentToken() != "NEW-TOKEN" || got.Token != "NEW-TOKEN") {
+			t.Fatalf("%s: client %q store %q", name, c.CurrentToken(), got.Token)
+		}
+		if !tc.want && (c.CurrentToken() != old || got.Token != old) {
+			t.Fatalf("%s: token changed", name)
+		}
+	}
+}
+
+func TestTokenRefreshRejectedIsUnauthorized(t *testing.T) {
+	srv := refreshAPI(t, 401, linkedMembers)
+	now := time.Now()
+	tok := tokenExpiring(time.Minute, now)
+	c := pbapi.New(srv.URL)
+	c.Token = tok
+	store := newMemStore(srv.URL, tok)
+	rf := &refresher{base: srv.URL, client: c, store: store, now: func() time.Time { return now }}
+	if err := rf.maybe(context.Background()); !errors.Is(err, pbapi.ErrUnauthorized) {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := store.Load(srv.URL); got.Token != tok || c.CurrentToken() != tok {
+		t.Fatal("a rejected refresh must leave the token alone")
+	}
+	if _, ok := jwtExp("not.a.jwt"); ok {
+		t.Fatal("garbage has no exp")
 	}
 }

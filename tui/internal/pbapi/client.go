@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type Client struct {
 	// Token is the raw PocketBase auth token sent in the Authorization
 	// header. Empty when signed out.
 	Token string
+	tokMu sync.RWMutex // guards Token once requests run concurrently (see SetToken)
 
 	// Injected for tests; New sets the real implementations.
 	now      func() time.Time
@@ -51,6 +53,26 @@ func New(baseURL string) *Client {
 type APIError struct {
 	Status int
 	Code   string
+	// Fields are the per-field validation errors of a 400, from PocketBase's
+	// {"data": {"<field>": {"code": "validation_...", "message": "..."}}}.
+	Fields map[string]FieldError
+}
+
+// FieldError is one field's validation failure in a 400 response.
+type FieldError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// IDExists reports whether this is the 400 PocketBase answers a create whose
+// client-chosen id is already taken: a validation error on the id field,
+// code validation_not_unique (older releases also say validation_pk_...).
+func (e *APIError) IDExists() bool {
+	if e == nil || e.Status != 400 {
+		return false
+	}
+	f, ok := e.Fields["id"]
+	return ok && (f.Code == "validation_not_unique" || strings.HasPrefix(f.Code, "validation_pk"))
 }
 
 func (e *APIError) Error() string {
@@ -80,8 +102,8 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", c.Token)
+	if tok := c.CurrentToken(); tok != "" {
+		req.Header.Set("Authorization", tok)
 	}
 
 	resp, err := c.HTTP.Do(req)
@@ -102,6 +124,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		if json.Unmarshal(data, &eb) == nil {
 			apiErr.Code = eb.Error
 		}
+		var db struct {
+			Data map[string]FieldError `json:"data"`
+		}
+		if json.Unmarshal(data, &db) == nil { // a body of another shape just has no fields
+			apiErr.Fields = db.Data
+		}
 		return apiErr
 	}
 	if out != nil {
@@ -121,4 +149,32 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// CurrentToken is the token to send now. Use it, not the Token field, from a
+// goroutine that can run while SetToken does.
+func (c *Client) CurrentToken() string {
+	c.tokMu.RLock()
+	defer c.tokMu.RUnlock()
+	return c.Token
+}
+
+// SetToken replaces the token (after a refresh) safely for concurrent users.
+func (c *Client) SetToken(t string) {
+	c.tokMu.Lock()
+	c.Token = t
+	c.tokMu.Unlock()
+}
+
+// SwapToken sets the token to next only if it is still prev, and says whether
+// it did. A refresh uses it so that a token replaced meanwhile (another
+// account signed in) is never overwritten by the refresh of the old one.
+func (c *Client) SwapToken(prev, next string) bool {
+	c.tokMu.Lock()
+	defer c.tokMu.Unlock()
+	if c.Token != prev {
+		return false
+	}
+	c.Token = next
+	return true
 }

@@ -5,6 +5,13 @@ interface Toast {
   message: string;
   /** Absent for a plain info toast (M5 queued-write confirmation) — no retry button, just dismiss. */
   retry?: () => void;
+  /** An extra action button (e.g. Discard). A toast with one stays until dismissed. */
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 interface ToastContextValue {
@@ -15,7 +22,7 @@ interface ToastContextValue {
    * online" after a create gets queued). Auto-dismisses after a few
    * seconds — nothing for the user to act on, unlike a failure.
    */
-  notify: (message: string) => void;
+  notify: (message: string, action?: ToastAction) => void;
 }
 
 const INFO_AUTO_DISMISS_MS = 4000;
@@ -48,10 +55,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 
   const notify = useCallback(
-    (message: string) => {
+    (message: string, action?: ToastAction) => {
       const id = nextId.current++;
-      setToasts((prev) => [...prev, { id, message }]);
-      setTimeout(() => dismiss(id), INFO_AUTO_DISMISS_MS);
+      setToasts((prev) => [...prev, { id, message, action }]);
+      if (!action) setTimeout(() => dismiss(id), INFO_AUTO_DISMISS_MS);
     },
     [dismiss],
   );
@@ -68,6 +75,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             >
               <span className="text-[13px] font-bold text-ink">{t.message}</span>
               <div className="flex shrink-0 gap-2">
+                {t.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dismiss(t.id);
+                      t.action?.onClick();
+                    }}
+                    className="border-2 border-ink bg-ink px-2 py-1 text-[11px] font-extrabold uppercase text-accent"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
                 {t.retry && (
                   <button
                     type="button"

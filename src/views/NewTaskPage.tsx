@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClientResponseError } from 'pocketbase';
 import { fromZonedTime, formatInTimeZone, getTimezoneOffset } from 'date-fns-tz';
@@ -7,6 +7,7 @@ import Markdown from 'markdown-to-jsx';
 import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
+import { newTaskId } from '../data/taskId';
 import { useToast } from '../data/ToastContext';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
@@ -60,6 +61,12 @@ export function NewTaskPage() {
   const [notesPreview, setNotesPreview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The record id for this form's create. Kept for the life of the form and
+  // across retries: if an attempt failed with a 5xx that actually committed,
+  // the retry gets "id not unique" and adopts the saved record instead of
+  // making a duplicate. Dropped (a fresh one next time) only after a create
+  // succeeded or was queued.
+  const taskIdRef = useRef<string | null>(null);
 
   const tz = householdTimezone ?? 'UTC';
 
@@ -143,27 +150,32 @@ export function NewTaskPage() {
     setSubmitting(true);
     setError(null);
     try {
-      const result = await createTask({
-        title: title.trim(),
-        notes: notes.trim() || undefined,
-        // Recurring tasks stay single-assignee — rotation.pb.js advances
-        // one person at a time, so multi-assign and recurrence never
-        // combine (the "Repeats" toggle and the assignee tags already
-        // disable each other above). Falls back to whatever single
-        // assignee was picked before "Repeats" got turned on, same as
-        // rotation[0] falling back to the plain assignee pick before.
-        assignee: recurring ? [rotation[0] ?? assignee[0]].filter((id): id is string => !!id) : assignee,
-        due: due ? due.toISOString() : null,
-        all_day: date ? !time : undefined,
-        type: recurring ? 'chore' : 'task',
-        recurrence: recurrenceString,
-        series_id: recurring ? crypto.randomUUID() : null,
-        rotation: recurring && rotation.length > 0 ? rotation : null,
-        source: 'manual',
-      });
-      // M5: null means createTask queued it instead of throwing (offline) —
-      // there's no record yet to badge, so a plain confirmation stands in
-      // for the "will sync" indicator the other mutations show on a row.
+      taskIdRef.current ??= newTaskId();
+      const result = await createTask(
+        {
+          title: title.trim(),
+          notes: notes.trim() || undefined,
+          // Recurring tasks stay single-assignee — rotation.pb.js advances
+          // one person at a time, so multi-assign and recurrence never
+          // combine (the "Repeats" toggle and the assignee tags already
+          // disable each other above). Falls back to whatever single
+          // assignee was picked before "Repeats" got turned on, same as
+          // rotation[0] falling back to the plain assignee pick before.
+          assignee: recurring ? [rotation[0] ?? assignee[0]].filter((id): id is string => !!id) : assignee,
+          due: due ? due.toISOString() : null,
+          all_day: date ? !time : undefined,
+          type: recurring ? 'chore' : 'task',
+          recurrence: recurrenceString,
+          series_id: recurring ? crypto.randomUUID() : null,
+          rotation: recurring && rotation.length > 0 ? rotation : null,
+          source: 'manual',
+        },
+        taskIdRef.current,
+      );
+      taskIdRef.current = null; // saved or queued: the next create is a new task
+      // M5: null means createTask queued it instead of throwing (offline).
+      // The task shows up straight away (useTasks lays queued creates over
+      // the list, with the SYNC badge); this confirms it will be added.
       if (result === null) notify('Will add once back online');
       navigate(-1);
     } catch (err) {

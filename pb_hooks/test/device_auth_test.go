@@ -56,25 +56,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// vandag-pb-schema.json is imported verbatim, except that the OTHER
-	// collections' API rules are nulled: the committed file is missing the
-	// `vandag_members.user` field that those rules reference (it was added by
-	// hand in the live admin UI), so PocketBase refuses to validate them.
-	// vandag_device_codes is imported exactly as committed.
-	var cols []map[string]any
-	if err := json.Unmarshal(schema, &cols); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cols {
-		if c["name"] == colName {
-			continue
-		}
-		for _, k := range []string{"listRule", "viewRule", "createRule", "updateRule", "deleteRule"} {
-			c[k] = nil
-		}
-	}
-	patched, _ := json.Marshal(cols)
-	if err := app.ImportCollectionsByMarshaledJSON(patched, false); err != nil {
+	// vandag-pb-schema.json is imported verbatim, rules included.
+	if err := app.ImportCollectionsByMarshaledJSON(schema, false); err != nil {
 		t.Fatalf("import schema: %v", err)
 	}
 

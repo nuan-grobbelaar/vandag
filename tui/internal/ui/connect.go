@@ -1,0 +1,473 @@
+package ui
+
+// The Connect screen's side of the root model (§5.1, §9): the sign-in that
+// starts the app when there is no usable token, and the sign-in that comes
+// back when a running session loses its token.
+//
+// The network calls live behind Connector (built in main), so tests drive the
+// whole flow with fakes. The device code and the token only ever travel inside
+// the messages below and the closures of Connector; nothing here prints them.
+//
+// Mid-session expiry (signOut): the Connect screen is pushed over the screen
+// the person was on, so what is under it survives.
+//
+//   - Same account signs back in: Connect pops, sync is unblocked, the queue
+//     is drained, the stream is restarted if it had stopped, and the person is
+//     where they were (Today unless they were in a task, Edit or quick add).
+//     Unsaved text in an open Edit or quick-add panel is KEPT: nothing was
+//     lost by the sign-out, so nothing is thrown away.
+//   - A different user signs in on the same server (or another server): the
+//     old account's state is not theirs. The model is rebuilt from the new
+//     account's own queue, cache and seen stores, on Today; an open Edit or
+//     quick-add panel is DISCARDED with the rest, and the status line says so.
+//     The old account's queue file is left on disk for when it signs in again.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	"github.com/charmbracelet/bubbles/spinner"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"vandag/tui/internal/domain"
+	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/ui/keymap"
+	"vandag/tui/internal/ui/screens"
+	"vandag/tui/internal/writequeue"
+)
+
+// Identity names an account: one user on one server. The offline queue, the
+// read cache and the seen stamp are all kept per Identity.
+type Identity struct{ Server, User string }
+
+// Session is everything a signed-in account needs, built by Connector.Finish
+// (and by main at start). Queue, Cache and Seen are nil when Finish was told
+// the account is the one already running: the model keeps its own.
+type Session struct {
+	Identity
+	Me       domain.MemberID
+	Load     Loader
+	Write    Writer
+	Queue    *writequeue.Queue
+	Cache    Cache
+	Seen     SeenStore
+	Realtime func() <-chan pbapi.Event
+	Refresh  func(ctx context.Context) error
+	TokenOK  func() bool
+	Renew    func(ctx context.Context) error
+	Notice   string // e.g. that the queue file was corrupt
+	// Stop ends the session's background work (its stream). May be nil.
+	Stop func()
+}
+
+// Connector is what the Connect screen needs from the outside. Every func is
+// injectable; main wires the real ones.
+type Connector struct {
+	// Server is the URL the field starts with; Notice is shown under it.
+	Server, Notice string
+	// Normalize checks the typed URL and returns the server's origin.
+	Normalize func(raw string) (string, error)
+	// Start asks base for a device code.
+	Start func(ctx context.Context, base string) (*pbapi.DeviceStart, error)
+	// Poll waits for the code to be approved and returns the new token.
+	Poll func(ctx context.Context, base string, s *pbapi.DeviceStart) (*pbapi.AuthResult, error)
+	// Open tries to open url in a browser; opened is false when it chose not to.
+	Open func(url string) (opened bool, err error)
+	// Finish saves the token, resolves who signed in and builds the session.
+	// cur is the account that is running now (zero at first start).
+	Finish func(ctx context.Context, base string, res *pbapi.AuthResult, cur Identity) (Session, error)
+	// Remember records base as the last server used.
+	Remember func(base string)
+	// Restore retries the stored sign-in of RestoreBase (refresh the token and
+	// resolve who it is), for a start that could not reach the server. nil, or
+	// another server typed, means a device code. It returns ErrSignedOut when
+	// there is no usable token (then a device code follows).
+	Restore     func(ctx context.Context, base string, cur Identity) (Session, error)
+	RestoreBase string
+}
+
+// ErrSignedOut is Restore's answer when the stored sign-in is gone or was
+// rejected: only a new device code helps.
+var ErrSignedOut = errors.New("signed out")
+
+// UserError is an error whose message was written for the person (it holds
+// no server text and no secret), so the Connect screen may show it as is. Err,
+// if any, is the cause: it is never shown.
+type UserError struct {
+	Msg string
+	Err error
+}
+
+func (e *UserError) Error() string { return e.Msg }
+func (e *UserError) Unwrap() error { return e.Err }
+
+// NoMemberError is Finish's answer when the login is not linked to a
+// household member (§5.1: the screen shows it and stops).
+type NoMemberError struct{ Email string }
+
+func (e *NoMemberError) Error() string {
+	return fmt.Sprintf("this login (%s) is not linked to a household member; ask an admin to link it", e.Email)
+}
+
+// WithSession returns c with the account-specific fields of s.
+func (c Config) WithSession(s Session) Config {
+	c.Me, c.Load, c.Write = s.Me, s.Load, s.Write
+	c.Queue, c.Cache, c.Seen = s.Queue, s.Cache, s.Seen
+	c.Realtime, c.Refresh, c.Notice, c.Stop = s.Realtime, s.Refresh, s.Notice, s.Stop
+	c.TokenOK, c.Renew = s.TokenOK, s.Renew
+	c.Account = s.Identity
+	return c
+}
+
+// Messages of a sign-in attempt. gen says which attempt: an answer for an
+// older one (cancelled, or replaced by a retry) is ignored.
+type (
+	connectStartedMsg struct {
+		gen    int64
+		base   string
+		start  *pbapi.DeviceStart
+		opened bool
+		err    error
+	}
+	connectPolledMsg struct {
+		gen  int64
+		base string
+		res  *pbapi.AuthResult
+		err  error
+	}
+	connectDoneMsg struct {
+		gen     int64
+		sess    Session
+		err     error
+		restore bool // the answer of Restore, not of a device sign-in
+	}
+	// connectTickMsg moves the countdown on.
+	connectTickMsg struct{ gen int64 }
+)
+
+func connectTick(gen int64) tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return connectTickMsg{gen} })
+}
+
+// hostOf is base without its scheme, for display.
+func hostOf(base string) string {
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return base
+}
+
+// connectErrText is the message for a failed attempt. It is built from the
+// kind of error, never from its text, except a UserError's, which was written
+// for this: server-supplied text (which could carry a token, a device code or
+// terminal escapes) never reaches the screen.
+func connectErrText(err error, host string) string {
+	var nm *NoMemberError
+	var ue *UserError
+	var ae *pbapi.APIError
+	switch {
+	case errors.Is(err, pbapi.ErrDenied):
+		return "Sign-in was denied in the browser."
+	case errors.Is(err, pbapi.ErrExpired):
+		return "The code expired before it was approved."
+	case errors.Is(err, pbapi.ErrInvalidGrant):
+		return "The server did not recognise the code (it may have been used already)."
+	case errors.As(err, &nm):
+		return domain.SanitizeText(nm.Error()) + "."
+	case pbapi.IsNetworkFailure(err):
+		return "Could not reach " + host + ". Check the connection and try again."
+	case errors.Is(err, pbapi.ErrUnauthorized):
+		return "The server rejected the sign-in."
+	case errors.As(err, &ue):
+		return "Sign-in failed: " + domain.SanitizeText(ue.Msg) + "."
+	case errors.As(err, &ae):
+		return fmt.Sprintf("Sign-in failed: the server answered with an error (HTTP %d).", ae.Status)
+	}
+	return fmt.Sprintf("Sign-in failed: unexpected error (%T).", err)
+}
+
+// cancelConnect stops whatever attempt is running; its answers are ignored.
+func (m Model) cancelConnect() Model {
+	if m.connCancel != nil {
+		m.connCancel()
+		m.connCancel = nil
+	}
+	m.connGen++
+	return m
+}
+
+// signOut is the sign-in having been refused mid-session (a drain's 401, a
+// refresh's 401, the stream's auth error): sync stops and the Connect screen
+// goes over whatever is open, with the number of queued changes that are kept.
+// Without a Connector (tests, --demo) it does nothing and the caller falls
+// back to the status-line hint.
+func (m Model) signOut() Model {
+	c := m.cfg.Connect
+	if c == nil || m.screen == ScreenConnect {
+		return m
+	}
+	m.syncBlocked = true
+	m = m.stopDrain()
+	notice := "signed out — sign in again"
+	switch n := m.queue.Len(); n {
+	case 0:
+	case 1:
+		notice += "; 1 queued change is kept"
+	default:
+		notice += fmt.Sprintf("; %d queued changes are kept", n)
+	}
+	m = m.cancelConnect().push(ScreenConnect, "")
+	server := m.account.Server
+	if server == "" {
+		server = c.Server
+	}
+	m.connect = screens.NewConnect(m.cfg.Theme, server, notice)
+	return m
+}
+
+// stopDrain tells a running drain to stop before its next entry. Its answer,
+// when it comes, is judged by onDrainDone (a different account's is dropped).
+func (m Model) stopDrain() Model {
+	if m.drainCancel != nil {
+		m.drainCancel()
+		m.drainCancel = nil
+	}
+	m.draining = false
+	return m
+}
+
+// updateConnect handles a key on the Connect screen.
+func (m Model) updateConnect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		return m.cancelConnect(), tea.Quit
+	}
+	var in screens.ConnectIntent
+	var cmd tea.Cmd
+	m.connect, cmd, in = m.connect.Update(msg)
+	c := m.cfg.Connect
+	switch {
+	case in.Submit:
+		base, err := c.Normalize(in.Server)
+		if err != nil {
+			m.connect = m.connect.BackToURL(domain.SanitizeText(err.Error()))
+			return m.sync(), nil
+		}
+		if c.Restore != nil && base == c.RestoreBase && !m.noStored {
+			return m.startRestore(base)
+		}
+		return m.startConnect(base)
+	case in.Retry:
+		if c.Restore != nil && m.connBase == c.RestoreBase && !m.noStored && m.restoring {
+			return m.startRestore(m.connBase)
+		}
+		return m.startConnect(m.connBase)
+	case in.Cancel:
+		m = m.cancelConnect()
+		m.connect = m.connect.BackToURL("")
+	}
+	return m.sync(), cmd
+}
+
+// startRestore retries the stored sign-in of base (see Connector.Restore).
+func (m Model) startRestore(base string) (tea.Model, tea.Cmd) {
+	m = m.cancelConnect()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.connCtx, m.connCancel, m.connBase, m.restoring = ctx, cancel, base, true
+	gen, c, cur := m.connGen, m.cfg.Connect, m.account
+	var tick tea.Cmd
+	m.connect, tick = m.connect.BeginStarting(hostOf(base))
+	restore := func() tea.Msg {
+		sess, err := c.Restore(ctx, base, cur)
+		return connectDoneMsg{gen: gen, sess: sess, err: err, restore: true}
+	}
+	return m.sync(), tea.Batch(restore, tick)
+}
+
+// startConnect asks base for a code (and, with the answer, opens the browser).
+func (m Model) startConnect(base string) (tea.Model, tea.Cmd) {
+	m = m.cancelConnect()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.connCtx, m.connCancel, m.connBase, m.restoring = ctx, cancel, base, false
+	gen := m.connGen
+	c := m.cfg.Connect
+	var tick tea.Cmd
+	m.connect, tick = m.connect.BeginStarting(hostOf(base))
+	start := func() tea.Msg {
+		s, err := c.Start(ctx, base)
+		if err != nil {
+			return connectStartedMsg{gen: gen, base: base, err: err}
+		}
+		opened := false
+		if c.Open != nil { // best effort: the URL is on screen either way
+			if ok, oerr := c.Open(s.VerificationURIComplete); oerr == nil && ok {
+				opened = true
+			}
+		}
+		return connectStartedMsg{gen: gen, base: base, start: s, opened: opened}
+	}
+	return m.sync(), tea.Batch(start, tick)
+}
+
+// onConnect handles the answers of a sign-in attempt.
+func (m Model) onConnect(msg tea.Msg) (tea.Model, tea.Cmd) {
+	c := m.cfg.Connect
+	if c == nil {
+		return m, nil
+	}
+	switch msg := msg.(type) {
+	case connectStartedMsg:
+		if msg.gen != m.connGen {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.connect = m.connect.Fail(connectErrText(msg.err, hostOf(msg.base)))
+			return m.sync(), nil
+		}
+		if c.Remember != nil {
+			c.Remember(msg.base) // the server answered with a code: it is the one to prefill next time
+		}
+		now := m.cfg.Now()
+		s := msg.start
+		m.connect = m.connect.SetNow(now).ShowCode(s.UserCode, s.VerificationURI, s.VerificationURIComplete,
+			msg.opened, now.Add(time.Duration(s.ExpiresIn)*time.Second))
+		ctx, gen, base := m.connCtx, msg.gen, msg.base
+		poll := func() tea.Msg {
+			res, err := c.Poll(ctx, base, s)
+			return connectPolledMsg{gen: gen, base: base, res: res, err: err}
+		}
+		return m.sync(), tea.Batch(poll, connectTick(gen))
+
+	case connectTickMsg:
+		if msg.gen != m.connGen || m.connect.Stage() != screens.StageWaiting {
+			return m, nil
+		}
+		m.connect = m.connect.SetNow(m.cfg.Now())
+		return m.sync(), connectTick(msg.gen)
+
+	case connectPolledMsg:
+		if msg.gen != m.connGen {
+			return m, nil
+		}
+		if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) { // only a cancel we did not see the key for
+				m = m.cancelConnect()
+				m.connect = m.connect.BackToURL("")
+				return m.sync(), nil
+			}
+			m.connect = m.connect.Fail(connectErrText(msg.err, hostOf(msg.base)))
+			return m.sync(), nil
+		}
+		m.connect = m.connect.Finishing()
+		ctx, gen, base, res, cur := m.connCtx, msg.gen, msg.base, msg.res, m.account
+		finish := func() tea.Msg {
+			sess, err := c.Finish(ctx, base, res, cur)
+			return connectDoneMsg{gen: gen, sess: sess, err: err}
+		}
+		return m.sync(), finish
+
+	case connectDoneMsg:
+		if msg.gen != m.connGen {
+			if msg.err == nil && msg.sess.Stop != nil {
+				msg.sess.Stop() // cancelled while it finished: nothing will use this session
+			}
+			return m, nil
+		}
+		if msg.err != nil {
+			if msg.restore && errors.Is(msg.err, ErrSignedOut) {
+				m.noStored = true // the stored sign-in is no good: a new code
+				return m.startConnect(m.connBase)
+			}
+			m.connect = m.connect.Fail(connectErrText(msg.err, hostOf(m.connBase)))
+			return m.sync(), nil
+		}
+		return m.adoptSession(msg.sess)
+	}
+	return m, nil
+}
+
+// adoptSession makes the freshly signed-in account the running one.
+func (m Model) adoptSession(s Session) (Model, tea.Cmd) {
+	same := m.account.User != "" && m.account == s.Identity
+	m = m.cancelConnect()
+	if !same {
+		return m.switchSession(s)
+	}
+	// The same account again: keep the model (its queue, its tasks, an open
+	// Edit or quick-add panel) and take the new token's closures.
+	m.cfg.Load, m.cfg.Write, m.cfg.Realtime, m.cfg.Refresh = s.Load, s.Write, s.Realtime, s.Refresh
+	m.cfg.TokenOK, m.cfg.Renew = s.TokenOK, s.Renew
+	if m.rtCh != nil { // the old stream is still up (it shares the client, so the new token): keep it
+		if s.Stop != nil {
+			s.Stop()
+		}
+	} else { // it stopped (auth error): a new one
+		if m.stop != nil {
+			m.stop()
+		}
+		m.stop, m.rtStarted = s.Stop, false
+	}
+	m.syncBlocked, m.rtAuth = false, false
+	if m.writeErr == authExpiredText || m.writeErr == realtimeAuthText {
+		m.writeErr = ""
+	}
+	m.connect = screens.Connect{}
+	if n := len(m.history); n > 0 && m.screen == ScreenConnect {
+		m = m.pop()
+	} else {
+		m.screen = ScreenToday
+	}
+	m, drain := m.startDrain()
+	m, rt := m.startRealtime()
+	return m.sync(), batch(m.loadCmd(), drain, rt)
+}
+
+// switchSession replaces the running account (or the empty start) by s: a new
+// model on s's own queue, cache and seen stores, on Today. Whatever was open
+// for the old account, an Edit or quick-add panel included, is dropped.
+func (m Model) switchSession(s Session) (Model, tea.Cmd) {
+	changed := m.account.User != ""
+	m = m.stopDrain() // no further entry of the old queue goes out
+	if m.rtEpoch != nil {
+		m.rtEpoch.Add(1) // a wait on the old stream, or its start, must not feed the new model
+	}
+	if m.stop != nil {
+		m.stop()
+	}
+	cfg := m.cfg.WithSession(s)
+	cfg.ConnectFirst = false
+	fresh := New(cfg)
+	fresh.width, fresh.height, fresh.now = m.width, m.height, m.now
+	fresh.help.Width = m.width
+	fresh.rtEpoch = m.rtEpoch // one counter across accounts, so an old epoch is never current again
+	fresh.loadGen = m.loadGen // keep counting: answers of loads the old account asked for are stale
+	fresh.minGen = m.loadGen.Load() + 1
+	if changed {
+		fresh.writeErr = "different user signed in — the old account's queue is kept on disk"
+	}
+	return fresh.sync(), fresh.loadCmd()
+}
+
+// connectKeys is the Connect footer's keymap.
+func (m Model) connectKeys() keymap.Map {
+	enter, esc := "continue", ""
+	switch m.connect.Stage() {
+	case screens.StageStarting, screens.StageWaiting, screens.StageFinishing:
+		enter, esc = "", "cancel"
+	case screens.StageFailed:
+		enter, esc = "new code", "back"
+	}
+	return m.keys.For(keymap.CtxConnect).WithConnect(enter, esc)
+}
+
+// spinnerTick feeds the spinner while the Connect screen is up.
+func (m Model) spinnerTick(msg spinner.TickMsg) (tea.Model, tea.Cmd) {
+	if m.screen != ScreenConnect {
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.connect, cmd, _ = m.connect.Update(msg)
+	return m, cmd
+}

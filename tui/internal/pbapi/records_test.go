@@ -337,3 +337,29 @@ func TestDecodeRecordWithCompletions(t *testing.T) {
 		t.Fatalf("task = %+v", tk)
 	}
 }
+
+func TestAPIErrorIDExists(t *testing.T) {
+	body := `{"status":400,"message":"Failed to create record.","data":{"id":{"code":"validation_not_unique","message":"The value must be unique."}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	_, err := c.CreateTask(context.Background(), map[string]any{"id": "abcdefghij01234", "title": "x"})
+	var ae *APIError
+	if !errors.As(err, &ae) || !ae.IDExists() {
+		t.Fatalf("err = %#v", err)
+	}
+	if (&APIError{Status: 400, Fields: map[string]FieldError{"title": {Code: "validation_required"}}}).IDExists() {
+		t.Fatal("a title error is not an id conflict")
+	}
+	if (&APIError{Status: 500, Fields: map[string]FieldError{"id": {Code: "validation_not_unique"}}}).IDExists() {
+		t.Fatal("only a 400")
+	}
+	var nilErr *APIError
+	if nilErr.IDExists() {
+		t.Fatal("nil")
+	}
+}

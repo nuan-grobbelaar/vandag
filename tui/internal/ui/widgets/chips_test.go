@@ -166,3 +166,78 @@ func TestChipsEmptyIsSafe(t *testing.T) {
 		t.Fatal("empty row should render nothing and select nothing")
 	}
 }
+
+func TestChipsOrderedNumbersInToggleOrder(t *testing.T) {
+	c := NewChips(ChipOrdered, "ALEX", "KIMBERLY", "OMA")
+	if len(c.Selected()) != 0 || strings.Contains(ansi.Strip(c.View(th, false)), "1") {
+		t.Fatalf("starts empty and unnumbered: %q", ansi.Strip(c.View(th, false)))
+	}
+	// toggle KIMBERLY, then ALEX: KIMBERLY is 1, ALEX is 2 (not their position in the row)
+	c = c.Move(1).Toggle().Move(-1).Toggle()
+	if got := ansi.Strip(c.View(th, false)); got != " 2 ALEX  1 KIMBERLY  OMA " {
+		t.Fatalf("view = %q", got)
+	}
+	if !reflect.DeepEqual(c.Order(), []int{1, 0}) || !reflect.DeepEqual(c.Selected(), []int{0, 1}) {
+		t.Fatalf("order=%v selected=%v", c.Order(), c.Selected())
+	}
+	if got := onChips(c.View(th, false)); !reflect.DeepEqual(got, []string{"2 ALEX", "1 KIMBERLY"}) {
+		t.Fatalf("on chips = %v", got)
+	}
+	// a third: OMA is 3
+	c = c.Move(2).Toggle()
+	if got := ansi.Strip(c.View(th, false)); got != " 2 ALEX  1 KIMBERLY  3 OMA " {
+		t.Fatalf("view = %q", got)
+	}
+	// untoggle KIMBERLY (1): ALEX becomes 1 and OMA becomes 2
+	c = c.Move(-1).Toggle()
+	if got := ansi.Strip(c.View(th, false)); got != " 1 ALEX  KIMBERLY  2 OMA " {
+		t.Fatalf("after untoggle: %q", got)
+	}
+	if !reflect.DeepEqual(c.Order(), []int{0, 2}) {
+		t.Fatalf("order = %v", c.Order())
+	}
+	// toggling the first one back on puts it last
+	c = c.Move(-1).Toggle() // cursor was on KIMBERLY(1); -1 = ALEX: off
+	if got := ansi.Strip(c.View(th, false)); got != " ALEX  KIMBERLY  1 OMA " {
+		t.Fatalf("%q", got)
+	}
+	c = c.Toggle()
+	if got := ansi.Strip(c.View(th, false)); got != " 2 ALEX  KIMBERLY  1 OMA " {
+		t.Fatalf("%q", got)
+	}
+	// space through Update, and the label helper
+	c2, ok := NewChips(ChipOrdered, "A", "B").Update(tea.KeyMsg{Type: tea.KeySpace})
+	if !ok || !reflect.DeepEqual(c2.Order(), []int{0}) || c2.Label(0) != "1 A" || c2.Label(1) != "B" {
+		t.Fatalf("update: %v %q", c2.Order(), c2.Label(0))
+	}
+	// the plain multi row never numbers
+	m := NewChips(ChipMulti, "A", "B").Toggle()
+	if m.Label(0) != "A" {
+		t.Fatalf("multi label = %q", m.Label(0))
+	}
+}
+
+func TestChipsHiddenAreSkippedAndNotDrawn(t *testing.T) {
+	c := NewChips(ChipSingle, "NONE", "TODAY", "TOMORROW").SetCursor(1).WithHidden(0, true)
+	if got := ansi.Strip(c.View(th, false)); got != " TODAY  TOMORROW " {
+		t.Fatalf("view = %q", got)
+	}
+	if c = c.Move(-1); c.Cursor() != 2 { // would land on NONE: skips it, wraps to the last
+		t.Fatalf("cursor = %d", c.Cursor())
+	}
+	if c = c.Move(1); c.Cursor() != 1 {
+		t.Fatalf("cursor = %d", c.Cursor())
+	}
+	c = c.WithHidden(0, false)
+	if got := ansi.Strip(c.View(th, false)); got != " NONE  TODAY  TOMORROW " {
+		t.Fatalf("shown again: %q", got)
+	}
+	// everything hidden but the cursor chip: Move stays put and does not loop
+	all := NewChips(ChipSingle, "A", "B").WithHidden(1, true)
+	if all.Move(1).Cursor() != 0 {
+		t.Fatal("a lone visible chip stays")
+	}
+	if got := len(c.Items(th, true)); got != 3 {
+		t.Fatalf("items = %d", got)
+	}
+}

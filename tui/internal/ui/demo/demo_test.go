@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/ui"
 )
 
@@ -188,5 +189,340 @@ func TestDemoQuickAddSurvivesAReload(t *testing.T) {
 	again := boot()
 	if v := ansi.Strip(again.View()); strings.Count(v, "Buy milk") != 1 {
 		t.Fatalf("task lost after reload:\n%s", v)
+	}
+}
+
+func TestStoreDeleteTaskPersistsAcrossReloads(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	before, _ := s.Load(context.Background())
+	if err := s.DeleteTask(context.Background(), "a1"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Load(context.Background())
+	if len(after.Tasks) != len(before.Tasks)-1 || find(after.Tasks, "a1").ID != "" {
+		t.Fatalf("a1 still there: %d -> %d", len(before.Tasks), len(after.Tasks))
+	}
+	if find(before.Tasks, "a1").ID == "" {
+		t.Fatal("an earlier snapshot lost its task")
+	}
+	if _, err := s.GetTask(context.Background(), "a1"); err == nil {
+		t.Error("GetTask finds a deleted task")
+	}
+	if err := s.DeleteTask(context.Background(), "a1"); err == nil {
+		t.Error("deleting twice should error")
+	}
+	if err := s.DeleteTask(context.Background(), "nope"); err == nil {
+		t.Error("unknown id should error")
+	}
+	// the other tasks are untouched and in order
+	for i, tk := range after.Tasks {
+		if want := before.Tasks[i]; i < 3 && tk.ID != want.ID {
+			t.Errorf("order changed at %d: %s != %s", i, tk.ID, want.ID)
+		}
+	}
+	// a new task after a delete still gets a fresh id
+	p, _ := domain.QuickAddPayload(domain.QuickAddInput{Title: "x"}, tz, now)
+	if a, err := s.CreateTask(context.Background(), p); err != nil || a.ID == "" {
+		t.Fatalf("%v %v", a, err)
+	}
+}
+
+// The whole loop through the UI on the demo store: open a task, edit it, then
+// delete another; a fresh model on the same store shows both changes.
+func TestDemoEditAndDeleteSurviveAReload(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	boot := func() tea.Model {
+		m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now }})
+		var cur tea.Model = m
+		cur, _ = cur.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		batch := m.Init()().(tea.BatchMsg)
+		cur, _ = cur.Update(batch[0]())
+		return cur
+	}
+	send := func(cur tea.Model, msgs ...tea.KeyMsg) tea.Model {
+		for _, k := range msgs {
+			var cmd tea.Cmd
+			cur, cmd = cur.Update(k)
+			if cmd != nil {
+				if msg := cmd(); msg != nil {
+					cur, _ = cur.Update(msg)
+				}
+			}
+		}
+		return cur
+	}
+	r := func(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
+	cur := boot()
+	// first list row (Standup 09:30): open, edit the title
+	cur = send(cur, r("j"), tea.KeyMsg{Type: tea.KeyEnter})
+	if v := ansi.Strip(cur.View()); !strings.Contains(v, "TASK") {
+		t.Fatalf("not on the task screen:\n%s", v)
+	}
+	cur = send(cur, r("e"), r("!"), tea.KeyMsg{Type: tea.KeyEnter})
+	// then the next row: open it and delete it
+	_ = send(cur, tea.KeyMsg{Type: tea.KeyEsc}, r("j"), tea.KeyMsg{Type: tea.KeyEnter}, r("d"), r("y"))
+	d, _ := s.Load(context.Background())
+	var titles []string
+	for _, tk := range d.Tasks {
+		titles = append(titles, tk.Title)
+	}
+	joined := strings.Join(titles, "|")
+	if !strings.Contains(joined, "!") {
+		t.Fatalf("the edit was not stored: %s", joined)
+	}
+	if len(d.Tasks) != len(Data(now).Tasks)-1 {
+		t.Fatalf("the delete was not stored: %d tasks", len(d.Tasks))
+	}
+	again := ansi.Strip(boot().View())
+	if strings.Count(again, "!") < 1 {
+		t.Errorf("edited title lost after reload:\n%s", again)
+	}
+}
+
+// --demo shows the ● 2 NEW badge (two tasks Kimberly added a few hours ago,
+// one for Alex and one in the inbox), Updates lists them, and claiming from
+// there works; esc marks them seen, in memory.
+func TestDemoShowsTheNewBadgeAndUpdates(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now }})
+	var cur tea.Model = m
+	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	cur, _ = cur.Update(m.Init()().(tea.BatchMsg)[0]())
+	press := func(k string) {
+		var cmd tea.Cmd
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		switch k {
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+		cur, cmd = cur.Update(msg)
+		if cmd != nil {
+			cur, _ = cur.Update(cmd())
+		}
+	}
+	v := ansi.Strip(cur.View())
+	if first := strings.Split(v, "\n")[0]; !strings.Contains(first, "● 2 NEW u") {
+		t.Fatalf("no badge in the demo:\n%s", v)
+	}
+	press("u")
+	v = ansi.Strip(cur.View())
+	for _, want := range []string{"UPDATES", "Book car service", "for you · by Kimberly", "Replace smoke alarm battery", "inbox · by Kimberly", "2h ago", "5h ago"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("Updates lacks %q:\n%s", want, v)
+		}
+	}
+	press("j")
+	press("c")
+	if v = ansi.Strip(cur.View()); !strings.Contains(v, "for you · by Kimberly") || strings.Contains(v, "inbox · by Kimberly") {
+		t.Errorf("claim from Updates:\n%s", v)
+	}
+	press("esc")
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; strings.Contains(first, "NEW") {
+		t.Errorf("badge after esc: %q", first)
+	}
+}
+
+// CreateTask keeps the recurrence fields, and (like recurrence.pb.js) doing a
+// recurring task makes its next occurrence, rotated to the next member.
+func TestStoreKeepsRecurrenceAndSpawnsTheNextOnDone(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	d0, _ := s.Load(context.Background())
+	other := ""
+	for _, m := range d0.Members {
+		if m.ID != Me {
+			other = m.ID
+		}
+	}
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", Clock: "20:00", SeriesID: "sid",
+		Repeat: &domain.Repeat{Freq: domain.FreqWeekly, ByDay: []string{"SU"}}, Rotation: []domain.MemberID{Me, other},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.CreateTask(context.Background(), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Recurrence == "" || saved.SeriesID != "sid" || !reflect.DeepEqual(saved.Rotation, []domain.MemberID{Me, other}) || saved.Type != domain.TypeChore {
+		t.Fatalf("saved = %+v", saved)
+	}
+	d1, _ := s.Load(context.Background())
+	if got := find(d1.Tasks, saved.ID); got.Recurrence != saved.Recurrence || !reflect.DeepEqual(got.Rotation, saved.Rotation) {
+		t.Fatalf("a reload lost the recurrence: %+v", got)
+	}
+	n := len(d1.Tasks)
+	if _, err := s.UpdateTask(context.Background(), saved.ID, domain.ToggleDonePatch(true, now)); err != nil {
+		t.Fatal(err)
+	}
+	d2, _ := s.Load(context.Background())
+	if len(d2.Tasks) != n+1 {
+		t.Fatalf("done should add the next occurrence: %d -> %d", n, len(d2.Tasks))
+	}
+	next := d2.Tasks[len(d2.Tasks)-1]
+	if next.Title != "Bins out" || next.Status != domain.StatusOpen || next.SeriesID != "sid" || next.Recurrence != saved.Recurrence ||
+		!reflect.DeepEqual(next.Assignee, []domain.MemberID{other}) || next.DoneAt != "" {
+		t.Fatalf("next = %+v", next)
+	}
+	// 20:00 CEST on Sun 29 Mar (TZOFFSET=120, made after the change) -> 20:00 CEST on 5 Apr
+	if next.Due != "2026-04-05 18:00:00.000Z" {
+		t.Fatalf("next due = %q", next.Due)
+	}
+	// undoing then redoing: undone -> open never spawns; the second done does
+	if _, err := s.UpdateTask(context.Background(), saved.ID, domain.ToggleDonePatch(false, now)); err != nil {
+		t.Fatal(err)
+	}
+	d3, _ := s.Load(context.Background())
+	if len(d3.Tasks) != n+1 {
+		t.Fatalf("undo must not spawn: %d", len(d3.Tasks))
+	}
+}
+
+// done -> undo -> done must not spawn a second occurrence: the hook
+// (recurrence.pb.js) skips a spawn when the series already has a task at the
+// next due, and the demo mirrors that.
+func TestStoreDoneUndoDoneDoesNotDuplicate(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", SeriesID: "sid", Repeat: &domain.Repeat{Freq: domain.FreqDaily},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.CreateTask(context.Background(), payload)
+	ctx := context.Background()
+	for _, done := range []bool{true, false, true} {
+		if _, err := s.UpdateTask(ctx, saved.ID, domain.ToggleDonePatch(done, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := s.Load(ctx)
+	var dues []string
+	for _, tk := range d.Tasks {
+		if tk.SeriesID == "sid" && tk.ID != saved.ID {
+			dues = append(dues, tk.Due)
+		}
+	}
+	if len(dues) != 1 {
+		t.Fatalf("expected exactly one spawned occurrence, got %v", dues)
+	}
+}
+
+// The demo's stand-in stream: Kimberly adds a task for Alex after the delay,
+// the store keeps it, and the badge lights up live; cancelling stops it.
+func TestEventsKimberlyAddsATaskLive(t *testing.T) {
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := ui.New(ui.Config{Me: Me, Load: s.Load, Write: s, Now: func() time.Time { return now },
+		Realtime: func() <-chan pbapi.Event { return s.Events(ctx, 10*time.Millisecond) }})
+	var cur tea.Model = m
+	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	cur, start := cur.Update(m.Init()().(tea.BatchMsg)[0]())
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; !strings.Contains(first, "● 2 NEW") {
+		t.Fatalf("start: %q", first)
+	}
+	// The stream starts after the load; Kimberly's task arrives through it.
+	cur, wait := cur.Update(start())
+	cur, _ = cur.Update(wait())
+	if first := strings.Split(ansi.Strip(cur.View()), "\n")[0]; !strings.Contains(first, "● 3 NEW") {
+		t.Fatalf("badge did not light live: %q", first)
+	}
+
+	ch := s.Events(ctx, 10*time.Millisecond)
+	ev, ok := <-ch
+	if !ok || ev.Kind != pbapi.EventRecord || ev.Collection != pbapi.CollectionTasks || ev.Action != "create" {
+		t.Fatalf("event = %+v ok=%v", ev, ok)
+	}
+	if _, ok := <-ch; ok {
+		t.Fatal("the demo sends one event and closes")
+	}
+	d, _ := s.Load(ctx)
+	if find(d.Tasks, "demo0001").Title != "Pick up dry cleaning" {
+		t.Fatal("the store must keep the task for later reloads")
+	}
+
+	// Cancelled before the delay: nothing is sent and the channel closes.
+	cctx, ccancel := context.WithCancel(context.Background())
+	ch = s.Events(cctx, time.Hour)
+	ccancel()
+	if _, ok := <-ch; ok {
+		t.Fatal("event after cancel")
+	}
+}
+
+func demoSeries(t *testing.T) (*Store, domain.Task, time.Time) {
+	t.Helper()
+	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
+	s := NewStore(func() time.Time { return now })
+	payload, err := domain.QuickAddPayload(domain.QuickAddInput{
+		Title: "Bins out", When: domain.WhenDate, Date: "2026-03-29", SeriesID: "sid", Repeat: &domain.Repeat{Freq: domain.FreqDaily},
+	}, tz, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.CreateTask(context.Background(), payload)
+	return s, saved, now
+}
+
+func seriesTasks(s *Store, skip string) []domain.Task {
+	d, _ := s.Load(context.Background())
+	var out []domain.Task
+	for _, tk := range d.Tasks {
+		if tk.SeriesID == "sid" && tk.ID != skip {
+			out = append(out, tk)
+		}
+	}
+	return out
+}
+
+func TestStoreMovedNextDoesNotDuplicate(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	b := seriesTasks(s, a.ID)[0]
+	moved := b.Due
+	if bt, ok := domain.ParsePBTime(b.Due); ok {
+		moved = pb(bt.Add(48 * time.Hour))
+	}
+	if _, err := s.UpdateTask(ctx, b.ID, map[string]any{"due": moved}); err != nil {
+		t.Fatal(err)
+	}
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(false, now))
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	if got := seriesTasks(s, a.ID); len(got) != 1 {
+		t.Fatalf("want 1 next occurrence, got %d", len(got))
+	}
+}
+
+func TestStoreDeletedNextRespawnsOnce(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	if err := s.DeleteTask(ctx, seriesTasks(s, a.ID)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []bool{false, true, false, true} {
+		s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(done, now))
+	}
+	if got := seriesTasks(s, a.ID); len(got) != 1 {
+		t.Fatalf("want exactly 1 respawn, got %d", len(got))
+	}
+}
+
+func TestStoreNormalChainStillSpawns(t *testing.T) {
+	s, a, now := demoSeries(t)
+	ctx := context.Background()
+	s.UpdateTask(ctx, a.ID, domain.ToggleDonePatch(true, now))
+	b := seriesTasks(s, a.ID)[0]
+	s.UpdateTask(ctx, b.ID, domain.ToggleDonePatch(true, now))
+	if got := seriesTasks(s, a.ID); len(got) != 2 {
+		t.Fatalf("want B and C, got %d", len(got))
 	}
 }

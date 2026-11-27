@@ -2,6 +2,7 @@ package widgets
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -36,9 +37,13 @@ import (
 //     turning it on turns the others off, turning any other on turns it
 //     off, and when nothing else is on it is on again. That is the `for`
 //     row's INBOX ("no members" = inbox).
-//   - ChipOrdered (step 7, `rotate`): like ChipMulti, but the on chips are
-//     numbered in the order they were toggled. The state already records
-//     that order (sel), so only Selected and the label need a case.
+//   - ChipOrdered (`rotate`): like ChipMulti, but the on chips are shown
+//     numbered in the order they were toggled ("1 ALEX  2 KIMBERLY").
+//     Turning one off renumbers the rest. The state already records that
+//     order (sel), so only the label needed a case; Order() returns it.
+//
+// A chip can also be hidden (WithHidden): it is not drawn and ←/→ skip it
+// (the `when` row has no NONE chip while repeating).
 //
 // Chips is a value type: every method returns the updated copy.
 type Chips struct {
@@ -47,6 +52,7 @@ type Chips struct {
 	cur       int
 	sel       []int // indices that are on, in the order they were turned on
 	exclusive int   // index of the exclusive option, or -1
+	hidden    map[int]bool
 }
 
 // ChipMode selects how a Chips row behaves.
@@ -55,6 +61,7 @@ type ChipMode int
 const (
 	ChipSingle ChipMode = iota
 	ChipMulti
+	ChipOrdered
 )
 
 // NewChips builds a row. In single mode the first option starts on.
@@ -110,7 +117,33 @@ func (c Chips) Move(delta int) Chips {
 	if n == 0 {
 		return c
 	}
-	return c.SetCursor(((c.cur+delta)%n + n) % n)
+	next := c.cur
+	for range c.opts { // at most one lap, so all-hidden cannot loop
+		next = ((next+delta)%n + n) % n
+		if !c.hidden[next] {
+			return c.SetCursor(next)
+		}
+	}
+	return c
+}
+
+// WithHidden hides (or shows) option i. A hidden chip is not drawn and the
+// cursor skips it; its state is kept.
+func (c Chips) WithHidden(i int, hidden bool) Chips {
+	if i < 0 || i >= len(c.opts) {
+		return c
+	}
+	next := make(map[int]bool, len(c.hidden)+1)
+	for k, v := range c.hidden {
+		next[k] = v
+	}
+	if hidden {
+		next[i] = true
+	} else {
+		delete(next, i)
+	}
+	c.hidden = next
+	return c
 }
 
 // Toggle flips the chip under the cursor in multi mode (and honours the
@@ -233,12 +266,26 @@ func (c Chips) Update(msg tea.KeyMsg) (Chips, bool) {
 	return c, false
 }
 
-// View renders the chips, on ones as ChipOn and the rest as ChipOff. With
-// focused set, the chip under the cursor is underlined so you can see where
-// ←/→ and space act (in single mode that is the chosen chip itself).
-func (c Chips) View(th *style.Theme, focused bool) string {
-	var b strings.Builder
-	for i, o := range c.opts {
+// Label is chip i's text as drawn: in ordered mode an on chip carries its
+// 1-based position in the toggle order.
+func (c Chips) Label(i int) string {
+	if c.mode == ChipOrdered {
+		for pos, s := range c.sel {
+			if s == i {
+				return strconv.Itoa(pos+1) + " " + c.opts[i]
+			}
+		}
+	}
+	return c.opts[i]
+}
+
+// Items renders each visible chip on its own, so a caller can wrap them.
+func (c Chips) Items(th *style.Theme, focused bool) []string {
+	var out []string
+	for i := range c.opts {
+		if c.hidden[i] {
+			continue
+		}
 		st := th.ChipOff
 		if c.On(i) {
 			st = th.ChipOn
@@ -246,9 +293,16 @@ func (c Chips) View(th *style.Theme, focused bool) string {
 		if focused && i == c.cur {
 			st = st.Underline(true)
 		}
-		b.WriteString(st.Render(o))
+		out = append(out, st.Render(c.Label(i)))
 	}
-	return b.String()
+	return out
+}
+
+// View renders the chips, on ones as ChipOn and the rest as ChipOff. With
+// focused set, the chip under the cursor is underlined so you can see where
+// ←/→ and space act (in single mode that is the chosen chip itself).
+func (c Chips) View(th *style.Theme, focused bool) string {
+	return strings.Join(c.Items(th, focused), "")
 }
 
 // Width is the rendered width of View.

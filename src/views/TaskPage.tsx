@@ -1,14 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ClientResponseError } from 'pocketbase';
-import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
+import { fromZonedTime } from 'date-fns-tz';
 import Markdown from 'markdown-to-jsx';
 import { useAuth } from '../auth/AuthContext';
 import { useMembers } from '../data/useMembers';
 import { useTasks } from '../data/useTasks';
 import { updateTask, deleteTask, toggleTaskDoneFor } from '../data/mutations';
 import { useToast } from '../data/ToastContext';
-import { formatTaskDueDateTime, daysOverdue, isTaskDoneFor } from '../data/dayBucketing';
+import { usePendingTaskOps } from '../data/WriteQueueContext';
+import { discardRecord } from '../data/drain';
+import { formatTaskDueDateTime, daysOverdueFor, isTaskDoneFor, taskDateParts } from '../data/dayBucketing';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
 function describeError(err: ClientResponseError): string {
@@ -31,6 +33,7 @@ export function TaskPage() {
   const { members } = useMembers();
   const { tasks, loading } = useTasks();
   const { attempt, notify } = useToast();
+  const stuck = usePendingTaskOps().stuck.has(taskId ?? '');
 
   const task = tasks.find((t) => t.id === taskId);
   const tz = householdTimezone ?? 'UTC';
@@ -70,8 +73,9 @@ export function TaskPage() {
     setTitle(task.title);
     setNotes(task.notes ?? '');
     setAssignee(task.assignee);
-    setDate(task.due ? formatInTimeZone(new Date(task.due), tz, 'yyyy-MM-dd') : '');
-    setTime(task.due && !task.all_day ? formatInTimeZone(new Date(task.due), tz, 'HH:mm') : '');
+    const parts = taskDateParts(task, tz);
+    setDate(parts.date);
+    setTime(parts.time);
     setNotesPreview(false);
     setError(null);
   }
@@ -97,13 +101,17 @@ export function TaskPage() {
     setSubmitting(true);
     setError(null);
     try {
+      // Send due/all_day only when the date, time or all-day flag changed, so a
+      // title-only edit never rewrites the stored due (e.g. an all-day task
+      // stored at UTC midnight must not shift a day in a zone behind UTC).
+      const orig = taskDateParts(task, tz);
+      const dueChanged = date !== orig.date || time !== orig.time;
       const result = await updateTask(task.id, {
         title: title.trim(),
         notes: notes.trim() || undefined,
         assignee,
-        due: due ? due.toISOString() : null,
-        all_day: date ? !time : undefined,
-      });
+        ...(dueChanged ? { due: due ? due.toISOString() : null, all_day: date ? !time : undefined } : {}),
+      }, task.title);
       if (result === null) notify('Will save once back online');
       setMode('view');
     } catch (err) {
@@ -118,7 +126,7 @@ export function TaskPage() {
     setDeleting(true);
     setError(null);
     try {
-      const deletedNow = await deleteTask(task.id);
+      const deletedNow = await deleteTask(task.id, task.title);
       if (!deletedNow) notify('Will delete once back online');
       navigate(-1);
     } catch (err) {
@@ -142,11 +150,23 @@ export function TaskPage() {
         ? task.assignee.map((id) => members.find((m) => m.id === id)?.name ?? '?').join(', ')
         : 'Inbox (unassigned)';
     const dueText = task.due ? formatTaskDueDateTime(task, tz) : 'No date';
-    const lateDays = !done && task.due ? daysOverdue(task.due, tz) : 0;
+    const lateDays = !done ? daysOverdueFor(task, tz) : 0;
     const showBreakdown = isMultiAssign && !!me && me.id === task.created_by;
 
     return (
       <div className="flex flex-col gap-4 p-[18px]">
+        {stuck && (
+          <p className="flex items-center justify-between gap-2 border-2 border-ink bg-paper px-3 py-2 text-[12px] font-bold text-danger">
+            <span>Changes not synced — server keeps refusing.</span>
+            <button
+              type="button"
+              onClick={() => void discardRecord(task.id)}
+              className="border-2 border-ink bg-ink px-2 py-1 text-[11px] font-extrabold uppercase text-accent"
+            >
+              Discard
+            </button>
+          </p>
+        )}
         {task.recurrence && (
           <p className="border-2 border-ink bg-paper px-3 py-2 text-[11px] font-extrabold uppercase tracking-wide text-ink/50">
             Part of a recurring series

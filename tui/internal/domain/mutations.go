@@ -189,3 +189,7 @@ func hasCompletion(cs []Completion, member MemberID) bool {
 func isoUTC(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z")
 }
+
+// ISOUTC is isoUTC for other packages: the instant as JS toISOString() would
+// print it (the form TaskPage.tsx sends for due).
+func ISOUTC(t time.Time) string { return isoUTC(t) }

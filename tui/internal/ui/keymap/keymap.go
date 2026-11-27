@@ -20,6 +20,14 @@ const (
 	CtxTomorrow                // cursor inside the TOMORROW drawer
 	CtxInbox                   // the INBOX tab
 	CtxQuickAdd                // the quick-add panel is open (§5.7): it owns every key
+	CtxTask                    // the Task screen (§5.6)
+	CtxConfirm                 // the Task screen asking "delete?": only y / n / esc
+	CtxEdit                    // the Edit screen (§5.6): like quick add, it owns every key
+	CtxAll                     // the All tasks mode of a member's tab (§5.3)
+	CtxFilter                  // typing in All tasks' `/` filter: it owns every key
+	CtxUpdates                 // the Updates screen (§5.5)
+	CtxHelp                    // the Help screen (§5.8)
+	CtxConnect                 // the Connect screen (§5.1): it owns every key but ctrl+c
 )
 
 // Map holds the bindings. Use For to get the set for one context: bindings
@@ -37,6 +45,13 @@ type Map struct {
 	Tomorrow key.Binding // t: focus the TOMORROW drawer (again: back)
 	Back     key.Binding // esc: leave a drawer
 	Add      key.Binding // a: open the quick-add panel
+	Open     key.Binding // enter: open the task under the cursor
+	Edit     key.Binding // e: edit the task (from a row, or from the Task screen)
+	All      key.Binding // A: toggle between Today and All tasks
+	Updates  key.Binding // u: open the Updates screen
+	Filter   key.Binding // /: filter All tasks by title
+	Delete   key.Binding // d: ask to delete (Task screen)
+	Yes, No  key.Binding // y / n,esc: answer "delete?" (CtxConfirm)
 
 	// Quick-add panel (CtxQuickAdd only). Whatever is not listed here is
 	// typed into the focused text field.
@@ -47,9 +62,27 @@ type Map struct {
 	QACancel             key.Binding // esc
 	QADayUp, QADayDown   key.Binding // +/-: shift the date chip by a day
 	QAWeekUp, QAWeekDown key.Binding // ]/[: ... by a week
+	QARepeat             key.Binding // ctrl+r: turn repeating on/off (quick add only, not Edit)
+
+	// Edit screen (CtxEdit only; it also uses the QA* bindings above).
+	EditNotes key.Binding // ctrl+e: edit the notes in $EDITOR
+
+	// Typing in the All tasks filter (CtxFilter only). Whatever is not
+	// listed here is typed into the filter.
+	FilterKeep, FilterClear key.Binding // enter keeps the filter, esc clears it
+	FilterOff               key.Binding // esc: clear an applied filter (see WithFilterOff)
+
+	// Updates screen.
+	MarkSeenBack key.Binding // esc: back, and mark everything seen
+	HelpScroll   key.Binding // j/k: scroll the Help screen when it is taller than the terminal
+	HelpEsc      key.Binding // esc: close the Help screen
+
+	// Connect screen (CtxConnect only). Whatever is not listed is typed into
+	// the server field.
+	ConnEnter, ConnBack, ConnQuit key.Binding
 
 	// help-only combined entries (j/k shown as one item in the footer).
-	moveHelp, topBotHelp, drawersHelp, qaChangeHelp key.Binding
+	moveHelp, topBotHelp, drawersHelp, qaChangeHelp, scrollHelp, openFooter key.Binding
 
 	ctx Context
 }
@@ -82,6 +115,26 @@ func Default(tabs int) Map {
 		Tomorrow:     key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "tomorrow drawer")),
 		Back:         key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
 		Add:          key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "add")),
+		Open:         key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
+		Edit:         key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit")),
+		All:          key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "all tasks")),
+		Updates:      key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "updates")),
+		Filter:       key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
+		FilterKeep:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "keep")),
+		FilterClear:  key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear")),
+		FilterOff:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear filter")),
+		MarkSeenBack: key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back + mark seen")),
+		HelpScroll:   key.NewBinding(key.WithKeys("j", "k", "up", "down"), key.WithHelp("j/k", "scroll")),
+		HelpEsc:      key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
+		openFooter:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
+		ConnEnter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "continue")),
+		ConnBack:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+		ConnQuit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
+		Delete:       key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
+		Yes:          key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "delete")),
+		No:           key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n", "cancel")),
+		EditNotes:    key.NewBinding(key.WithKeys("ctrl+e"), key.WithHelp("ctrl+e", "notes in $EDITOR")),
+		scrollHelp:   key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "scroll notes")),
 		QANext:       key.NewBinding(key.WithKeys("tab", "down"), key.WithHelp("tab", "next field")),
 		QAPrev:       key.NewBinding(key.WithKeys("shift+tab", "up"), key.WithHelp("shift+tab", "previous field")),
 		QALeft:       key.NewBinding(key.WithKeys("left")),
@@ -93,6 +146,7 @@ func Default(tabs int) Map {
 		QADayDown:    key.NewBinding(key.WithKeys("-", "_"), key.WithHelp("-", "previous day")),
 		QAWeekUp:     key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "next week")),
 		QAWeekDown:   key.NewBinding(key.WithKeys("["), key.WithHelp("[", "previous week")),
+		QARepeat:     key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "repeat")),
 		qaChangeHelp: key.NewBinding(key.WithKeys("left", "right"), key.WithHelp("←/→", "change")),
 		moveHelp:     key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "move")),
 		topBotHelp:   key.NewBinding(key.WithKeys("g", "G"), key.WithHelp("g/G", "top/bottom")),
@@ -103,21 +157,74 @@ func Default(tabs int) Map {
 // For returns the map with only the bindings that apply in ctx enabled.
 func (m Map) For(ctx Context) Map {
 	m.ctx = ctx
-	qa := ctx == CtxQuickAdd
-	for _, b := range []*key.Binding{&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave,
-		&m.QACancel, &m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.qaChangeHelp} {
-		b.SetEnabled(qa)
+	all := []*key.Binding{&m.Up, &m.Down, &m.Top, &m.Bot, &m.Person, &m.Help, &m.Quit, &m.Toggle,
+		&m.Claim, &m.Watching, &m.Tomorrow, &m.Back, &m.Add, &m.Open, &m.Edit, &m.Delete, &m.Yes, &m.No,
+		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
+		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
+		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
+		&m.ConnEnter, &m.ConnBack, &m.ConnQuit,
+		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
+	for _, b := range all {
+		b.SetEnabled(false)
 	}
-	if qa { // the panel owns every key: nothing else applies, and q is just a letter
-		for _, b := range []*key.Binding{&m.Up, &m.Down, &m.Top, &m.Bot, &m.Person, &m.Help, &m.Quit, &m.Toggle,
-			&m.Claim, &m.Watching, &m.Tomorrow, &m.Back, &m.Add, &m.moveHelp, &m.topBotHelp, &m.drawersHelp} {
-			b.SetEnabled(false)
+	on := func(bs ...*key.Binding) {
+		for _, b := range bs {
+			b.SetEnabled(true)
 		}
+	}
+	panel := []*key.Binding{&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave,
+		&m.QACancel, &m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.qaChangeHelp}
+	switch ctx {
+	case CtxQuickAdd: // the panel owns every key: nothing else applies, and q is just a letter
+		on(panel...)
+		on(&m.QARepeat)
+		return m
+	case CtxEdit: // same: the screen owns every key
+		on(panel...)
+		on(&m.EditNotes)
+		m.QASave.SetHelp("enter", "save")
+		return m
+	case CtxTask:
+		on(&m.Toggle, &m.Edit, &m.Delete, &m.scrollHelp, &m.Back, &m.Up, &m.Down, &m.Top, &m.Bot)
+		m.Claim.SetEnabled(false) // the root turns it on for an inbox task
+		return m
+	case CtxConfirm:
+		on(&m.Yes, &m.No)
+		return m
+	case CtxConnect:
+		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit)
+		return m
+	case CtxFilter: // typing: enter keeps, esc clears, arrows still move; everything else is text
+		on(&m.FilterKeep, &m.FilterClear)
+		m.Up = key.NewBinding(key.WithKeys("up"))
+		m.Down = key.NewBinding(key.WithKeys("down"))
+		return m
+	case CtxUpdates:
+		on(&m.Up, &m.Down, &m.Open, &m.moveHelp, &m.openFooter, &m.Claim, &m.MarkSeenBack)
+		m.Back = m.MarkSeenBack
+		return m
+	case CtxHelp:
+		on(&m.Help, &m.HelpEsc, &m.HelpScroll)
+		m.Help.SetHelp("?", "close")
+		m.Up = key.NewBinding(key.WithKeys("k", "up"))
+		m.Down = key.NewBinding(key.WithKeys("j", "down"))
+		m.Top = key.NewBinding(key.WithKeys("g", "home"))
+		m.Bot = key.NewBinding(key.WithKeys("G", "end"))
+		m.HelpScroll.SetEnabled(false) // the root turns it on when the text is taller than the screen
 		return m
 	}
-	m.Add.SetEnabled(true)
+	// A list context.
+	on(&m.Up, &m.Down, &m.Top, &m.Bot, &m.Person, &m.Help, &m.Quit, &m.moveHelp, &m.topBotHelp, &m.Add,
+		&m.Open, &m.Edit, &m.Updates)
+	inboxTab := ctx == CtxInbox
+	m.All.SetEnabled(!inboxTab) // the INBOX tab has no All tasks
+	m.Filter.SetEnabled(ctx == CtxAll)
+	m.openFooter.SetEnabled(ctx == CtxAll)
+	if ctx == CtxAll {
+		m.All.SetHelp("A", "today")
+	}
 	inDrawer := ctx == CtxWatching || ctx == CtxTomorrow
-	m.Toggle.SetEnabled(ctx == CtxToday || ctx == CtxTomorrow) // watching rows are read-only
+	m.Toggle.SetEnabled(ctx == CtxToday || ctx == CtxTomorrow || ctx == CtxAll) // watching rows are read-only
 	m.Claim.SetEnabled(ctx == CtxInbox)
 	m.Watching.SetEnabled(ctx == CtxToday || inDrawer)
 	m.Tomorrow.SetEnabled(ctx == CtxToday || inDrawer)
@@ -132,6 +239,50 @@ func (m Map) For(ctx Context) Map {
 	return m
 }
 
+// WithConnect returns the map with the Connect footer's `enter` and `esc`
+// texts for the screen's step; an empty text turns that binding off (the
+// server field has no esc, a running sign-in has no enter).
+func (m Map) WithConnect(enter, esc string) Map {
+	if enter == "" {
+		m.ConnEnter.SetEnabled(false)
+	} else {
+		m.ConnEnter.SetHelp("enter", enter)
+	}
+	if esc == "" {
+		m.ConnBack.SetEnabled(false)
+	} else {
+		m.ConnBack.SetHelp("esc", esc)
+	}
+	return m
+}
+
+// WithRepeat returns the map with ctrl+r's footer text for the panel's state:
+// `repeat` while it is off, `repeat off` while it is on.
+func (m Map) WithRepeat(on bool) Map {
+	if on {
+		m.QARepeat.SetHelp("ctrl+r", "repeat off")
+	} else {
+		m.QARepeat.SetHelp("ctrl+r", "repeat")
+	}
+	return m
+}
+
+// WithClaim returns the map with `c claim` turned on or off (the Task screen
+// shows it for an unclaimed task only).
+func (m Map) WithClaim(on bool) Map { m.Claim.SetEnabled(on); return m }
+
+// WithFilterOff returns the map with `esc clear filter` turned on or off (on
+// in All tasks while a filter is applied).
+func (m Map) WithFilterOff(on bool) Map { m.FilterOff.SetEnabled(on); return m }
+
+// WithScroll returns the map with the Help screen's `j/k scroll` turned on or
+// off (on only while the text does not fit).
+func (m Map) WithScroll(on bool) Map { m.HelpScroll.SetEnabled(on); return m }
+
+// WithToggle returns the map with `space` turned on or off (disabled for a
+// non-assignee on a shared task, same canToggle rule as the web).
+func (m Map) WithToggle(on bool) Map { m.Toggle.SetEnabled(on); return m }
+
 // entry is one footer item. Lower drop values go first when the line is too
 // narrow.
 type entry struct {
@@ -140,24 +291,52 @@ type entry struct {
 }
 
 func (m Map) entries() []entry {
+	if m.ctx == CtxAll {
+		// AllTasks.dc.html's order: j/k, space, enter, e, g/G, /, A, q. Person,
+		// help and add go first when the line is tight, then g/G and e.
+		return filterEnabled([]entry{
+			{m.moveHelp, 9}, {m.Toggle, 8}, {m.openFooter, 7}, {m.Edit, 4}, {m.topBotHelp, 3},
+			{m.Filter, 6}, {m.FilterOff, 6}, {m.Person, 1}, {m.Add, 0}, {m.All, 5}, {m.Help, 2}, {m.Quit, 10},
+		})
+	}
 	all := []entry{
 		{m.moveHelp, 9},
 		{m.topBotHelp, 1},
 		{m.Toggle, 7},
+		{m.openFooter, 6},
 		{m.Claim, 7},
+		{m.Edit, 0}, // dropped first: Today's footer keeps g/G and the rest at 80 columns
+		{m.Filter, 5},
+		{m.FilterOff, 5},
+		{m.HelpScroll, 8},
+		{m.Delete, 8},
+		{m.scrollHelp, 9},
 		{m.Back, 9},
+		{m.Yes, 10},
+		{m.No, 9},
 		{m.Person, 2},
 		{m.Add, 0}, // the quick-add bar already shows `a`, so this goes first when the line is tight
+		{m.All, 4},
 		{m.drawersHelp, 3},
 		{m.Help, 8},
+		{m.HelpEsc, 9},
 		{m.Quit, 10},
+		{m.ConnEnter, 10}, {m.ConnBack, 9}, {m.ConnQuit, 10},
 		// quick-add panel: footer order is the order here
 		{m.QANext, 6},
 		{m.qaChangeHelp, 5},
 		{m.QAToggle, 4},
+		{m.QARepeat, 5}, // "ctrl+r repeat off" is longer: at 80 columns while repeating, `space toggle` goes first
+		{m.EditNotes, 5},
 		{m.QASave, 10},
 		{m.QACancel, 9},
+		{m.FilterKeep, 10},
+		{m.FilterClear, 9},
 	}
+	return filterEnabled(all)
+}
+
+func filterEnabled(all []entry) []entry {
 	var out []entry
 	for _, e := range all {
 		if e.b.Enabled() {
@@ -199,13 +378,96 @@ func (m Map) Short(fits func([]key.Binding) bool) []key.Binding {
 	}
 }
 
-// FullHelp implements help.KeyMap (columns: MOVE, ACT, VIEW). The full legend
-// lists every key whatever the context, so it is built from enabled copies.
-func (m Map) FullHelp() [][]key.Binding {
-	on := func(b key.Binding) key.Binding { b.SetEnabled(true); return b }
-	return [][]key.Binding{
-		{on(m.moveHelp), on(m.topBotHelp), on(m.Person), on(m.Back)},
-		{on(m.Toggle), on(m.Claim), on(m.Add)},
-		{on(m.Watching), on(m.Tomorrow), on(m.Help), on(m.Quit)},
+// HelpRow is one line of the Help screen: the binding to show and the Map
+// fields it stands for (j/k stands for Down and Up).
+type HelpRow struct {
+	Fields  []string
+	Binding key.Binding
+}
+
+// helpRows is the Help screen's table, the single source of FullHelp and of
+// HelpFields. The wording is the Help wireframe's, which is longer than the
+// footer's ("done / undo", not "done"). A binding added to Map must get a
+// row here or an entry in helpOnly, or TestFullHelpCoversEveryBinding fails.
+func (m Map) helpRows() [][]HelpRow {
+	full := func(b key.Binding, k, desc string, fields ...string) HelpRow {
+		b.SetEnabled(true)
+		b.SetHelp(k, desc)
+		return HelpRow{Fields: fields, Binding: b}
+	}
+	// j/k and g/G are two bindings each; the Help rows stand for both.
+	moves := key.NewBinding(key.WithKeys(append(m.Down.Keys(), m.Up.Keys()...)...))
+	ends := key.NewBinding(key.WithKeys(append(m.Top.Keys(), m.Bot.Keys()...)...))
+	return [][]HelpRow{
+		{
+			full(moves, "j/k ↑/↓", "move cursor", "Down", "Up"),
+			full(ends, "g/G", "top / bottom", "Top", "Bot"),
+			full(m.Person, m.Person.Help().Key, "switch person", "Person"),
+			full(m.All, "A", "all tasks / today", "All"),
+			full(m.Updates, "u", "updates", "Updates"),
+			full(m.Open, "enter", "open task", "Open"),
+			full(m.Back, "esc", "back", "Back"),
+		},
+		{
+			full(m.Toggle, "space", "done / undo", "Toggle"),
+			full(m.Add, "a", "quick add", "Add"),
+			full(m.Claim, "c", "claim (inbox)", "Claim"),
+			full(m.Edit, "e", "edit", "Edit"),
+			full(m.Delete, "d", "delete (y to confirm)", "Delete"),
+		},
+		{
+			full(m.Watching, "w", "watching drawer", "Watching"),
+			full(m.Tomorrow, "t", "tomorrow drawer", "Tomorrow"),
+			full(m.Filter, "/", "filter", "Filter"),
+			full(m.Help, "?", "close help", "Help"),
+			full(m.Quit, "q", "quit", "Quit"),
+		},
 	}
 }
+
+// HelpTitles are the Help screen's column headings, one per FullHelp column.
+var HelpTitles = []string{"MOVE", "ACT", "VIEW"}
+
+// FullHelp implements help.KeyMap (columns: MOVE, ACT, VIEW; see HelpTitles).
+// It lists every key a list screen answers to, whatever the context, as
+// enabled copies of the bindings.
+func (m Map) FullHelp() [][]key.Binding {
+	var out [][]key.Binding
+	for _, col := range m.helpRows() {
+		var bs []key.Binding
+		for _, r := range col {
+			bs = append(bs, r.Binding)
+		}
+		out = append(out, bs)
+	}
+	return out
+}
+
+// HelpFields lists, per FullHelp column, the Map field names each row stands
+// for.
+func (m Map) HelpFields() [][][]string {
+	var out [][][]string
+	for _, col := range m.helpRows() {
+		var c [][]string
+		for _, r := range col {
+			c = append(c, r.Fields)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// helpOnly lists Map's bindings that FullHelp deliberately leaves out, with
+// the reason; TestFullHelpCoversEveryBinding holds every other one to it.
+var helpOnly = map[string]string{
+	"Yes": "part of delete (y to confirm)", "No": "part of delete (y to confirm)",
+	"QANext": "panel keys: ? is text there", "QAPrev": "panel keys", "QALeft": "panel keys", "QARight": "panel keys",
+	"QAToggle": "panel keys", "QASave": "panel keys", "QACancel": "panel keys", "QADayUp": "panel keys",
+	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
+	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
+	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only",
+	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",
+}
+
+// HelpOnly reports which Map fields FullHelp leaves out, and why (for tests).
+func HelpOnly() map[string]string { return helpOnly }

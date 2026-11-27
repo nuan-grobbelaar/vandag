@@ -646,24 +646,24 @@ func TestDrawersSideBySideAt80AndStackedAt60(t *testing.T) {
 	}
 }
 
-func TestHelpToggleExpandsFooter(t *testing.T) {
+func TestHelpKeyOpensTheHelpScreenAndClosesIt(t *testing.T) {
 	m := newModel(t, noon, 80, 24)
 	short := view(m)
-	for _, want := range []string{"j/k", "move", "g/G", "top/bottom", "1-3", "person", "?", "help", "q", "quit"} {
+	for _, want := range []string{"j/k", "move", "1-3", "person", "A", "all tasks", "?", "help", "q", "quit"} {
 		if !strings.Contains(short, want) {
 			t.Fatalf("footer missing %q:\n%s", want, short)
 		}
 	}
 	m = press(m, "?")
-	if !m.help.ShowAll {
-		t.Fatal("? should toggle the full help")
+	if m.screen != ScreenHelp || !strings.Contains(view(m), "KEYS") {
+		t.Fatalf("? should open the Help screen (screen %v):\n%s", m.screen, view(m))
 	}
 	if len(strings.Split(view(m), "\n")) != 24 {
-		t.Fatal("height must stay exact with full help")
+		t.Fatal("height must stay exact on the Help screen")
 	}
 	m = press(m, "?")
-	if m.help.ShowAll {
-		t.Fatal("second ? should collapse")
+	if m.screen != ScreenToday || strings.Contains(view(m), "KEYS") {
+		t.Fatal("second ? should close it")
 	}
 }
 

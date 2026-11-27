@@ -18,12 +18,6 @@ const Me domain.MemberID = "m1"
 
 const tz = "Europe/Amsterdam"
 
-// Loader returns a ui.Loader that serves Data(now()) with no network. It
-// keeps no state; use NewStore when writes must survive a reload.
-func Loader(now func() time.Time) ui.Loader {
-	return func(context.Context) (ui.Data, error) { return Data(now()), nil }
-}
-
 // Store is the in-memory demo backend: it is both the ui.Loader and the
 // ui.Writer, so a change made through UpdateTask shows up in later loads, as
 // it would against a real server. Safe for concurrent use.
@@ -78,10 +72,61 @@ func (s *Store) UpdateTask(_ context.Context, id string, patch map[string]any) (
 	for i, t := range d.Tasks {
 		if t.ID == id {
 			d.Tasks[i] = domain.ApplyPatch(t, patch)
-			return d.Tasks[i], nil
+			saved := d.Tasks[i]
+			if t.Status == domain.StatusOpen && saved.Status == domain.StatusDone {
+				s.spawnNext(d, saved)
+			}
+			return saved, nil
 		}
 	}
 	return domain.Task{}, fmt.Errorf("demo: no task %q", id)
+}
+
+// spawnNext is recurrence.pb.js: when a recurring task goes open -> done, the
+// next occurrence is created with the due advanced by the rule and the
+// assignee advanced along the rotation. s.mu is held.
+func (s *Store) spawnNext(d *ui.Data, done domain.Task) {
+	if done.Recurrence == "" || done.Due == "" {
+		return
+	}
+	due, ok := domain.ParsePBTime(done.Due)
+	if !ok {
+		return
+	}
+	next, err := domain.HookNextDue(done.Recurrence, due)
+	if err != nil {
+		return
+	}
+	// Same guard as the hook: skip if the series already has any task (open
+	// or done) due later than the completed one, so done -> undo -> done
+	// doesn't duplicate, even if the next occurrence was moved. A deleted next
+	// occurrence respawns on re-completion (intended).
+	if done.SeriesID != "" {
+		for _, t := range d.Tasks {
+			if t.SeriesID != done.SeriesID {
+				continue
+			}
+			if td, ok := domain.ParsePBTime(t.Due); ok && td.After(due) {
+				return
+			}
+		}
+	}
+	var current domain.MemberID
+	if len(done.Assignee) > 0 {
+		current = done.Assignee[0]
+	}
+	assignee := []domain.MemberID{}
+	if id := domain.NextAssignee(done.Rotation, current); id != "" {
+		assignee = append(assignee, id)
+	}
+	s.seq++
+	t := done
+	t.ID = fmt.Sprintf("demo%04d", s.seq)
+	t.Assignee, t.Due = assignee, pb(next)
+	t.Status, t.DoneAt, t.CompletedBy = domain.StatusOpen, "", nil
+	t.Created = pb(s.now())
+	t.Updated = t.Created
+	d.Tasks = append(d.Tasks, t)
 }
 
 // CreateTask implements ui.Writer: it stores the task like the server would
@@ -99,6 +144,20 @@ func (s *Store) CreateTask(_ context.Context, payload map[string]any) (domain.Ta
 	return t, nil
 }
 
+// DeleteTask implements ui.Writer: the task is gone from later loads.
+func (s *Store) DeleteTask(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.ensure()
+	for i, t := range d.Tasks {
+		if t.ID == id {
+			d.Tasks = append(d.Tasks[:i:i], d.Tasks[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("demo: no task %q", id)
+}
+
 // Data builds a small household around the Amsterdam calendar day of now.
 func Data(now time.Time) ui.Data {
 	loc, err := time.LoadLocation(tz)
@@ -112,10 +171,11 @@ func Data(now time.Time) ui.Data {
 	at := func(offset, hh, mm int) string {
 		return pb(day.AddDate(0, 0, offset).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute))
 	}
-	// allDay is an all-day due on day+offset (stored at UTC midnight, like the web app).
+	// allDay is an all-day due on day+offset, stored at household-local
+	// midnight of that day, which is what the web form and quick add send.
 	allDay := func(offset int) string {
 		d := day.AddDate(0, 0, offset)
-		return pb(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC))
+		return pb(time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc))
 	}
 	// Next-up: two hours from now, so the bar is always shown (unless that
 	// would cross midnight, then 23:30).
@@ -142,9 +202,11 @@ func Data(now time.Time) ui.Data {
 				CompletedBy: []domain.Completion{{Member: "m2", DoneAt: at(0, 8, 0)}}},
 			{ID: "w1", Title: "Fix bike tyre", Assignee: []string{"m2"}, CreatedBy: "m1", Due: allDay(0), AllDay: true, Status: domain.StatusOpen},
 			{ID: "w2", Title: "Order groceries", Assignee: []string{"m2"}, CreatedBy: "m2", Due: at(0, 17, 0), Status: domain.StatusOpen},
-			{ID: "tm1", Title: "Book car service", Assignee: []string{"m1"}, CreatedBy: "m2", Due: at(1, 9, 0), Status: domain.StatusOpen},
+			// Kimberly added these two a few hours ago: the header's ● 2 NEW
+			// badge and the Updates screen show in --demo.
+			{ID: "tm1", Title: "Book car service", Assignee: []string{"m1"}, CreatedBy: "m2", Due: at(1, 9, 0), Status: domain.StatusOpen, Created: pb(now.Add(-2 * time.Hour))},
 			{ID: "tm2", Title: "Bins out", Assignee: []string{"m1"}, CreatedBy: "m1", Due: allDay(1), AllDay: true, Status: domain.StatusOpen},
-			{ID: "i1", Title: "Replace smoke alarm battery", CreatedBy: "m2", Due: allDay(2), AllDay: true, Status: domain.StatusOpen},
+			{ID: "i1", Title: "Replace smoke alarm battery", CreatedBy: "m2", Due: allDay(2), AllDay: true, Status: domain.StatusOpen, Created: pb(now.Add(-5 * time.Hour))},
 			{ID: "i2", Title: "Buy birthday card for Oma", CreatedBy: "m1", Status: domain.StatusOpen},
 		},
 	}

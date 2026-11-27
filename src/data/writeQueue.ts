@@ -4,6 +4,9 @@
 // rolled rather than a dependency (small dependency surface, per the
 // design doc) — the API surface needed here is tiny.
 
+import type { QueueIntent } from './sharedToggle';
+import { compareEntries } from './queueOrder';
+
 export interface QueueEntry {
   id: string;
   action: 'create' | 'update' | 'delete';
@@ -11,6 +14,30 @@ export interface QueueEntry {
   recordId?: string;
   data: Record<string, unknown>;
   queuedAt: number;
+  /**
+   * Optional (absent on entries queued before this field existed — those
+   * replay exactly as before). A shared-task toggle or a claim: replay GETs
+   * the record and decides from it (rebuild the patch / check nobody else
+   * claimed it) instead of sending `data` verbatim; `data` is then only the
+   * optimistic overlay.
+   */
+  intent?: QueueIntent;
+  /**
+   * Optional: a plain field edit from the task page (updateTask). Marks an
+   * `{ assignee }`-only patch as a deliberate reassignment, so replay doesn't
+   * mistake it for an old-shape claim and check it.
+   */
+  plainEdit?: boolean;
+  /** Optional task title, for the "Couldn't sync “…”" toast. */
+  label?: string;
+  /** Optional: consecutive server-error (5xx/429/408) replay failures. */
+  attempts?: number;
+  /** Optional: when the first of those failures happened (ms); the stuck rule uses it. */
+  firstFailedAt?: number;
+  /** Optional: don't replay before this time (ms): backoff after a server error. */
+  nextAttemptAt?: number;
+  /** Optional: backoff exhausted (or ~30 min of continuous failure); the user was told and can discard it. */
+  stuck?: boolean;
 }
 
 const DB_NAME = 'vandag_write_queue';
@@ -43,8 +70,20 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+// queuedAt is the replay order, and IndexedDB hands rows back in key (UUID)
+// order, so two writes in the same millisecond must not tie: keep it strictly
+// increasing within this tab. (Across tabs a tie is still possible; list()
+// breaks it by id, see queueOrder.ts.)
+let lastQueuedAt = 0;
+
+/** The next strictly increasing queuedAt, given the clock. Exported for tests. */
+export function nextQueuedAt(now: number): number {
+  lastQueuedAt = Math.max(now, lastQueuedAt + 1);
+  return lastQueuedAt;
+}
+
 export async function enqueue(entry: Omit<QueueEntry, 'id' | 'queuedAt'>): Promise<QueueEntry> {
-  const full: QueueEntry = { ...entry, id: crypto.randomUUID(), queuedAt: Date.now() };
+  const full: QueueEntry = { ...entry, id: crypto.randomUUID(), queuedAt: nextQueuedAt(Date.now()) };
   const db = await openDb();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -70,7 +109,7 @@ export async function list(): Promise<QueueEntry[]> {
       req.onsuccess = () => resolve(req.result as QueueEntry[]);
       req.onerror = () => reject(req.error);
     });
-    return result.sort((a, b) => a.queuedAt - b.queuedAt);
+    return result.sort(compareEntries);
   } finally {
     db.close();
   }
@@ -89,4 +128,41 @@ export async function remove(id: string): Promise<void> {
     db.close();
   }
   notifyChanged();
+}
+
+/** Does this record have a queued write waiting? New writes to it must queue behind it. */
+export async function hasPendingFor(recordId: string): Promise<boolean> {
+  return (await list()).some((e) => e.recordId === recordId);
+}
+
+/**
+ * Record a server-error replay failure on an entry. `decide` gets the stored
+ * row and returns the fields to merge in (attempts, backoff, stuck). Returns
+ * the row before and after. Doesn't fire QUEUE_CHANGED_EVENT (that would
+ * re-trigger a drain).
+ */
+export async function recordFailure(
+  id: string,
+  decide: (row: QueueEntry) => Partial<QueueEntry>,
+): Promise<{ before: QueueEntry; after: QueueEntry } | undefined> {
+  const db = await openDb();
+  try {
+    return await new Promise<{ before: QueueEntry; after: QueueEntry } | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      let result: { before: QueueEntry; after: QueueEntry } | undefined;
+      const get = store.get(id);
+      get.onsuccess = () => {
+        const before = get.result as QueueEntry | undefined;
+        if (!before) return;
+        const after = { ...before, ...decide(before) };
+        store.put(after);
+        result = { before, after };
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
