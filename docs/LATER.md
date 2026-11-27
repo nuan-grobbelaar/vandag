@@ -91,6 +91,12 @@ Kept as-is on purpose so the TUI matches; fix both together.
 5. Then test `vandag-tui login --server https://pb.example.com`, including the
    real macOS keychain.
 
+Also waiting to deploy (from the 2026-11-27 fixes):
+
+6. Copy the fixed `pb_hooks/recurrence.pb.js` (duplicate-occurrence guard).
+7. Rebuild and redeploy the web app so the offline-queue fixes reach users.
+   Queued entries already in browsers are compatible.
+
 ## Schema file drift
 
 `vandag-pb-schema.json` doesn't import as a whole: the access rules on
