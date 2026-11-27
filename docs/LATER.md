@@ -11,11 +11,9 @@ the Pi by hand.
 A ready-made task card ("Fix recurrence hook bugs") exists in the Claude
 session; it expires a week after 2026-11-26.
 
-1. **Weekly INTERVAL ≥ 58 with BYDAY lands on the wrong weekday.** The BYDAY
-   scan stops at 400 days, then falls back to the completed task's weekday.
-   Repro: `FREQ=WEEKLY;INTERVAL=60;BYDAY=MO;TZOFFSET=60`, due Wed
-   2026-11-25 → next is Wed 2028-01-19. The TUI caps weekly `every` at 52
-   until this is fixed (lift the cap after).
+1. **FIXED (2026-11-27, not yet deployed).** ~~Weekly INTERVAL >= 58 with
+   BYDAY lands on the wrong weekday.~~ The BYDAY scan now covers
+   `7*interval + 7` days. The TUI's weekly `every` cap of 52 is lifted.
 2. **FIXED (2026-11-27, not yet deployed).** ~~Done → undo → done spawns a
    duplicate next occurrence.~~ The hook now skips the spawn when the series
    already has a later task (any status), which also covers a moved next
@@ -43,41 +41,41 @@ the client).
 3. **FIXED (2026-11-27).** ~~A queued shared toggle wipes other members'
    completions.~~ Live and queued toggles rebuild from a fresh GET; old-shape
    entries merge rather than overwrite.
-4. A queued create has no `recordId`, so it gets no overlay or pending badge —
-   an offline create vanishes from the UI until it syncs.
-5. **Partly fixed.** `queuedAt` is now strictly increasing within a tab; two
-   tabs queuing in the same millisecond can still tie.
-6. **Partly fixed.** Creates now carry a client-generated id, so a queued
-   create replayed after a lost response is adopted, not duplicated (the TUI
-   does the same). A live create that fails with a 5xx and is retried from
-   the form still gets a new id.
-7. Drain only runs on `online` / `visibilitychange` / mount / queue change —
-   no periodic retry, so a flaky connection that never fires `online` never
-   drains.
-8. A queued `claim` replays `assignee: [me]` unconditionally, overwriting a
-   claim another member made in the meantime (the live `claim` has the same
-   race). Check the task is still unassigned first.
+4. **FIXED (2026-11-27).** ~~An offline create vanishes until it syncs.~~
+   Queued creates show at once with the pending badge and are deduped when
+   the server copy arrives.
+5. **FIXED (2026-11-27).** ~~Same-millisecond writes can replay out of
+   order.~~ Replay order is `queuedAt` then entry id, so it is stable.
+6. **FIXED (2026-11-27).** ~~A timed-out create is replayed as a
+   duplicate.~~ Creates carry a client id kept across form retries; a
+   repeat is adopted (and any edited fields patched on).
+7. **FIXED (2026-11-27).** ~~No periodic retry.~~ A 60 s drain runs while
+   entries are pending and the tab is visible.
+8. **FIXED (2026-11-27).** ~~A claim overwrites another member's claim.~~
+   Live and queued claims (including old-shape ones) check the task first
+   and show "Already claimed by X".
 9. **FIXED (2026-11-27).** ~~5xx and 429 on replay are dropped.~~ Network,
    408, 429 and 5xx keep the entry and retry with backoff.
 
 ## Web app — realtime (`src/data/DataContext.tsx`)
 
-1. `reconcile` ignores an update for an id it doesn't hold, and there's no
-   resync on realtime reconnect (only on `online` / tab visibility). A missed
-   event (stream down, tab hidden) is never repaired until the next resync.
-   The TUI reloads on every reconnect.
-2. No idle / half-open detection: relies on `EventSource` auto-reconnect, and
-   the SDK only sets up reconnection after a first successful connect.
+1. **FIXED (2026-11-27).** ~~No resync after a realtime reconnect.~~
+   Every reconnect (and a retried first connect) reloads, without losing
+   events that land mid-reload.
+2. **FIXED (2026-11-27).** ~~No half-open detection.~~ A failed first
+   connect retries with backoff, and a full resync runs every 5 min while
+   the tab is visible.
 
 ## Web app — day bucketing (`src/data/dayBucketing.ts`)
 
-Kept as-is on purpose so the TUI matches; fix both together.
+Fixed in both the web app and the TUI together.
 
-1. All-day tasks stored at UTC midnight show a day early in zones behind UTC
-   (`2025-07-31 00:00Z` shows as 30 Jul in New York). The floating-date
-   problem `tui-design.md` already flags. Doesn't affect Amsterdam.
-2. `taskProgressFor` counts every `completed_by` entry, including members no
-   longer assigned, so it can show more done than assigned (3/2).
+1. **FIXED (2026-11-27), web and TUI.** ~~All-day tasks stored at UTC
+   midnight show a day early behind UTC.~~ An all-day due at exactly
+   00:00:00.000Z takes its UTC date everywhere, including the edit form,
+   which no longer rewrites `due` on unrelated edits.
+2. **FIXED (2026-11-27), web and TUI.** ~~Progress can show 3/2.~~ Only
+   current assignees' completions count.
 
 ## Deploy to the Pi (by hand) — device-code sign-in (`tui-design.md` §9.7)
 
@@ -93,12 +91,13 @@ Kept as-is on purpose so the TUI matches; fix both together.
 
 Also waiting to deploy (from the 2026-11-27 fixes):
 
-6. Copy the fixed `pb_hooks/recurrence.pb.js` (duplicate-occurrence guard).
+6. Copy the fixed `pb_hooks/recurrence.pb.js` (duplicate-occurrence guard,
+   weekly INTERVAL >= 58 fix).
 7. Rebuild and redeploy the web app so the offline-queue fixes reach users.
    Queued entries already in browsers are compatible.
 
 ## Schema file drift
 
-`vandag-pb-schema.json` doesn't import as a whole: the access rules on
-households, members and tasks reference `vandag_members.user`, which isn't in
-the file (the live server has it, added by hand). Add the field to the file.
+**FIXED (2026-11-27).** `vandag_members.user` (relation to users, single, not
+required, no cascade) was added to `vandag-pb-schema.json`, inferred from
+`src/types.ts`; check it against the live server. The whole file now imports.
