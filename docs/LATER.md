@@ -1,9 +1,10 @@
 # Later — non-TUI work parked during the TUI build
 
 Found while building `tui/` (see `tui-design.md`). Each item affects the web
-app and/or the PocketBase server, not just the TUI. Parked on purpose; pick
-up when the TUI is done. Repros come from reviews that ran the real code
-(hook functions in node, web logic in Vitest).
+app and/or the PocketBase server, not just the TUI. Repros come from reviews
+that ran the real code (hook functions in node, web logic in Vitest).
+Items marked **FIXED** are done in the repo; hook fixes still need copying to
+the Pi by hand.
 
 ## Server hook — `pb_hooks/recurrence.pb.js`
 
@@ -15,9 +16,10 @@ session; it expires a week after 2026-11-26.
    Repro: `FREQ=WEEKLY;INTERVAL=60;BYDAY=MO;TZOFFSET=60`, due Wed
    2026-11-25 → next is Wed 2028-01-19. The TUI caps weekly `every` at 52
    until this is fixed (lift the cap after).
-2. **Done → undo → done spawns a duplicate next occurrence.** The
-   `wasOpen && isDone` trigger fires on every open→done. Skip if an open task
-   with the same `series_id` and due already exists.
+2. **FIXED (2026-11-27, not yet deployed).** ~~Done → undo → done spawns a
+   duplicate next occurrence.~~ The hook now skips the spawn when the series
+   already has a later task (any status), which also covers a moved next
+   occurrence. A deleted next occurrence respawns on re-completion, by design.
 3. **All-day repeats shift a day after a DST change.** TZOFFSET is fixed at
    creation. All-day DAILY created 1 Jul 2026 (TZOFFSET=120): the 8 Nov
    occurrence is stored as 7 Nov 22:00Z.
@@ -31,30 +33,32 @@ the client).
 
 ## Web app — offline queue (M5: `src/data/writeQueue.ts`, `WriteQueueContext.tsx`, `mutations.ts`, `useTasks.ts`)
 
-1. A queued write the server rejects is dropped with only `console.warn`; the
-   user is never told. Includes 401/403, so an expired session silently
-   discards queued work.
-2. A direct write made while an older queued write for the same record exists
-   goes straight to the server; the stale queued patch overwrites it when the
-   queue drains.
-3. A queued `toggleTaskDoneFor` stores `completed_by` built from local state,
-   so replay can wipe another member's completion (the live path has no fresh
-   GET either).
+1. **FIXED (2026-11-27).** ~~A rejected queued write is dropped silently,
+   including on an expired session.~~ Refusals toast and revert; an invalid
+   session (which PocketBase answers with 404 on update/delete) keeps the
+   queue and asks the user to sign in; stuck server errors back off and offer
+   Discard.
+2. **FIXED (2026-11-27).** ~~A newer write overtakes an older queued one.~~
+   Writes are serialised per record and queue behind pending entries.
+3. **FIXED (2026-11-27).** ~~A queued shared toggle wipes other members'
+   completions.~~ Live and queued toggles rebuild from a fresh GET; old-shape
+   entries merge rather than overwrite.
 4. A queued create has no `recordId`, so it gets no overlay or pending badge —
    an offline create vanishes from the UI until it syncs.
-5. `list()` sorts by `queuedAt` in ms, but IndexedDB returns rows in UUID key
-   order: two writes in the same millisecond can replay out of order.
-6. A create that reached the server but timed out is queued and replayed,
-   creating a duplicate (creates aren't idempotent). The TUI shares this one.
+5. **Partly fixed.** `queuedAt` is now strictly increasing within a tab; two
+   tabs queuing in the same millisecond can still tie.
+6. **Partly fixed.** Creates now carry a client-generated id, so a queued
+   create replayed after a lost response is adopted, not duplicated (the TUI
+   does the same). A live create that fails with a 5xx and is retried from
+   the form still gets a new id.
 7. Drain only runs on `online` / `visibilitychange` / mount / queue change —
    no periodic retry, so a flaky connection that never fires `online` never
    drains.
 8. A queued `claim` replays `assignee: [me]` unconditionally, overwriting a
    claim another member made in the meantime (the live `claim` has the same
    race). Check the task is still unassigned first.
-9. 5xx and 429 on replay are dropped like validation errors; a proxy hiccup
-   (503 for a minute) deletes every queued write. Only 4xx validation errors
-   should drop.
+9. **FIXED (2026-11-27).** ~~5xx and 429 on replay are dropped.~~ Network,
+   408, 429 and 5xx keep the entry and retry with backoff.
 
 ## Web app — realtime (`src/data/DataContext.tsx`)
 
