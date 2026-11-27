@@ -61,9 +61,18 @@ cd pb_hooks/test && go test ./...  # boots PocketBase in-process with the hooks 
 Deploy with `scripts/copy-files-to-pi.sh user@host` (copies only
 `pb_hooks/*.pb.js`), then restart PocketBase.
 
+## Make
+
+`make help` lists the shortcuts: `make test` (web + TUI + hooks), `make lint`,
+`make build`, `make demo`, `make tui`, `make deploy-hooks HOST=user@host`.
+
 ## Deploy (web)
 
 The root `Dockerfile` / `docker-compose.yml` build a static nginx image.
 `VITE_PB_URL` comes from `.env` at build time, so changing it means a rebuild.
 See `docs/HANDOFF.md` for the current deployment and `docs/LATER.md` for
 pending steps.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

@@ -22,3 +22,6 @@ pnpm-debug.log*
 pocketbase
 pb_data/
 pb_migrations/
+
+# TUI binary from `make tui`
+/vandag-tui
