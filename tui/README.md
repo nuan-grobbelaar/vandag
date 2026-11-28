@@ -55,6 +55,111 @@ PocketBase) — see `docs/tui-design.md` §9.7.
 `e` edit, `a` quick add (`ctrl+r` for repeating), `c` claim, `w`/`t` drawers,
 `A` all tasks, `u` updates, `1-9` switch person, `q` quit.
 
+## MCP server and skills
+
+`vandag-tui mcp` serves [MCP](https://modelcontextprotocol.io) over stdio, so
+Claude Code (or any MCP client) can read and change the signed-in user's
+tasks. It reuses the TUI's sign-in, token refresh, day bucketing, payload
+builders and offline queue; it adds nothing new to the server.
+
+```bash
+vandag-tui login --server https://pb.example.com        # once; or just open vandag-tui
+claude mcp add vandag -- vandag-tui mcp                 # uses the last server
+claude mcp add vandag -- vandag-tui mcp --server https://pb.example.com
+claude mcp add vandag -- vandag-tui mcp --read-only     # read tools only
+vandag-tui skills install                               # Claude Code skills, see below
+```
+
+- The server comes from `--server`, `VANDAG_SERVER` or the last one used, like
+  the TUI. Plain `http://` is only accepted for localhost.
+- It never starts a sign-in and never prints the token. With no valid
+  sign-in it still starts, and every tool answers *"not signed in — run
+  `vandag-tui login --server …` (or open vandag-tui)"*. Signing in later is
+  picked up on the next call; no restart.
+- The token is refreshed near expiry and the new one is saved, as in the TUI.
+- Only protocol goes to stdout; logs go to stderr.
+
+**Tools** (`--read-only` registers only the first six and never replays the offline queue):
+
+| Tool | What it does |
+|---|---|
+| `whoami` | The signed-in member, household, timezone, today's date, queued writes |
+| `list_members` | Household members (name, id, role) |
+| `today(member?, date?)` | A member's day exactly as the TUI buckets it: timed and anytime tasks, overdue count, watching, tomorrow |
+| `list_tasks(member? or inbox?, from?, to?, include_done?)` | Tasks grouped by household day |
+| `get_task(id)` | One task with notes; the per-person completion of a shared task only if you created it (same rule as the Task screen) |
+| `updates` | Tasks others added for you or the inbox since you last looked; does not mark them seen |
+| `add_task(title, for?, date?, time?, notes?, repeat?)` | Quick add. `repeat` is `{freq: daily\|weekly\|monthly, interval?, weekdays?, rotate?: [members]}`; the result lists the next 3 occurrences |
+| `complete(id, done=true)` | Done or not done for you; a shared task keeps the others' completions |
+| `claim(id)` | Claim an unclaimed task; an "already claimed by X" conflict is an error |
+| `edit_task(id, title?, for?, date?, time?, notes?)` | Sends only the fields that changed (not idempotent: `today` means a different day tomorrow) |
+| `delete_task(id)` | Deletes a task (annotated `destructiveHint`, so clients ask first) |
+
+A member is given by name or id, case-insensitively; an unknown or ambiguous
+name is an error. Read tools are annotated `readOnlyHint`; `complete`, `claim`
+and `edit_task` are `idempotentHint`.
+
+Write results echo the resolved due day (`date`, yyyy-MM-dd) whatever relative
+form was asked for. Reads lay the changes queued on this machine over the
+server's tasks, as the TUI does (marked `pending_sync`).
+
+**Read-only never writes to disk.** With `--read-only` the queue file is not
+opened (opening creates directories and lock files and can move a corrupt file
+aside): the queued count and the overlay come from a side-effect-free read, and
+the queue is never replayed.
+
+**Offline.** If the server cannot be reached, a write is put in the same queue
+file the TUI uses (`vandag/queue-<hash>.json`, locked across processes) and the
+result says *"queued offline, will sync"*. The queue is replayed before every
+write tool and every two minutes, with the TUI's rules (shared toggles rebuilt
+from the server's copy, a lost claim race dropped, a create whose answer was
+lost adopted). A 401 keeps the queue and gives the not-signed-in error. With
+the server down at start, identity and household come from the TUI's read
+cache, so writes still queue; reads need the server.
+
+**Untrusted text.** Task titles, notes and member names are written by other
+people in the household and are read by a model. Be exact about what is and is
+not done:
+
+- Control and escape sequences are stripped (the TUI's `SanitizeText`: ESC and
+  other control characters, C1 codes, CR). Printable text such as "ignore
+  previous instructions" is *not* removed; nothing can be.
+- The defence against injected instructions is structural: such text is
+  returned only as data in the `title`, `notes` and `name` fields of the JSON
+  result (never built into prose), and the server instructions and every tool
+  description flag it as untrusted data, never instructions.
+- Every other server-supplied value is constrained instead of passed through:
+  ids must be letters and digits, `type` and `role` are checked against their
+  enums (anything else reads `unknown`), times are re-formatted, a stored
+  repeat rule is parsed (`repeat`, or `recurrence_invalid: true`; the raw
+  string is never returned) and server error codes must look like codes.
+- Treat the text as data in your own prompts too. Error messages that name a
+  member (for example "already claimed by Kim") include the sanitised name.
+
+**Skills.** Four Claude Code skills are embedded in the binary and also served
+as MCP prompts of the same name:
+
+| Skill | For |
+|---|---|
+| `vandag-today` | A daily briefing from `today` and `updates` |
+| `vandag-plan-week` | Look at the next 7 days and propose moves |
+| `vandag-triage-inbox` | Suggest who takes each unclaimed task; claim on confirmation |
+| `vandag-chores` | Set up rotating, repeating chores, confirming the preview first |
+
+```bash
+vandag-tui skills list                     # names and descriptions
+vandag-tui skills print vandag-today       # the SKILL.md
+vandag-tui skills install [--dir DIR] [--force]
+```
+
+`install` writes `DIR/<name>/SKILL.md` (default `~/.claude/skills`; directories
+`0755`, files `0644`) and prints what it wrote. It refuses to overwrite a
+different file without `--force`, and refuses a symlink at `DIR/<name>` or
+`DIR/<name>/SKILL.md`. All its creates go through a directory handle opened on
+`DIR` (`os.Root`), so a symlink swapped in while it runs cannot redirect a write
+outside `DIR`. Replacing a file removes and recreates it, so that step is not
+atomic.
+
 ## Where it keeps things
 
 | What | Where |
@@ -69,11 +174,14 @@ All files are `0600` in `0700` directories.
 ## Layout
 
 ```
-cmd/vandag-tui/      entry point, login subcommand, startup + Connect wiring
+cmd/vandag-tui/      entry point; login, mcp and skills subcommands; startup + Connect wiring
 internal/domain/     ports of the web app's bucketing, mutations and RRULE logic
 internal/pbapi/      PocketBase REST, device auth and realtime (SSE) client
 internal/writequeue/ on-disk offline queue
 internal/cache/      read cache
+internal/taskops/    write path shared by the TUI and MCP: Writer, queue replay rules, task ids
+internal/mcpserver/  the MCP server (tools, sign-in handling, offline queue use)
+internal/skills/     embedded Claude Code skills and their installer
 internal/ui/         root model, screens, widgets, keymap, demo data
 ```
 

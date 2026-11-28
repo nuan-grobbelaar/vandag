@@ -1,0 +1,138 @@
+package main
+
+// `vandag-tui mcp`: the MCP server (internal/mcpserver) over stdio. This file
+// is only the wiring: it resolves the server like the TUI does and builds the
+// connect function from the TUI's own connect/refresher, so the stored
+// sign-in is used and refreshed in exactly the same way.
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"vandag/tui/internal/authstore"
+	"vandag/tui/internal/cache"
+	"vandag/tui/internal/domain"
+	"vandag/tui/internal/mcpserver"
+	"vandag/tui/internal/pbapi"
+)
+
+// runMCP is the `mcp` subcommand with the real token store and terminal streams.
+func runMCP(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
+	store, err := authstore.New()
+	if err != nil {
+		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runMCPWith(ctx, args, stdin, stdout, stderr, tuiDeps{store: store, newClient: pbapi.New})
+}
+
+// runMCPWith serves MCP on stdin/stdout until ctx ends or stdin closes.
+// Diagnostics go to stderr; stdout carries the protocol and nothing else.
+func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout, stderr io.Writer, d tuiDeps) int {
+	fs := flag.NewFlagSet("vandag-tui mcp", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", os.Getenv("VANDAG_SERVER"), "PocketBase server URL (or $VANDAG_SERVER)")
+	readOnly := fs.Bool("read-only", false, "register only the read tools")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "vandag-tui mcp: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	_, base, err := d.resolveServer(fs, *server)
+	if err != nil {
+		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		return 2
+	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	if base == "" {
+		log.Warn("no server configured: tools will say to sign in (use --server, $VANDAG_SERVER, or sign in with vandag-tui first)")
+	}
+	svc := mcpserver.New(mcpserver.Config{
+		Server:    base,
+		Connect:   d.mcpConnect(base),
+		QueuePath: d.queuePath, CachePath: d.cachePath, SeenPath: d.seenFile(),
+		Now:      d.now,
+		ReadOnly: *readOnly,
+		Version:  versionString(),
+		Log:      log,
+	})
+	if err := svc.Run(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		return 1
+	}
+	return 0
+}
+
+// mcpConnect is mcpserver.Config.Connect for base: the stored sign-in,
+// refreshed and resolved to a member by connect, the same call the TUI starts
+// with. It never starts a device sign-in. With the server unreachable it falls
+// back to the TUI's read cache for identity, so writes can still be queued.
+func (d tuiDeps) mcpConnect(base string) func(ctx context.Context) (mcpserver.Session, error) {
+	return func(ctx context.Context) (mcpserver.Session, error) {
+		if base == "" {
+			return mcpserver.Session{}, mcpserver.ErrNotSignedIn
+		}
+		client := d.newClient(base)
+		rf := &refresher{base: base, client: client, store: d.store, now: d.clock()}
+		sess := mcpserver.Session{Client: client, Maybe: rf.maybe, Renew: rf.force, Valid: rf.valid}
+		me, err := connect(ctx, base, d.store, client)
+		switch {
+		case err == nil:
+			sess.Me, sess.Household = me, me.Household
+			return sess, nil
+		case errors.Is(err, errNoToken), errors.Is(err, errSignedOut):
+			return mcpserver.Session{}, mcpserver.ErrNotSignedIn
+		case pbapi.IsNetworkFailure(err):
+			m, snap, ok := d.mcpOffline(base, client)
+			if !ok {
+				return mcpserver.Session{}, err
+			}
+			sess.Me, sess.Household, sess.Snapshot, sess.Offline = m, snap.Household.ID, &snap, true
+			return sess, nil
+		}
+		return mcpserver.Session{}, errors.New(domain.SanitizeText(err.Error()))
+	}
+}
+
+// mcpOffline is the identity and cached household of the last online run (the
+// TUI's offlineStart, without the UI).
+func (d tuiDeps) mcpOffline(base string, client *pbapi.Client) (me domain.Member, snap cache.Snapshot, ok bool) {
+	creds, err := d.store.Load(base)
+	if err != nil {
+		return me, snap, false
+	}
+	user := jwtUserID(creds.Token)
+	if user == "" {
+		return me, snap, false
+	}
+	cpath := d.cachePath
+	if cpath == "" {
+		cpath, _ = cache.DefaultPath(base, user)
+	}
+	if cpath == "" {
+		return me, snap, false
+	}
+	snap, err = cache.New(cpath).Load()
+	if err != nil || snap.Me == "" || snap.Household.ID == "" {
+		return me, snap, false
+	}
+	client.SetToken(creds.Token) // not refreshed: the server could not be asked
+	me = domain.Member{ID: snap.Me, User: user, Household: snap.Household.ID}
+	for _, m := range snap.Members {
+		if m.ID == snap.Me {
+			me = m
+		}
+	}
+	return me, snap, true
+}

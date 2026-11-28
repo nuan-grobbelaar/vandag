@@ -616,3 +616,34 @@ hook) is deferred.
 - Copy `device_auth.pb.js`.
 
 All of these touch the Pi and are done by hand, not by agents.
+
+## 10. MCP server
+
+`vandag-tui mcp` serves MCP over stdio (official Go SDK) so Claude Code or any
+MCP client can read and change the signed-in user's tasks, and
+`vandag-tui skills install|list|print` ships four Claude Code skills embedded
+in the binary (`internal/skills`, also served as MCP prompts). It is a second
+front end on what the TUI already has, not a second implementation: the stored
+sign-in is loaded, refreshed and resolved to a member by the same
+`connect`/`refresher` code as the TUI (never a device flow, never printing the
+token; with no sign-in the server still starts and every tool says to run
+`vandag-tui login`); reads use `domain`'s day bucketing and writes its payload
+builders (`QuickAddPayload` with a client id, `ToggleDoneForPatch`,
+`ClaimPatch`, `TaskEditPatch`); and a write that cannot reach the server goes
+into the same flock-protected `writequeue` file the TUI uses, replayed before
+each write and on a timer with the TUI's rules, which were moved out of
+`internal/ui` into `internal/taskops` for the purpose (a 401 keeps the queue
+and returns the not-signed-in error). Because titles, notes and member names
+are written by other people and read by a model, control and escape sequences
+are stripped from them (`SanitizeText`; printable text such as "ignore previous
+instructions" is not and cannot be removed), and they appear only as data in
+the `title`, `notes` and `name` fields of structured results, never built into
+prose, with the server instructions and every tool description declaring them
+untrusted data. Every other server-supplied value is constrained rather than
+passed through: ids must be alphanumeric, `type` and `role` are checked against
+their enums, a stored repeat rule is parsed against the grammar the app writes
+(never returned raw), and server error codes must look like codes. `delete_task`
+carries `destructiveHint`, a 404 on delete is only believed when the session is
+known to be good (as in queue replay), and `--read-only` registers only the read
+tools, never opens the queue file (it peeks at it without side effects) and
+never replays it.

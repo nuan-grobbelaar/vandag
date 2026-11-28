@@ -152,3 +152,31 @@ func TestDelete404WithAnExpiredTokenIsNotTakenAsAlreadyGone(t *testing.T) {
 		t.Fatalf("the delete must be the one kept: %+v", es)
 	}
 }
+
+func TestOnlineDelete404WithABadSessionIsNotTakenAsGone(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		valid    bool
+		renewErr error
+		wantBack bool
+	}{
+		{"expired token", false, nil, true},
+		{"refresh refused", true, pbapi.ErrUnauthorized, true},
+		{"session good", true, nil, false},
+	} {
+		fw := &fakeWriter{}
+		m := newW5(t, 80, 24, fw, nil)
+		m.cfg.TokenOK = func() bool { return c.valid }
+		m.cfg.Renew = func(context.Context) error { return c.renewErr }
+		m, cmd := do(openTaskScreen(t, m, "a1"), "d", "y")
+		fw.delErr = &pbapi.APIError{Status: 404}
+		m = settle(m, cmd)
+		back := countIn(m, "a1") == 1
+		if back != c.wantBack {
+			t.Errorf("%s: task back = %v, want %v (status %q)", c.name, back, c.wantBack, m.writeErr)
+		}
+		if c.wantBack && !strings.Contains(m.writeErr, "could not delete") {
+			t.Errorf("%s: error line %q", c.name, m.writeErr)
+		}
+	}
+}

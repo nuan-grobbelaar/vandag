@@ -63,6 +63,10 @@ go run ./cmd/vandag-tui --demo     # try it on built-in sample data
 go test -short ./...               # quick suite (~15 s); drop -short for the full one
 ```
 
+`vandag-tui mcp` is also an MCP server, so Claude Code can read and change your
+tasks (`claude mcp add vandag -- vandag-tui mcp`); see
+[MCP server and skills](tui/README.md#mcp-server-and-skills).
+
 ## Server hooks
 
 ```bash

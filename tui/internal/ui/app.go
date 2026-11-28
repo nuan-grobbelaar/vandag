@@ -21,6 +21,7 @@ import (
 
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/taskops"
 	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/ui/screens"
 	"vandag/tui/internal/ui/style"
@@ -76,21 +77,8 @@ func APILoader(c *pbapi.Client, household domain.HouseholdID) Loader {
 	}
 }
 
-// Writer saves a task change. It is injected so tests never touch the network
-// and --demo can keep its data in memory.
-type Writer interface {
-	// GetTask fetches the server's current copy of a task.
-	GetTask(ctx context.Context, id string) (domain.Task, error)
-	// UpdateTask applies a PATCH body (see domain.ToggleDoneForPatch,
-	// domain.ClaimPatch) to a task and returns the saved record.
-	UpdateTask(ctx context.Context, id string, patch map[string]any) (domain.Task, error)
-	// CreateTask POSTs a body from domain.QuickAddPayload / NewTaskPayload and
-	// returns the saved record. The client never sends household or
-	// created_by; the server stamps them.
-	CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error)
-	// DeleteTask removes a task.
-	DeleteTask(ctx context.Context, id string) error
-}
+// Writer saves a task change; it lives in taskops so the MCP server shares it.
+type Writer = taskops.Writer
 
 // APIWriter is the Writer that talks to PocketBase through pbapi.
 type APIWriter struct{ C *pbapi.Client }
@@ -118,7 +106,7 @@ func (w APIWriter) DeleteTask(ctx context.Context, id string) error {
 // writeTimeout bounds one write. A timeout is a network failure like any
 // other: the write is queued (a create that did reach the server before the
 // timeout would then be made twice, as on the web).
-const writeTimeout = 20 * time.Second
+const writeTimeout = taskops.WriteTimeout
 
 // SeenStore remembers when the Updates screen was last left (UpdatesContext's
 // localStorage key). Times are milliseconds since the epoch; 0 = never.
@@ -1008,7 +996,7 @@ func (m Model) writePatch(task domain.Task, build func(domain.Task) map[string]a
 				return taskSavedMsg{task: server} // already mine
 			}
 			if len(server.Assignee) > 0 {
-				return writeFailedMsg{before: before, patch: patch, err: claimedError{by: server.Assignee}}
+				return writeFailedMsg{before: before, patch: patch, err: claimedError{By: server.Assignee}}
 			}
 		}
 		if fresh && intent != nil && intent.Kind == writequeue.IntentToggle {
@@ -1436,11 +1424,22 @@ func (m Model) deleteTask(tk domain.Task) (tea.Model, tea.Cmd) {
 	m.tasks = withoutTask(m.tasks, tk.ID)
 	m = m.setInflight(tk.ID, map[string]any{"deleted": true}).setDeleting(tk.ID, true)
 	m = m.pop().sync() // back to the list: leaveIfGone would do it too
+	valid, renew := m.cfg.TokenOK, m.cfg.Renew
 	cmd := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
-		// 404: someone else deleted it first, which is what was wanted (as in the queue drain).
-		if err := w.DeleteTask(ctx, tk.ID); err != nil && !isNotFound(err) {
+		// 404: someone else deleted it first, which is what was wanted (as in the
+		// queue drain), unless the session is not known to be good: an expired
+		// token is anonymous to PocketBase and answers 404 too.
+		err := w.DeleteTask(ctx, tk.ID)
+		if err != nil && isNotFound(err) {
+			if out, bad := taskops.NotSure(ctx, taskops.SessionCheck(valid, renew)); bad {
+				err = out.Err
+			} else {
+				err = nil
+			}
+		}
+		if err != nil {
 			return deleteFailedMsg{task: tk, index: idx, err: err}
 		}
 		return taskDeletedMsg{id: tk.ID}

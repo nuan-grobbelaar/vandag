@@ -50,9 +50,7 @@ package ui
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
@@ -61,6 +59,7 @@ import (
 	"vandag/tui/internal/cache"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
+	"vandag/tui/internal/taskops"
 	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/writequeue"
 )
@@ -121,37 +120,21 @@ func (m Model) queuedCreate(id domain.TaskID) bool {
 	return false
 }
 
-// idAlphabet and idLength are the vandag_tasks id field: ^[a-z0-9]+$, 15
-// characters (vandag-pb-schema.json: min 15, max 15, the same as PocketBase's
-// own autogeneratePattern [a-z0-9]{15}).
-const (
-	idAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	idLength   = 15
-)
+// Names the replay logic had before it moved to taskops (shared with the MCP
+// server); the UI keeps using them.
+type claimedError = taskops.ClaimedError
 
 // NewTaskID is a fresh record id a client may send in a create.
-func NewTaskID() string {
-	out := make([]byte, 0, idLength)
-	var buf [32]byte
-	for len(out) < idLength {
-		_, _ = rand.Read(buf[:])
-		for _, b := range buf {
-			if b >= 252 { // 252 = 7*36: reject the tail so every letter is equally likely
-				continue
-			}
-			out = append(out, idAlphabet[int(b)%len(idAlphabet)])
-			if len(out) == idLength {
-				break
-			}
-		}
-	}
-	return string(out)
-}
+func NewTaskID() string { return taskops.NewTaskID() }
 
-// claimedError says a claim lost the race: the task has an assignee now.
-type claimedError struct{ by []domain.MemberID }
-
-func (claimedError) Error() string { return "already claimed" }
+var (
+	verdictOf      = taskops.VerdictOf
+	statusOf       = taskops.StatusOf
+	sessionCheck   = taskops.SessionCheck
+	isUnauthorized = taskops.IsUnauthorized
+	isNotFound     = taskops.IsNotFound
+	replayFunc     = taskops.ReplayFunc
+)
 
 // memberNames is "Alex and Kimberly" for ids (unknown ids read "someone").
 func (m Model) memberNames(ids []domain.MemberID) string {
@@ -173,87 +156,27 @@ func (m Model) memberNames(ids []domain.MemberID) string {
 
 // errText is the one-line text of a failed write.
 func (m Model) errText(err error) string {
-	var ce claimedError
+	var ce taskops.ClaimedError
 	if errors.As(err, &ce) {
-		return "already claimed by " + m.memberNames(ce.by)
+		return "already claimed by " + m.memberNames(ce.By)
 	}
 	return writeErrorText(err)
 }
 
 const authExpiredText = "sign-in expired — run vandag-tui login, queued changes are kept"
 
-// tempTask is the task shown for a queued create. The payload may have come
-// back from the queue file, where its typed values are plain strings.
+// tempTask is the task shown for a queued create.
 func (m Model) tempTask(id domain.TaskID, payload map[string]any) domain.Task {
-	t := domain.NewTaskFromPayload(id, m.household.ID, m.me, payload)
-	if s, ok := payload["type"].(string); ok {
-		t.Type = domain.TaskType(s)
-	}
-	if s, ok := payload["source"].(string); ok {
-		t.Source = domain.TaskSource(s)
-	}
-	return t
+	return taskops.TempTask(id, m.household.ID, m.me, payload)
 }
 
-// overlayQueue lays the queued writes over tasks (useTasks.ts): queued
-// creates keep a temporary task (old has the one the user already sees),
-// queued deletes hide the record, queued updates stay applied, oldest first
-// so a later edit wins on the same field. It never modifies tasks.
+// overlayQueue lays the queued writes over tasks (see taskops.Overlay).
 func (m Model) overlayQueue(tasks, old []domain.Task) []domain.Task {
-	if len(m.qEntries) == 0 {
-		return tasks
-	}
-	out := append([]domain.Task(nil), tasks...)
-	for _, e := range m.qEntries {
-		if e.Action != writequeue.Create || hasTask(out, e.TempID) {
-			continue
-		}
-		if i := indexOfTask(old, e.TempID); i >= 0 {
-			out = append(out, old[i])
-		} else {
-			out = append(out, m.tempTask(e.TempID, e.Data))
-		}
-	}
-	hidden := map[domain.TaskID]bool{}
-	for _, e := range m.qEntries {
-		switch e.Action {
-		case writequeue.Delete:
-			hidden[e.RecordID] = true
-		case writequeue.Update:
-			i := indexOfTask(out, e.RecordID)
-			if i < 0 {
-				continue
-			}
-			out[i] = domain.ApplyPatch(out[i], entryPatch(out[i], e))
-		}
-	}
-	if len(hidden) > 0 {
-		kept := out[:0:0]
-		for _, t := range out {
-			if !hidden[t.ID] {
-				kept = append(kept, t)
-			}
-		}
-		out = kept
-	}
-	return out
+	return taskops.Overlay(tasks, old, m.qEntries, m.household.ID, m.me)
 }
 
-// entryPatch is the patch an update entry shows on t. A toggle intent is
-// rebuilt from t as it is now.
-func entryPatch(t domain.Task, e writequeue.Entry) map[string]any {
-	if in := e.Intent; in != nil && in.Kind == writequeue.IntentToggle {
-		return domain.ToggleDoneForPatch(t, in.Member, in.Done, intentTime(in))
-	}
-	return e.Data
-}
-
-func intentTime(in *writequeue.Intent) time.Time {
-	if at, err := time.Parse(time.RFC3339Nano, in.At); err == nil {
-		return at
-	}
-	return time.Now()
-}
+// entryPatch is the patch an update entry shows on t.
+func entryPatch(t domain.Task, e writequeue.Entry) map[string]any { return taskops.EntryPatch(t, e) }
 
 func indexOfTask(ts []domain.Task, id domain.TaskID) int {
 	for i, t := range ts {
@@ -426,160 +349,6 @@ func (m Model) startDrain() (Model, tea.Cmd) {
 	}
 }
 
-// verdictOf judges a failed replay (see the comment at the top of the file).
-func verdictOf(err error) writequeue.Verdict {
-	if pbapi.IsRetryable(err) {
-		return writequeue.Retry
-	}
-	var ae *pbapi.APIError
-	if errors.As(err, &ae) {
-		switch s := ae.Status; {
-		case s == http.StatusUnauthorized, s == http.StatusRequestTimeout, s == http.StatusTooManyRequests, s >= 500:
-			return writequeue.Retry
-		case s >= 400:
-			return writequeue.Drop
-		}
-	}
-	return writequeue.Retry // not a refusal we recognise: keep the write
-}
-
-func statusOf(err error) int {
-	var ae *pbapi.APIError
-	if errors.As(err, &ae) {
-		return ae.Status
-	}
-	return 0
-}
-
-// sessionCheck is the question "is the sign-in good?" asked when a replay
-// gets 404 or 403. An expired token is no; otherwise one refresh is tried per
-// drain (a refresh 401 is no). nil when there is nothing to ask.
-func sessionCheck(valid func() bool, renew func(context.Context) error) func(context.Context) error {
-	if valid == nil || renew == nil {
-		return nil
-	}
-	var done bool
-	var res error
-	return func(ctx context.Context) error {
-		if !valid() {
-			return pbapi.ErrUnauthorized
-		}
-		if !done {
-			done, res = true, renew(ctx)
-		}
-		return res
-	}
-}
-
-// notSure runs the session check for a 404 that would be taken as success: bad
-// is true, with the outcome that keeps the entry, when the session is not known
-// to be good.
-func notSure(ctx context.Context, check func(context.Context) error) (writequeue.Outcome, bool) {
-	if check == nil {
-		return writequeue.Outcome{}, false
-	}
-	if err := check(ctx); err != nil {
-		if errors.Is(err, pbapi.ErrUnauthorized) {
-			err = &pbapi.APIError{Status: http.StatusUnauthorized}
-		}
-		return writequeue.Outcome{Verdict: writequeue.Retry, Err: err}, true
-	}
-	return writequeue.Outcome{}, false
-}
-
-func isUnauthorized(err error) bool {
-	var ae *pbapi.APIError
-	return errors.As(err, &ae) && ae.Status == http.StatusUnauthorized
-}
-
-func isNotFound(err error) bool {
-	var ae *pbapi.APIError
-	return errors.As(err, &ae) && ae.Status == http.StatusNotFound
-}
-
-// replayFunc sends one queued entry to the server and says what became of it.
-func replayFunc(w Writer, saved map[string]domain.Task, check func(context.Context) error) writequeue.ReplayFunc {
-	return func(ctx context.Context, e writequeue.Entry) writequeue.Outcome {
-		ctx, cancel := context.WithTimeout(ctx, writeTimeout)
-		defer cancel()
-		fail := func(err error) writequeue.Outcome {
-			// 404 and 403 are what an expired token looks like (it is anonymous
-			// to PocketBase): drop the entry only if the session is known good.
-			if status := statusOf(err); (status == http.StatusNotFound || status == http.StatusForbidden) && check != nil {
-				if cerr := check(ctx); cerr != nil {
-					if errors.Is(cerr, pbapi.ErrUnauthorized) {
-						cerr = &pbapi.APIError{Status: http.StatusUnauthorized}
-					}
-					return writequeue.Outcome{Verdict: writequeue.Retry, Err: cerr}
-				}
-			}
-			return writequeue.Outcome{Verdict: verdictOf(err), Err: err}
-		}
-		switch e.Action {
-		case writequeue.Create:
-			rec, err := w.CreateTask(ctx, e.Data)
-			var ae *pbapi.APIError
-			if errors.As(err, &ae) && ae.IDExists() && e.TempID != "" {
-				// An earlier send of this very create got through (its answer
-				// was lost): the record is on the server. Adopt it.
-				rec, err = w.GetTask(ctx, e.TempID)
-			}
-			if err != nil {
-				return fail(err)
-			}
-			if rec.ID == "" {
-				return writequeue.Outcome{Verdict: writequeue.Drop, Err: errors.New("the server returned no record")}
-			}
-			saved[e.ID] = rec
-			return writequeue.Outcome{Verdict: writequeue.Done, NewID: rec.ID}
-		case writequeue.Delete:
-			err := w.DeleteTask(ctx, e.RecordID)
-			if isNotFound(err) {
-				if out, bad := notSure(ctx, check); bad {
-					return out // the 404 may be the expired token's, not "already gone"
-				}
-				err = nil // already gone: what the user wanted
-			}
-			if err != nil {
-				return fail(err)
-			}
-			return writequeue.Outcome{Verdict: writequeue.Done}
-		default:
-			patch := e.Data
-			if in := e.Intent; in != nil {
-				// A toggle rebuilds its patch from the server's copy as it is
-				// now, so another member's completion is kept. A claim checks
-				// that nobody claimed the task meanwhile.
-				server, err := w.GetTask(ctx, e.RecordID)
-				if err != nil {
-					return fail(err)
-				}
-				server = domain.SanitizeTask(server)
-				switch in.Kind {
-				case writequeue.IntentToggle:
-					patch = domain.ToggleDoneForPatch(server, in.Member, in.Done, intentTime(in))
-				case writequeue.IntentClaim:
-					if len(server.Assignee) == 1 && server.Assignee[0] == in.Member {
-						saved[e.ID] = server // already mine
-						return writequeue.Outcome{Verdict: writequeue.Done}
-					}
-					if len(server.Assignee) > 0 {
-						return writequeue.Outcome{Verdict: writequeue.Drop, Err: claimedError{by: server.Assignee}}
-					}
-				}
-			}
-			rec, err := w.UpdateTask(ctx, e.RecordID, patch)
-			if err != nil {
-				return fail(err)
-			}
-			if rec.ID != "" {
-				saved[e.ID] = rec
-			}
-			return writequeue.Outcome{Verdict: writequeue.Done}
-		}
-	}
-}
-
 // onDrainDone applies a drain's results to the model.
 func (m Model) onDrainDone(msg drainDoneMsg) (Model, tea.Cmd) {
 	if msg.q != nil && msg.q != m.queue {
@@ -690,9 +459,9 @@ func (m Model) revertDropped(r writequeue.Result) Model {
 			}
 		}
 	}
-	var ce claimedError
+	var ce taskops.ClaimedError
 	if errors.As(r.Outcome.Err, &ce) {
-		m.writeErr = "already claimed by " + m.memberNames(ce.by)
+		m.writeErr = "already claimed by " + m.memberNames(ce.By)
 		return m
 	}
 	what := "could not sync"

@@ -66,6 +66,11 @@ stored sign-in it opens on a sign-in screen (approve a code in your browser).
 
 commands:
   login --server URL   sign in with a code approved in your browser
+  mcp [--server URL] [--read-only]
+                       serve MCP over stdio, so Claude Code can read and
+                       change your tasks (claude mcp add vandag -- vandag-tui mcp)
+  skills list|print|install
+                       the Claude Code skills that go with it
   version              print the version (also --version)
   help                 show this message
 `)
@@ -104,6 +109,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "mcp":
+		return runMCP(args[1:], os.Stdin, stdout, stderr)
+	case "skills":
+		return runSkills(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -404,25 +413,10 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 	// Which server: --server, else $VANDAG_SERVER, else the last one used.
 	// An explicit one that is not usable is an error; a remembered one that
 	// is not just prefills the Connect screen.
-	prefill, base := strings.TrimSpace(*server), ""
-	if prefill != "" {
-		source := "VANDAG_SERVER"
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "server" {
-				source = "--server"
-			}
-		})
-		b, err := normalizeFrom(source, prefill)
-		if err != nil {
-			fmt.Fprintln(stderr, "vandag-tui:", err)
-			return 2
-		}
-		base, prefill = b, b
-	} else if p := d.stateFile(); p != "" {
-		prefill = serverstate.Store{Path: p}.Load()
-		if b, err := parseServer(prefill); err == nil {
-			base = b
-		}
+	prefill, base, err := d.resolveServer(fs, *server)
+	if err != nil {
+		fmt.Fprintln(stderr, "vandag-tui:", err)
+		return 2
 	}
 
 	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}}
@@ -438,6 +432,34 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		return 1
 	}
 	return 0
+}
+
+// resolveServer works out which server a command uses: the --server flag (set
+// on fs) or $VANDAG_SERVER, else the last one signed in to. An explicit one
+// that is not usable is an error; a remembered one that is not leaves base
+// empty (prefill still has it, to show on the Connect screen).
+func (d tuiDeps) resolveServer(fs *flag.FlagSet, server string) (prefill, base string, err error) {
+	prefill = strings.TrimSpace(server)
+	if prefill != "" {
+		source := "VANDAG_SERVER"
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "server" {
+				source = "--server"
+			}
+		})
+		b, err := normalizeFrom(source, prefill)
+		if err != nil {
+			return "", "", err
+		}
+		return b, b, nil
+	}
+	if p := d.stateFile(); p != "" {
+		prefill = serverstate.Store{Path: p}.Load()
+		if b, err := parseServer(prefill); err == nil {
+			base = b
+		}
+	}
+	return prefill, base, nil
 }
 
 // startConfig decides how the program starts (§5.1): on Today when the stored

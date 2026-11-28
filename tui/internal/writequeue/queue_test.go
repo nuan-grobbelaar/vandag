@@ -594,3 +594,44 @@ func TestReplayMarksACreateBeforeSendingIt(t *testing.T) {
 		t.Fatalf("a create that was attempted must not be cancellable: %v", err)
 	}
 }
+
+func TestPeekHasNoSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "a", "b", "queue.json")
+	if n := Peek(missing); n != 0 {
+		t.Errorf("missing: %d", n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a")); !os.IsNotExist(err) {
+		t.Error("Peek created a directory")
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := Peek(bad); n != 0 {
+		t.Errorf("corrupt: %d", n)
+	}
+	if b, _ := os.ReadFile(bad); string(b) != "{nope" {
+		t.Error("corrupt file changed")
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("files appeared: %v", ents)
+	}
+	good := filepath.Join(dir, "good.json")
+	q, err := Open(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = q.Enqueue(Entry{Action: Delete, RecordID: "x"})
+	_, _ = q.Enqueue(Entry{Action: Delete, RecordID: "y"})
+	before, _ := os.ReadDir(dir)
+	if n := Peek(good); n != 2 || len(PeekEntries(good)) != 2 || PeekEntries(good)[0].RecordID != "x" {
+		t.Errorf("good: %d", n)
+	}
+	if after, _ := os.ReadDir(dir); len(after) != len(before) {
+		t.Error("Peek left files")
+	}
+	if Peek("") != 0 {
+		t.Error("empty path")
+	}
+}

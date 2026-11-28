@@ -194,6 +194,28 @@ func DefaultPath(server, user string) (string, error) {
 	return filepath.Join(dir, "vandag", FileName(server, user)), nil
 }
 
+// PeekEntries reads the queue file at path without any side effect: no
+// directory is created, no lock is taken, a bad file is not set aside. A
+// missing, unreadable or invalid file reads as empty. It is for read-only
+// callers that must not touch the disk; use Open to change the queue.
+func PeekEntries(path string) []Entry {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var d document
+	if json.Unmarshal(data, &d) != nil || d.Version != version {
+		return nil
+	}
+	return d.Entries
+}
+
+// Peek is len(PeekEntries(path)).
+func Peek(path string) int { return len(PeekEntries(path)) }
+
 // Open returns the queue stored at path (empty if there is no file). A file
 // that is not valid is set aside (see the package comment) and Open returns an
 // empty queue together with an error wrapping ErrCorrupt, so the caller can
