@@ -45,14 +45,14 @@ export function useTasks(): { tasks: Task[]; loading: boolean; offline: boolean 
 /**
  * A Task as it will look once a queued create syncs, built from the create
  * payload (which carries the client-chosen id). Server-stamped fields get
- * stand-ins: `household` stays empty (the client never sends it),
+ * stand-ins: `household` is the one the entry was queued in (empty for an old entry),
  * `created_by` is left unset so it isn't mistaken for another member's task
  * in the Updates feed, and created/updated are the time it was queued.
  */
 function taskFromCreate(entry: QueueEntry): Task {
   const at = new Date(entry.queuedAt).toISOString();
   return {
-    household: '',
+    household: entry.household ?? '',
     assignee: [],
     status: 'open',
     created: at,

@@ -118,7 +118,9 @@ Also waiting to deploy (from the 2026-11-27 fixes):
 6. Copy the fixed `pb_hooks/recurrence.pb.js` (duplicate-occurrence guard,
    weekly INTERVAL >= 58 fix, rotation fix), then restart PocketBase.
 7. Rebuild and redeploy the web app so the offline-queue fixes reach users.
-   Queued entries already in browsers are compatible.
+   Queued entries already in browsers are compatible. The same build carries
+   step 4 (account page, household switcher; `tui-design.md` §11.10): deploy it
+   with or after the step-3 hooks.
 
 ## Schema file drift
 
@@ -130,19 +132,12 @@ deploy step 1 may already be done; check the admin UI before importing.
 
 ## Several households per account (step 3, `tui-design.md` §11.9) — left for later
 
-Found while building it; the TUI and the server side are done, these are not. (The cap of 10 and
-`completed_by`/`rotation` are no longer open: see §11.9.)
+Found while building it; the TUI, the web app (§11.10) and the server side are done, these are not. (The cap of 10,
+`completed_by`/`rotation` and the web app with several memberships are no longer open: see §11.9, §11.10.)
 
-1. **Web app with several memberships (step 4).** `src/auth/AuthContext.tsx`
-   resolves `me` as the first member row and the web never sends `household`, so
-   for an account in several households the web shows the lists of all of them
-   mixed and every task create is refused with "choose one by sending
-   `household`". **After step 3 is deployed, a user with several memberships
-   cannot create tasks from the web app until step 4.** Fine while nobody has a
-   second household; step 4 adds the switcher and makes the web send `household`.
-2. **`logout` only finds the files of households that a context names.** The
+1. **`logout` only finds the files of households that a context names.** The
    cache, queue and seen stamp of a household whose context was removed stay on
    disk until deleted by hand.
-3. **Realtime events carry no household filter at the server.** An account in
+2. **Realtime events carry no household filter at the server.** An account in
    several households is sent the record events of all of them; the TUI drops the
    other households' (`pbapi.OnlyHousehold`), but the bytes still arrive.

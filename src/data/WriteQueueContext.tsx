@@ -6,7 +6,8 @@ import { useToast } from './ToastContext';
 import { failureReason } from './networkError';
 import { ClaimConflictError, claimConflictMessage } from './claim';
 import { discardEntry, drainQueue, isDrainBlocked, now as queueNow, resumeDrain, type DrainHooks } from './drain';
-import { list, QUEUE_CHANGED_EVENT, type QueueEntry } from './writeQueue';
+import { adoptLegacyEntries, list, QUEUE_CHANGED_EVENT, type QueueEntry } from './writeQueue';
+import { entriesFor } from './queueScope';
 
 interface WriteQueueContextValue {
   /** recordIds with a queued-but-not-yet-synced write, for the "will sync" badge. */
@@ -46,7 +47,7 @@ const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(unde
  * actually open.
  */
 export function WriteQueueProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, ready, householdId, userId } = useAuth();
   const { notify } = useToast();
   const { tasks, members } = useData();
   const drainRef = useRef<(() => Promise<void>) | null>(null);
@@ -61,7 +62,9 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
   const [pendingCreates, setPendingCreates] = useState<Map<string, QueueEntry>>(new Map());
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    // Only the active household's entries are shown and drained; the others wait
+    // for their household. Not before it is known (see AuthContext).
+    if (!isAuthenticated || !ready) {
       setPendingRecordIds(new Set());
       setPendingOps(new Map());
       setPendingDeletes(new Set());
@@ -73,7 +76,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
 
     async function refreshPending() {
-      const entries = await list();
+      const entries = entriesFor(await list());
       if (cancelled) return;
       setPendingRecordIds(new Set(entries.filter((e): e is QueueEntry & { recordId: string } => !!e.recordId).map((e) => e.recordId)));
 
@@ -119,6 +122,8 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
         });
       },
       onAuthLost: (kept) => {
+        // A deliberate sign-out (the effect is being torn down, or nothing was left): nothing to say.
+        if (cancelled || kept === 0) return;
         notify(`Signed out — sign in again; ${kept} queued ${kept === 1 ? 'change is' : 'changes are'} kept`);
       },
     };
@@ -175,15 +180,28 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
     const tick = setInterval(() => {
       if (cancelled || document.visibilityState !== 'visible' || isDrainBlocked()) return;
       void list()
-        .then((entries) => {
+        .then((all) => {
+          const entries = entriesFor(all);
           const now = queueNow();
           if (!cancelled && entries.some((e) => !(e.nextAttemptAt && e.nextAttemptAt > now))) drain();
         })
         .catch(() => {});
     }, QUEUE_RETRY_INTERVAL_MS);
 
-    refreshPending();
-    drain();
+    const start = () => {
+      if (cancelled) return;
+      refreshPending();
+      drain();
+    };
+    if (householdId) {
+      // Entries from before they carried a household belong to the one active
+      // now. Written down first, so switching households later cannot hand them on.
+      void adoptLegacyEntries(householdId, userId ?? null)
+        .catch((err) => console.warn('writeQueue: could not adopt old entries', err))
+        .then(start);
+    } else {
+      start();
+    }
     window.addEventListener('online', drain);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
@@ -198,7 +216,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
     };
-  }, [isAuthenticated, notify]);
+  }, [isAuthenticated, ready, householdId, userId, notify]);
 
   // Always mounted — deliberately not inside the effect above, which doesn't
   // run while signed out. A new sign-in lifts a 401 block; without this a

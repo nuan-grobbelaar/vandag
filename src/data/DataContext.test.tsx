@@ -72,7 +72,7 @@ vi.mock('../pb', () => {
   };
   return { pb: { realtime: rt, authStore: { isValid: true, onChange: () => () => {} } }, tasksCollection, membersCollection };
 });
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true }) }));
+vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true, ready: true, householdId: null }) }));
 
 import { DataProvider, useData } from './DataContext';
 

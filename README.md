@@ -39,6 +39,15 @@ npm run lint
 npm run build                # tsc --noEmit && vite build
 ```
 
+An account can belong to several households. The web app picks one (your saved
+choice, else the only one, else the first by name), shows a switcher on the
+**Account** page (footer link; not shown in kiosk mode), and can create another
+household there. Members, tasks, realtime and the offline queue follow the
+active household. It needs the step-3 server hooks (`docs/tui-design.md` §11.9
+and §11.10: deploy the hooks first, then this web build). To copy a local
+`vandag-tui` context into a household, use `vandag-tui import`
+([`tui/README.md`](tui/README.md#import-a-local-context-into-a-household)).
+
 `VITE_PB_URL` is baked into the bundle at build time. Only `src/pb.ts` and
 `src/auth/AuthContext.tsx` import the PocketBase client directly; views use
 the `src/data/*` hooks. Styling is a neo-brutalist Tailwind v4 theme (tokens in

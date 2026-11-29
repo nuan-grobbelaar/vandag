@@ -9,7 +9,7 @@ const notify = vi.hoisted(() => vi.fn());
 
 vi.mock('../pb', () => ({ tasksCollection: col, pb: { authStore: { isValid: true, onChange: () => () => {} } } }));
 vi.mock('./writeQueue', async () => (await import('./queueTestkit')).memoryQueue);
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true }) }));
+vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true, ready: true, householdId: null }) }));
 vi.mock('./DataContext', () => ({
   useData: () => ({ tasks: data.tasks, members: [], loadingTasks: false, offline: true }),
 }));

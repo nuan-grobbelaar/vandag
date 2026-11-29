@@ -10,7 +10,7 @@ import { KioskCycler } from './kiosk/KioskCycler';
 export function App() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isAuthenticated, ready, isKiosk } = useAuth();
+  const { isAuthenticated, ready, isKiosk, needsHouseholdChoice, household } = useAuth();
   const { members } = useMembers();
   const { newTasks, markSeen } = useUpdates();
   const dayMatch = useMatch('/day/:memberId');
@@ -21,6 +21,7 @@ export function App() {
   const taskMatch = useMatch('/task/:taskId');
   const updatesMatch = useMatch('/updates');
   const linkMatch = useMatch('/link');
+  const accountMatch = useMatch('/account');
 
   const today = new Date().toLocaleDateString('en-GB', {
     weekday: 'short',
@@ -36,7 +37,9 @@ export function App() {
   const memberName = (activeMember?.name ?? '').toUpperCase();
   const title = newTaskMatch
     ? 'NEW TASK'
-    : linkMatch
+    : accountMatch
+      ? 'ACCOUNT'
+      : linkMatch
       ? 'LINK DEVICE'
       : updatesMatch
       ? 'UPDATES'
@@ -67,7 +70,7 @@ export function App() {
             {/* Always two lines here, even on /inbox — an invisible placeholder
                 keeps the header the same height everywhere instead of growing
                 only on day views. */}
-            {taskMatch || updatesMatch ? (
+            {taskMatch || updatesMatch || accountMatch ? (
               <button
                 type="button"
                 onClick={() => {
@@ -95,6 +98,14 @@ export function App() {
             )}
           </div>
         </header>
+        {needsHouseholdChoice && !isKiosk && !accountMatch && (
+          <Link
+            to="/account"
+            className="border-b-2 border-ink bg-accent px-[18px] py-2 text-[13px] font-extrabold uppercase tracking-wide text-ink"
+          >
+            Showing {household?.name ?? 'a household'} — you are in several. Choose →
+          </Link>
+        )}
         <AvatarSwitcher />
         <main className="flex-1">
           <Outlet />
@@ -103,6 +114,11 @@ export function App() {
           <Link to="/task/new" className="text-[15px] font-extrabold uppercase tracking-wide text-accent">
             [ + Quick add ]
           </Link>
+          {!isKiosk && (
+            <Link to="/account" className="mt-3 block text-[11px] font-extrabold uppercase tracking-wide text-white/60 underline">
+              Account
+            </Link>
+          )}
         </footer>
       </div>
     </div>

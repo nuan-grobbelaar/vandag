@@ -4,6 +4,7 @@ import { classifyReplayFailure, isAlreadyExists } from './networkError';
 import { judgeClaim } from './claim';
 import { mergeLegacyCompletions, buildTogglePatch } from './sharedToggle';
 import { list, recordFailure, remove, type QueueEntry } from './writeQueue';
+import { entriesFor } from './queueScope';
 
 /**
  * Backoff after consecutive server errors (5xx/429/408) on one entry. Once
@@ -96,7 +97,10 @@ function isLegacyClaim(entry: QueueEntry): boolean {
 async function replay(entry: QueueEntry, sentValid: boolean): Promise<void> {
   if (entry.action === 'create') {
     try {
-      await tasksCollection.create(entry.data);
+      // A create queued before entries carried a household has none in its body:
+      // it belongs to the household that adopted it (writeQueue.adoptLegacyEntries).
+      const body = entry.household && !entry.data.household ? { ...entry.data, household: entry.household } : entry.data;
+      await tasksCollection.create(body);
     } catch (err) {
       // A previous attempt reached the server but its answer was lost: the
       // client-chosen id is taken, so adopt that record instead of duplicating.
@@ -170,7 +174,7 @@ export function drainQueue(hooks: DrainHooks): Promise<void> {
 
 async function loseAuth(hooks: DrainHooks, run: Run): Promise<void> {
   authBlocked = true;
-  run.authLost = (await list()).length;
+  run.authLost = entriesFor(await list()).length;
   run.notified.add(hooks);
   hooks.onAuthLost(run.authLost);
 }
@@ -182,7 +186,8 @@ async function drainLoop(hooks: DrainHooks, run: Run): Promise<void> {
   const blocked = new Set<string>();
 
   for (;;) {
-    const entries = (await list()).filter(
+    // Only the active household's entries: the others wait until it is active again.
+    const entries = entriesFor(await list()).filter(
       (e) => !skipped.has(e.id) && !(e.recordId && blocked.has(e.recordId)),
     );
     if (entries.length === 0) return;

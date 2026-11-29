@@ -28,6 +28,14 @@ export interface QueueEntry {
    * mistake it for an old-shape claim and check it.
    */
   plainEdit?: boolean;
+  /**
+   * Optional: the household the change was made in (set by mutations.ts).
+   * Only the active household's entries are replayed or shown. Absent on
+   * entries queued before several households existed (see queueScope.ts).
+   */
+  household?: string;
+  /** Optional: the user (id) who made it; only that user's session replays or shows it. Absent on old entries. */
+  owner?: string;
   /** Optional task title, for the "Couldn't sync “…”" toast. */
   label?: string;
   /** Optional: consecutive server-error (5xx/429/408) replay failures. */
@@ -165,4 +173,51 @@ export async function recordFailure(
   } finally {
     db.close();
   }
+}
+
+/**
+ * Give every entry that predates `household`/`owner` to this user and household
+ * (see queueScope.ts: the first user to open the app after the upgrade). An
+ * entry that has an owner is never touched, so a second user cannot take it.
+ * Returns how many it changed.
+ */
+export async function adoptLegacyEntries(household: string, owner: string | null): Promise<number> {
+  const db = await openDb();
+  let changed = 0;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const all = store.getAll();
+      all.onsuccess = () => {
+        for (const row of all.result as QueueEntry[]) {
+          if (row.owner || (row.household && !owner)) continue;
+          store.put({ ...row, household: row.household ?? household, ...(owner ? { owner } : {}) });
+          changed++;
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+  if (changed > 0) notifyChanged();
+  return changed;
+}
+
+/** Delete every queued entry (signing out on purpose, with the user's say-so). */
+export async function clearQueue(): Promise<void> {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+  notifyChanged();
 }

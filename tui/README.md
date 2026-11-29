@@ -116,8 +116,25 @@ vandag-tui context add work --server https://pb.example.com --household abc123de
 - **Needs the new server hooks** (`pb_hooks/stamp.pb.js`, `households.pb.js`,
   `docs/tui-design.md` §11.9.7). Without them a second household cannot be made,
   and an account with several households cannot create tasks.
-- Inviting someone else into a household, and importing a local context into a
-  household, are not done yet (the web app comes next).
+- Inviting someone else into a household is not done yet. The web app has an
+  account page with a household switcher (see the top-level README).
+
+### Import a local context into a household
+
+```bash
+vandag-tui import --from work --dry-run             # what would happen; sends nothing
+vandag-tui import --from work [--into home]         # --into defaults to the current context
+```
+
+Copies every task of the local context `work` into the household of the server
+context `--into`, keeping their ids, so running it again skips what is already
+there and only retries what failed. Your local member becomes you in that
+household (assignee, rotation, completed-by); due date, all-day, type, status,
+done time, repeat rule, series and notes are kept. It prints one line per task
+and `Imported N, skipped M (already there), failed K` (exit 1 if any failed). The
+local file is never changed or deleted. It needs a stored sign-in
+(`vandag-tui login`) and refuses a server `--from` or a local `--into`. See
+`docs/tui-design.md` §11.10.5.
 
 ### Local contexts
 

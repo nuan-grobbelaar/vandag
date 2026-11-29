@@ -1,7 +1,9 @@
 // createTask, assign/claim, toggleDone (§3.4 flows). Wired in M1.
-// Client never sends `household` on create — stamp.pb.js sets it server-side (§4.4).
+// A create carries the active household (queueScope.ts): stamp.pb.js requires it when the account
+// has several memberships and checks it always (docs/tui-design.md §11.9.1).
 import { tasksCollection } from '../pb';
 import { enqueue, hasPendingFor, type QueueEntry } from './writeQueue';
+import { writeScope } from './queueScope';
 import { newTaskId } from './taskId';
 import { buildTogglePatch, type ClaimIntent, type ToggleIntent } from './sharedToggle';
 import { judgeClaim } from './claim';
@@ -69,25 +71,33 @@ function serialise<T>(key: string, fn: (timedOut: boolean) => Promise<T>): Promi
  * overwrite it when the queue drains, so it goes in behind it instead.
  * Per-record serialisation (above) makes that check see every earlier write.
  */
-function sendOrQueue<T>(
+async function sendOrQueue<T>(
   entry: Omit<QueueEntry, 'id' | 'queuedAt'>,
   live: () => Promise<T>,
 ): Promise<SendResult<T>> {
+  // Read once, now: the household may be switched while this write waits or is
+  // in flight, and it must be queued for the one it was made in. Refuses
+  // (NoHouseholdError) when none is known, so no entry exists without one.
+  const scope = writeScope();
   const run = async (timedOut = false): Promise<SendResult<T>> => {
     if (entry.recordId && (timedOut || (await hasPendingFor(entry.recordId)))) {
-      await enqueue(entry);
+      await enqueueHere(entry, scope);
       return { queued: true };
     }
     try {
       return { queued: false, value: await live() };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
-      await enqueue(entry);
+      await enqueueHere(entry, scope);
       return { queued: true };
     }
   };
   return entry.recordId ? serialise(entry.recordId, run) : run();
 }
+
+/** Queue an entry, marked with the household and user it was made for. */
+const enqueueHere = (entry: Omit<QueueEntry, 'id' | 'queuedAt'>, scope: { household: string; owner: string | null }) =>
+  enqueue({ ...entry, household: scope.household, ...(scope.owner ? { owner: scope.owner } : {}) });
 
 const orNull = <T>(r: SendResult<T>): T | null => (r.queued ? null : r.value);
 
@@ -100,9 +110,10 @@ const orNull = <T>(r: SendResult<T>): T | null => (r.queued ? null : r.value);
  * existing record is returned instead of a duplicate being made.
  */
 export async function createTask(input: NewTaskInput, id: string = newTaskId()): Promise<Task | null> {
-  const data = { ...input, id, status: 'open' as const };
+  const scope = writeScope(); // once, before any await (see sendOrQueue)
+  const data = { ...input, id, status: 'open' as const, household: scope.household };
   const queue = async () => {
-    await enqueue({ action: 'create', recordId: id, data, label: input.title });
+    await enqueueHere({ action: 'create', recordId: id, data, label: input.title }, scope);
     return null;
   };
   try {
@@ -139,7 +150,7 @@ function sameValue(key: string, a: unknown, b: unknown): boolean {
 async function adoptWithEdits(saved: Task, sent: Record<string, unknown>): Promise<Task> {
   const patch: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(sent)) {
-    if (key === 'id' || value === undefined) continue;
+    if (key === 'id' || key === 'household' || value === undefined) continue; // a household is never patched on
     if (!sameValue(key, (saved as unknown as Record<string, unknown>)[key], value)) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return saved;

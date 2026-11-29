@@ -76,6 +76,9 @@ commands:
                        context keeps tasks in a file, with no server at all
   household list | create NAME --member-name N
                        the households your account is in; make another one
+  import --from LOCALCTX [--into SERVERCTX] [--dry-run]
+                       copy a local context's tasks into a server household
+                       (ids kept, so a rerun is harmless; the file is kept)
   login [--context NAME] [--server URL]
                        sign in with a code approved in your browser; with
                        both flags, create or update that context
@@ -127,6 +130,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return tuiDeps{store: store, newClient: pbapi.New}.householdCmd(args[1:], stdout, stderr)
+	case "import":
+		store, err := authstore.New()
+		if err != nil {
+			fmt.Fprintln(stderr, "import:", domain.SanitizeText(err.Error()))
+			return 1
+		}
+		return tuiDeps{store: store, newClient: pbapi.New}.importCmd(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], os.Stdin, stdout, stderr)
 	case "skills":

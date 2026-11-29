@@ -1,3 +1,4 @@
+import { NoHouseholdError } from './queueScope';
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
 
 interface Toast {
@@ -42,7 +43,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const attempt = useCallback(
     (fn: () => Promise<unknown>, message: string) => {
-      fn().catch(() => {
+      fn().catch((err) => {
+        if (err instanceof NoHouseholdError) message = err.message; // say why, not the generic line
         const id = nextId.current++;
         const retry = () => {
           dismiss(id);

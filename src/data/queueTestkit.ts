@@ -29,6 +29,20 @@ export const memoryQueue = {
     rows[i] = { ...before, ...decide(before) };
     return { before, after: rows[i] };
   },
+  async adoptLegacyEntries(household: string, owner: string | null): Promise<number> {
+    let n = 0;
+    rows = rows.map((r) => {
+      if (r.owner || (r.household && !owner)) return r;
+      n++;
+      return { ...r, household: r.household ?? household, ...(owner ? { owner } : {}) };
+    });
+    if (n > 0) notify();
+    return n;
+  },
+  async clearQueue(): Promise<void> {
+    rows = [];
+    notify();
+  },
   async hasPendingFor(recordId: string): Promise<boolean> {
     return rows.some((r) => r.recordId === recordId);
   },

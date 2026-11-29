@@ -12,6 +12,7 @@ import { TaskPage } from './views/TaskPage';
 import { NewTaskPage } from './views/NewTaskPage';
 import { UpdatesView } from './views/UpdatesView';
 import { LinkDevicePage } from './views/LinkDevicePage';
+import { AccountPage } from './views/AccountPage';
 import { DataProvider } from './data/DataContext';
 import { ToastProvider } from './data/ToastContext';
 import { WriteQueueProvider } from './data/WriteQueueContext';
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
       { path: 'task/:taskId', element: <TaskPage /> },
       { path: 'updates', element: <UpdatesView /> },
       { path: 'link', element: <LinkDevicePage /> },
+      { path: 'account', element: <AccountPage /> },
     ],
   },
 ], {

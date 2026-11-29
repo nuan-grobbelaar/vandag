@@ -1054,9 +1054,9 @@ error; `ui` keeps its in-memory queue empty), no SSE.
 One PocketBase user can be a member of several households (a shared "home" and
 a solo "work", say). A server context in `contexts.json` names the one it works
 on in its `household` field. The TUI and `vandag-tui mcp` read and write that
-household only. The web app is unchanged for a user with exactly one membership
-(several is step 4). Out of scope: web changes, importing a local context into a
-household, inviting other users into a household.
+household only. The web app learns about several households in step 4 (§11.10).
+Out of scope here: web changes, importing a local context into a household,
+inviting other users into a household.
 
 ### 11.9.1 Server: `pb_hooks/stamp.pb.js`
 
@@ -1268,3 +1268,271 @@ Built as specified, with these differences and additions:
 - `logout` removes the files of every household that a context on the server
   names, plus the unkeyed ones; others are not found (docs/LATER.md).
 
+
+## 11.10 Step 4: web account page, household switcher, import
+
+The web app learns about several households (§11.9), gets an account page, and
+`vandag-tui` gets an `import` command that copies a local context into a
+household. Out of scope: inviting other users into a household, editing a
+household's name or timezone, leaving a household.
+
+### 11.10.1 Web: choosing the active household (`src/auth/AuthContext.tsx`)
+
+`AuthContext` lists the caller's member rows (`vandag_members`, filter
+`user = {:id}` through `pb.filter`; the list rule already limits them to the
+households the account is in) and the households they point at, then picks the
+active one:
+
+1. an explicit choice made now (a switch, a created household);
+2. else the saved choice, `localStorage["vandag_household_<userId>"]`, when it
+   is still one of the memberships (per user, so two people on one browser do not
+   share it);
+3. else the only membership;
+4. else the first by household name (then id), with `needsHouseholdChoice`
+   true: the shell shows a banner and the account page explains, until the user
+   picks one. Only an explicit choice is saved, so this stays true until they do.
+
+The context value gains `householdId`, `household` (`{id, name, timezone}`),
+`households`, `needsHouseholdChoice`, `email`, `switchHousehold(id)` and
+`createHousehold(input)`. `me` and `householdTimezone` are those of the active
+household. A household whose record cannot be read keeps the old fallbacks (its
+id as name, the device timezone, a console warning).
+
+- **Switching** needs no network (the memberships are already listed): it saves
+  the choice, updates the module-level scope (below) and re-renders; the account
+  page then navigates to `/`, since the old household's `/day/:memberId` does not
+  exist in the new one.
+- **`ready`** is false until the first resolution has finished, and again while a
+  different user's resolution runs after a sign-in, so nothing is ever fetched
+  unscoped for an account with several households. `isAuthenticated` is as before.
+- **Offline or failed refresh.** A failed first load keeps the saved choice, else
+  the household last resolved for this user (`vandag_household_last_<userId>`,
+  written on every resolution, used for nothing else), active: its cache is the
+  right one to show, writes can still queue, `me` stays null as before. A failed refresh never forgets memberships already known.
+- **No membership, or offline on a first load with nothing saved**: `householdId`
+  is null and the data layer behaves exactly as before this step (unscoped lists),
+  which is only ever reachable by an account with at most one household.
+- **Module scope** (`src/data/queueScope.ts`): the active household and user, for
+  the code that is not React (`mutations.ts`, `drain.ts`). `AuthContext` sets them
+  synchronously, before its own state, because a child's effect runs before its
+  parent's.
+- A resolution that was superseded by a newer one (a quick switch, a different
+  user signing in) never marks the app `ready`; only the latest one does.
+
+### 11.10.2 Web: the account page and the shell
+
+`/account` (`src/views/AccountPage.tsx`, in `main.tsx`'s routes, titled
+ACCOUNT, with the header's Back link). Linked from the footer ("Account", under
+Quick add). Not available in kiosk mode: the link is hidden and the route
+redirects to `/`. Mobile-first, in the existing neo-brutalist style (bordered
+rows, `bg-ink` active state, `text-danger` errors).
+
+| Row | Value |
+|---|---|
+| Signed in as | the user's email |
+| Household | name and member count (`N members`); the active household's members |
+| Connection | `Live`, or `Offline` (the same flag as the lists' offline marker) |
+| Pending writes | queued writes of the active household; a second line "+N in other households" when others have some |
+
+Below the rows:
+
+- **Switch household** (only with more than one): one button per household
+  (`aria-pressed` marks the active one; none is marked while the choice is
+  pending, and a note says so). Clicking the active one does nothing.
+- **+ Create household**: a form with the household name, your name there
+  (default: your name in the active household) and the time zone (default
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`). Checked before sending
+  as the route will: names 1 to 64 characters without control characters, the
+  zone against the route's pattern and `Intl`. Then `POST /api/vandag/households`
+  (`pb.send`) with `{name, member_name, timezone}`, the memberships are listed
+  again, the new household becomes the active one (saved), a toast says so and the
+  app goes to `/`. A refusal shows the server's `message` (`too_many_households`
+  and the rest); no connection and anything else get one generic line each.
+  The form stays filled.
+- **Sign out.** With nothing pending it signs out. With writes pending (in any
+  household: the queue is per browser) it asks first, inline: "N unsent changes
+  will be lost." with "Sign out anyway" and "Cancel". "Sign out anyway" deletes
+  the queue (`clearQueue`) and then signs out, so the sentence is true. If the
+  queue cannot be deleted it stays signed in and says so. A sign-out that is
+  deliberate (the provider is torn down, or nothing is left) shows no "queued
+  changes are kept" toast. (The
+  401 path is different and unchanged: an expired session keeps the queue and
+  asks the user to sign in again.)
+
+Shell (`App.tsx`): the footer link; when `needsHouseholdChoice` (and not kiosk,
+not on `/account`) a yellow strip under the header, "Showing NAME — you are in
+several. Choose →", linking to `/account`.
+
+### 11.10.3 Web: scoping data and the write queue
+
+Everything below follows the active household.
+
+- **Lists** (`DataContext.tsx`): `getFullList` for members and tasks carry
+  `filter: pb.filter('household = {:id}', {id})`, and every fetched record is
+  also checked client-side. **Realtime** events whose record has another
+  household are dropped (the server sends an account the events of all its
+  households), for create, update and delete alike. Nothing is fetched or
+  subscribed until `ready`. With `householdId` null nothing is filtered.
+- **Caches.** The in-memory lists and the `localStorage` read cache
+  (`vandag_cache_members` / `_tasks`, still one pair, plus `vandag_cache_scope`)
+  are scoped: the cache records `<userId>:<householdId>` and is hydrated only
+  when that is the current scope, so another household's, or another user's (a
+  direct re-login), cached data is never shown; with no household known nothing is
+  hydrated. The effect re-runs on a switch, clears the lists and the first
+  successful load rewrites the cache (not before: the lists of the household just
+  left are never saved under the new scope). The provider also filters by the
+  active household when it hands out the lists, and reports loading until the
+  lists have been loaded for the active household, so the commit between a switch
+  and that effect shows nothing of the old one.
+- **Creates** send `household` (`createTask`; harmless with one membership,
+  required with several, §11.9.1), also in a queued create's body. Updates never
+  send it (the server refuses a changed `household`; the adopt-and-patch path of a
+  retried create skips it). **A write is refused while no household is known**
+  (`NoHouseholdError`, "Choose a household first": the new-task form says so, the
+  retry toast says so), so a new queue entry always has a household. The household
+  and user are read **once, when the write starts** (`writeScope`), before any
+  await, and used for the body and the queue entry: a switch while the write is in
+  flight or waiting behind another cannot move it to the other household.
+- **Queue entries** (`writeQueue.ts`) carry `household` and `owner` (the user's
+  id). The provider's badges and retry timer, and the drain (`drain.ts`), see only
+  `entriesFor(entries)`: the signed-in user's entries of the active household.
+  Everything else stays in IndexedDB untouched until that user and household are
+  active again. So an entry queued by one user is never shown, replayed or counted
+  for another user on the same browser (an expired session keeps the queue, §11.10.2;
+  the next sign-in is not necessarily the same person).
+- **Old entries** (queued before these fields existed) have neither. The first
+  user to open the app after the upgrade, in whichever household is active then,
+  adopts them: the provider stamps `owner` and `household` on every entry that has
+  no owner (`adoptLegacyEntries`, one IndexedDB transaction). An entry that has an
+  owner is never touched, so a second user cannot take them. A create replayed
+  from such an entry gets `household` in its body from the entry. The first user to
+  mount is whoever signs in first, which on a shared browser can be the wrong
+  person; before this step only one household existed per account, and the queue
+  was already per browser, so this is no worse than before.
+- Switching mid-drain: the provider's effect re-runs (`householdId` is a
+  dependency), the old drain's `shouldStop` fires between entries and the new one
+  starts on the new household's entries.
+
+### 11.10.4 Web: users with one membership
+
+Nothing visible changes except the footer's Account link: no switcher, no banner,
+the same lists (now filtered, which returns the same records), creates that carry
+the one household. The suite from before this step passes unmodified apart from
+three test mocks of `useAuth` gaining `ready` and `householdId`.
+
+### 11.10.5 TUI: `vandag-tui import`
+
+```
+vandag-tui import --from LOCALCTX [--into SERVERCTX] [--dry-run]
+```
+
+The browser cannot read local files, so the one-time copy of a local context into
+a household is a command (`cmd/vandag-tui/importcmd.go`).
+
+- **Contexts.** `--from` must name a local context (a server one is a usage error,
+  exit 2). `--into` is a server context, default the current one (through the
+  same `$VANDAG_CONTEXT` / `current` resolution as every command); a local one is
+  a usage error. An unknown name is an error that lists the known ones (exit 1).
+  The household is that context's; with none chosen and several memberships it
+  fails with the same one-line "choose one" advice as `mcp` (§11.9.6). It needs a
+  stored sign-in (`vandag-tui login`), never starts a device flow, and goes
+  through the existing seams: `refreshSignIn`, `identify`, and `pbapi.Scoped` as a
+  `backend.Tasks`, with `localstore.Store` on the other side.
+- **What is copied.** Every task of the local file, with its id (a valid
+  15-character id already), title, notes, due, all_day, type, status, done_at,
+  recurrence, series_id, rotation, completed_by and source. The local member's id
+  is replaced by the caller's member in the household in `assignee`, `rotation`
+  and `completed_by[].member`; `created_by` is not sent (the server stamps the
+  caller, §11.9.1). Fields a task does not use are left out. `created` and
+  `updated` are the server's.
+- **Idempotent.** A create answered with `IDExists` (`validation_not_unique`) is
+  "skipped" if the task is visible in this household (a `GetTask` through `Scoped`
+  succeeds). Only a 404 from that lookup (not found, or not in this household) is
+  reported as "its id is taken by a record outside this household"; any other
+  answer is reported as what it is ("its id is taken, and checking whether it is
+  ours failed: ... (HTTP 500)"), and a 401 stops the import. A rerun therefore
+  imports only what failed before.
+- **Unknown members.** A local file has one member by design. A task naming any
+  other member id (assignee, rotation, completed_by) is refused up front with
+  "assigned to an unknown local member ID; nothing sent", counted as failed.
+- **Sign-in lost mid-run.** A 401 on a create (or on the lookup above) stops the
+  run: "stopped: not signed in any more", exit 1; the tasks not reached are not
+  counted, and a rerun after `vandag-tui login` skips what was done.
+- **Output.** One line per task on stdout (`imported`, `skipped`), a failure line
+  on stderr (`failed   TITLE: reason`, server text sanitised), then
+  `Imported N, skipped M (already there), failed K. The local file was not
+  changed.` Exit 0 when nothing failed, 1 otherwise. A failure does not stop the
+  rest.
+- **`--dry-run`** signs in and lists the household's tasks (read only), prints
+  `import` / `skip` per task and `Dry run: would import N, skip M (already there),
+  fail 0. Nothing was sent.`; no create is sent.
+- The local file is only read, never changed or deleted. Recurring tasks are
+  copied as they are, including their already spawned next occurrence; the hook
+  runs on updates only, so a copy does not spawn anything.
+- Not copied: nothing else lives in a local file.
+
+### 11.10.6 Kiosk mode
+
+Unchanged. It uses whatever household its sign-in resolves (saved choice, only
+membership, or the first by name), with no switcher, no account link, no banner,
+and `/account` redirects to `/`. Its choice is never written down (only explicit
+choices are saved).
+
+### 11.10.7 Deploy notes (by hand, never by an agent)
+
+- **The web app must be redeployed together with, or after, the step-3 hooks
+  (§11.9.7).** Hooks first is the safe order. The new web app sends `household`
+  on creates; hooks from before step 3 stamp the household themselves and
+  overwrite it, so that is harmless there, but an account with several households
+  only works once the step-3 hooks are live (they are what make a second
+  household safe, and the route the account page calls). The old web app against
+  the step-3 hooks keeps working for one membership and cannot create tasks for an
+  account with several until this web app is live: the gap recorded in
+  `docs/LATER.md` is closed by this step.
+- Rebuild and redeploy the web app (the usual image build); no schema import, no
+  hook change in this step, no server restart.
+- Browsers carry no migration: queued entries from before are adopted by the first
+  household they open (§11.10.3); the saved choice appears once someone picks.
+- The new `vandag-tui` (for `import`) is a release like any other (`tui/README.md`).
+
+### 11.10.8 Tests
+
+Web (vitest): `src/auth/AuthContext.test.tsx` (selection: saved, only, several,
+stale saved, per user, offline; switching without the network; creating;
+sign-out and a second user), `src/data/DataContext.household.test.tsx` (list
+filters, other-household records and events dropped, switching clears and
+resubscribes, cache hydration, waiting for `ready`),
+`src/data/queue.household.test.ts` (creates and entries carry the household,
+drain scope, adoption), `src/data/WriteQueueContext.household.test.tsx`,
+`src/views/AccountPage.test.tsx` (rows, switcher, sign-out confirm, create form:
+success, validation, server and network errors, kiosk), `src/App.test.tsx`
+(account link, banner, kiosk unaffected). Go: `cmd/vandag-tui/importcmd_test.go`
+(`httptest` server: copy and member mapping, idempotent rerun, named `--into`,
+id taken by another household, dry run, partial failure counts and exit codes,
+refusals, sign-in and household-choice errors, empty file).
+
+### 11.10.9 Deviations and notes
+
+- **Sign out discards the queue** (the brief's confirmation says "will be lost";
+  the web previously kept the queue across a sign-out, so without this the
+  sentence would be false). The queue is cleared only after the confirmation,
+  and only by this button.
+- **Only explicit choices are saved**, so "show the switcher prominently" stays
+  true until the user picks. Consequence: offline on a first load with several
+  households and nothing saved, the app has no household and shows the cache of
+  whichever household was last loaded (the cache holds one at a time).
+- **Reviewed and tightened after the first build:** queue entries carry the user
+  as well as the household, and a write is refused without a household (§11.10.3);
+  household and user are read once per write; superseded resolutions do not mark
+  `ready`; the read cache is scoped by user and household; sign-out stops when the
+  queue cannot be cleared; the import refuses foreign member ids and no longer
+  misreports lookup errors (§11.10.5). The offline-start fallback uses the last
+  resolved household so that refusing writes without a household does not lock out
+  an offline single-household user.
+- **`ready` gates the data layer** and goes false again when a different user
+  signs in, so a login never fetches unscoped. The three older test mocks of
+  `useAuth` gained `ready: true, householdId: null`.
+- The household switcher does not refetch the memberships (a household created or
+  left on another device appears after the next page load or sign-in).
+- Realtime has no server-side household filter (still `docs/LATER.md`), so other
+  households' events arrive and are dropped client-side.

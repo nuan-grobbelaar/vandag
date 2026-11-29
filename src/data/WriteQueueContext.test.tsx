@@ -22,7 +22,7 @@ const drainSpy = vi.hoisted(() => vi.fn());
 
 vi.mock('../pb', () => ({ tasksCollection: col, pb: { authStore: auth } }));
 vi.mock('./writeQueue', async () => (await import('./queueTestkit')).memoryQueue);
-vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: ui.isAuthenticated }) }));
+vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: ui.isAuthenticated, ready: true, householdId: null }) }));
 vi.mock('./DataContext', () => ({ useData: () => ({ tasks: [] }) }));
 vi.mock('./drain', async (orig) => {
   const real = await orig<typeof import('./drain')>();

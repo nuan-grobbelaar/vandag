@@ -9,6 +9,7 @@ import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
 import { newTaskId } from '../data/taskId';
 import { useToast } from '../data/ToastContext';
+import { NoHouseholdError } from '../data/queueScope';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
 function describeError(err: ClientResponseError): string {
@@ -179,7 +180,7 @@ export function NewTaskPage() {
       if (result === null) notify('Will add once back online');
       navigate(-1);
     } catch (err) {
-      setError(err instanceof ClientResponseError ? describeError(err) : 'Could not add the task.');
+      setError(err instanceof ClientResponseError ? describeError(err) : err instanceof NoHouseholdError ? `${err.message}.` : 'Could not add the task.');
     } finally {
       setSubmitting(false);
     }

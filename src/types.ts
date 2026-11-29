@@ -56,7 +56,7 @@ export type TaskSource = 'manual' | 'calendar';
 /** §4.2 vandag_tasks */
 export interface Task {
   id: TaskId;
-  /** Set server-side by stamp.pb.js on create — client never sends this. */
+  /** Sent by the client on create (stamp.pb.js checks the caller is a member of it; docs/tui-design.md §11.9). */
   household: HouseholdId;
   title: string;
   notes?: string;
@@ -92,6 +92,6 @@ export interface Task {
   updated: string;
 }
 
-/** Shape the client sends on create — no `household`, stamped server-side (§4.4). */
+/** Shape the client sends on create. `household` is added by createTask (the active one); `created_by` is stamped server-side. */
 export type NewTaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'notes' | 'assignee' | 'due' | 'all_day' | 'type' | 'recurrence' | 'series_id' | 'rotation' | 'source'>>;
