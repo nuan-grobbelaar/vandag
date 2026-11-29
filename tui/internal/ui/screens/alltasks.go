@@ -260,8 +260,13 @@ func (a AllTasks) filtered() AllTasks {
 	a.nLines = n
 	a.timeW = 0
 	for _, g := range a.groups {
-		if anyTimedDue(g.Tasks) {
-			a.timeW = widgets.TimeWidth
+		for _, tk := range g.Tasks {
+			if a.rowFor(tk).Time != "" {
+				a.timeW = widgets.TimeWidth
+				break
+			}
+		}
+		if a.timeW > 0 {
 			break
 		}
 	}
@@ -544,15 +549,6 @@ func (a AllTasks) Box(w, h int) string {
 	return b.Render(th)
 }
 
-func anyTimedDue(ts []domain.Task) bool {
-	for _, t := range ts {
-		if t.Due != "" && !t.AllDay {
-			return true
-		}
-	}
-	return false
-}
-
 // headingText is a group's heading line: dim, or accent for TODAY.
 func (a AllTasks) headingText(group int) string {
 	g := a.groups[group]
@@ -568,6 +564,9 @@ func (a AllTasks) headingText(group int) string {
 // was finished).
 func (a AllTasks) rowFor(tk domain.Task) widgets.Row {
 	r := rowFor(a.p, tk, domain.IsObserverRow(tk, a.p.Viewing))
+	if r.TimeLate || r.Was != "" { // late date / completion time, as on Today
+		return r
+	}
 	r.Time = ""
 	if tk.Due != "" && !tk.AllDay {
 		r.Time = domain.FormatTaskTime(domain.EffectiveDueFor(tk, a.p.Viewing), a.p.Timezone)

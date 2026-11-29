@@ -13,7 +13,7 @@ func rowText(r Row, w, timeW int, cursor bool) string {
 }
 
 func TestRowWidthExact(t *testing.T) {
-	r := Row{Time: "09:30", Title: "A fairly long task title that will not fit", Late: 62, Progress: "2/3", Syncing: true}
+	r := Row{Time: "09:30", Title: "A fairly long task title that will not fit", Was: "was 28 Nov 09:45", WasShort: "was 28 Nov", Done: true, Progress: "2/3", Syncing: true}
 	for _, w := range []int{6, 10, 20, 40, 80, 120} {
 		for _, cursor := range []bool{false, true} {
 			if got := lipgloss.Width(RenderRow(th, r, w, TimeWidth, cursor)); got != w {
@@ -34,10 +34,10 @@ func TestRowBasicLayout(t *testing.T) {
 func TestRowTimeColumn(t *testing.T) {
 	timed := rowText(Row{Time: "09:30", Title: "Standup"}, 40, TimeWidth, false)
 	anytime := rowText(Row{Title: "Trash"}, 40, TimeWidth, false)
-	if !strings.HasPrefix(timed, "  09:30  Standup") {
+	if !strings.HasPrefix(timed, "  09:30   Standup") {
 		t.Fatalf("timed: %q", timed)
 	}
-	if !strings.HasPrefix(anytime, "         Trash") { // blank time keeps titles aligned
+	if !strings.HasPrefix(anytime, "          Trash") { // blank time keeps titles aligned
 		t.Fatalf("anytime: %q", anytime)
 	}
 	if strings.Index(timed, "Standup")-strings.Index(anytime, "Trash") != 0 {
@@ -52,12 +52,11 @@ func TestRowBadges(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"late", Row{Title: "x", Late: 62}, []string{"62d  [ ]"}, nil},
 		{"progress", Row{Title: "x", Progress: "2/3"}, []string{"2/3  [ ]"}, nil},
 		{"sync", Row{Title: "x", Syncing: true}, []string{"SYNC  [ ]"}, nil},
-		{"all", Row{Title: "x", Late: 5, Progress: "1/2", Syncing: true}, []string{"5d  1/2  SYNC  [ ]"}, nil},
+		{"all", Row{Title: "x", Progress: "1/2", Syncing: true}, []string{"1/2  SYNC  [ ]"}, nil},
 		{"done checkbox", Row{Title: "x", Done: true}, []string{"[x]"}, []string{"[ ]"}},
-		{"done late shows by the title, not in the badges", Row{Title: "x", Done: true, Late: 9}, []string{"[x]", "x 9d"}, []string{"9d  [x]"}},
+		{"done late shows by the title, not in the badges", Row{Title: "x", Done: true, Was: "was 9 Nov"}, []string{"[x]", "x was 9 Nov"}, []string{"Nov  [x]  "}},
 		{"observer replaces checkbox", Row{Title: "Fix bike tyre", Observer: "Kimberly"}, []string{"KIMBERLY"}, []string{"[ ]", "[x]"}},
 		{"inbox observer", Row{Title: "x", Observer: "Inbox"}, []string{"INBOX"}, []string{"[ ]"}},
 	}
@@ -77,9 +76,16 @@ func TestRowBadges(t *testing.T) {
 }
 
 func TestRowBadgeColoursAndDoneStyle(t *testing.T) {
-	late := RenderRow(th, Row{Title: "x", Late: 62}, 40, 0, false)
+	late := RenderRow(th, Row{Time: "28 Nov", TimeLate: true, Title: "x"}, 40, TimeWidth, false)
 	if !strings.Contains(late, "224;120;89") { // #e0785a
-		t.Fatalf("late badge not in the late colour: %q", late)
+		t.Fatalf("late date not in the late colour: %q", late)
+	}
+	if on := RenderRow(th, Row{Time: "09:30", Title: "x"}, 40, TimeWidth, false); strings.Contains(on, "224;120;89") {
+		t.Fatalf("a normal time must not be coral: %q", on)
+	}
+	was := RenderRow(th, Row{Title: "x", Done: true, Was: "was 28 Nov"}, 40, 0, false)
+	if !strings.Contains(was, "224;120;89") {
+		t.Fatalf("was suffix not coral: %q", was)
 	}
 	done := RenderRow(th, Row{Title: "strike me", Done: true}, 40, 0, false)
 	if !strings.Contains(done, "\x1b[9m") && !strings.Contains(done, ";9m") {
@@ -91,8 +97,9 @@ func TestRowBadgeColoursAndDoneStyle(t *testing.T) {
 }
 
 func TestRowCursorStyle(t *testing.T) {
-	plain := RenderRow(th, Row{Title: "Fix light switch", Late: 62}, 40, 0, false)
-	cur := RenderRow(th, Row{Title: "Fix light switch", Late: 62}, 40, 0, true)
+	lr := Row{Time: "25 Sep", TimeLate: true, Title: "Fix light switch"}
+	plain := RenderRow(th, lr, 40, TimeWidth, false)
+	cur := RenderRow(th, lr, 40, TimeWidth, true)
 	if strings.Contains(ansi.Strip(plain), "┃") || !strings.HasPrefix(ansi.Strip(cur), "┃") {
 		t.Fatalf("cursor bar: plain=%q cursor=%q", ansi.Strip(plain), ansi.Strip(cur))
 	}
@@ -105,9 +112,9 @@ func TestRowCursorStyle(t *testing.T) {
 	if strings.Contains(plain, "30;29;25") {
 		t.Fatal("non-cursor row must not carry the cursor background")
 	}
-	// the late badge keeps its colour on the cursor row, and the text is intact
-	if !strings.Contains(cur, "224;120;89") || !strings.Contains(ansi.Strip(cur), "62d") {
-		t.Fatalf("late badge lost on cursor row: %q", cur)
+	// the late date keeps its colour on the cursor row, and the text is intact
+	if !strings.Contains(cur, "224;120;89") || !strings.Contains(ansi.Strip(cur), "25 Sep") {
+		t.Fatalf("late date lost on cursor row: %q", cur)
 	}
 	// content is aligned identically with and without the cursor
 	col := func(s string) int { return lipgloss.Width(s[:strings.Index(s, "Fix")]) }
@@ -117,7 +124,7 @@ func TestRowCursorStyle(t *testing.T) {
 }
 
 func TestRowTitleTruncatedWithEllipsis(t *testing.T) {
-	r := Row{Title: "Take out the very long paper bin and the glass", Late: 48}
+	r := Row{Title: "Take out the very long paper bin and the glass", Progress: "2/3"}
 	got := rowText(r, 30, 0, false)
 	if lipgloss.Width(got) != 30 {
 		t.Fatalf("width %d", lipgloss.Width(got))
@@ -125,7 +132,7 @@ func TestRowTitleTruncatedWithEllipsis(t *testing.T) {
 	if !strings.Contains(got, "…") || strings.Contains(got, "glass") {
 		t.Fatalf("title not truncated: %q", got)
 	}
-	if !strings.HasSuffix(got, "48d  [ ] ") {
+	if !strings.HasSuffix(got, "2/3  [ ] ") {
 		t.Fatalf("badges must stay intact when the title is cut: %q", got)
 	}
 	// no ellipsis when it fits
@@ -141,7 +148,7 @@ func TestRowTitleTruncatedWithEllipsis(t *testing.T) {
 func TestNextUpRowHasAccentBarAndKeepsItsWidth(t *testing.T) {
 	r := Row{Time: "16:00", Title: "Dentist", NextUp: true}
 	plain := rowText(r, 40, TimeWidth, false)
-	if !strings.HasPrefix(plain, "▌ 16:00  Dentist") {
+	if !strings.HasPrefix(plain, "▌ 16:00   Dentist") {
 		t.Fatalf("next-up row: %q", plain)
 	}
 	if raw := RenderRow(th, r, 40, TimeWidth, false); !strings.Contains(raw, "243;220;127") {
@@ -155,35 +162,102 @@ func TestNextUpRowHasAccentBarAndKeepsItsWidth(t *testing.T) {
 		}
 	}
 	// under the cursor the thick edge replaces the bar, the accent text stays
-	if cur := rowText(r, 40, TimeWidth, true); !strings.HasPrefix(cur, "┃ 16:00  Dentist") || strings.Contains(cur, "▌") {
+	if cur := rowText(r, 40, TimeWidth, true); !strings.HasPrefix(cur, "┃ 16:00   Dentist") || strings.Contains(cur, "▌") {
 		t.Fatalf("cursor on next up: %q", cur)
 	}
 }
 
-// A task ticked late shows how late right after its struck-through title,
-// not in the badge block; an open late task keeps its badge on the right.
-func TestDoneLateBadgeSitsAfterTheTitle(t *testing.T) {
-	got := rowText(Row{Title: "Take Out Trash", Done: true, Late: 1}, 40, 0, false)
-	if !strings.Contains(got, "Take Out Trash 1d") || !strings.HasSuffix(strings.TrimRight(got, " "), "[x]") {
+// A task ticked late says when it was due right after its struck-through
+// title (coral), not in the badge block.
+func TestDoneLateWasSitsAfterTheTitle(t *testing.T) {
+	r := Row{Time: "20:15", Title: "Leave for the park", Done: true, Was: "was 28 Nov 09:45", WasShort: "was 28 Nov"}
+	got := rowText(r, 60, TimeWidth, false)
+	if !strings.Contains(got, "Leave for the park was 28 Nov 09:45") || !strings.HasSuffix(strings.TrimRight(got, " "), "[x]") {
 		t.Fatalf("done late: %q", got)
 	}
-	if strings.Count(got, "1d") != 1 {
-		t.Fatalf("badge drawn twice: %q", got)
+	if strings.Count(got, "was") != 1 {
+		t.Fatalf("suffix drawn twice: %q", got)
 	}
-	open := rowText(Row{Title: "Take Out Trash", Late: 1}, 40, 0, false)
-	if strings.Contains(open, "Trash 1d") || !strings.Contains(open, "1d  [ ]") {
-		t.Fatalf("open late: %q", open)
-	}
-	// a long title is cut so the badge still fits, and the row stays exact
-	long := Row{Time: "09:30", Title: strings.Repeat("Long title ", 10), Done: true, Late: 12}
-	for _, w := range []int{12, 20, 40, 80} {
+}
+
+// Width pressure: the title is cut first (to a floor), then the suffix loses
+// its time, then it is dropped; the row is always exactly the width asked.
+func TestWasSuffixDegradesInOrder(t *testing.T) {
+	r := Row{Time: "20:15", Title: strings.Repeat("Long title ", 10), Done: true, Was: "was 28 Nov 09:45", WasShort: "was 28 Nov"}
+	// time col 6+2, pad+bar 3, right "[x]" 3 + gap 2 = 16 of width fixed
+	sawFull, sawShort, sawNone := false, false, false
+	prev := 3
+	for w := 20; w <= 160; w++ {
 		for _, cursor := range []bool{false, true} {
-			if n := lipgloss.Width(RenderRow(th, long, w, TimeWidth, cursor)); n != w {
-				t.Errorf("w=%d cursor=%v: width %d", w, cursor, n)
+			if n := lipgloss.Width(RenderRow(th, r, w, TimeWidth, cursor)); n != w {
+				t.Fatalf("w=%d cursor=%v: width %d", w, cursor, n)
+			}
+		}
+		got := rowText(r, w, TimeWidth, false)
+		level := 0 // 0 none, 1 short, 2 full
+		switch {
+		case strings.Contains(got, "09:45"):
+			level, sawFull = 2, true
+		case strings.Contains(got, "was 28 Nov"):
+			level, sawShort = 1, true
+		default:
+			sawNone = true
+		}
+		if level < prev && w > 20 && prev != 3 {
+			t.Fatalf("w=%d: suffix came back after being shortened (level %d after %d): %q", w, level, prev, got)
+		}
+		prev = level
+		if level > 0 {
+			// the title keeps at least the floor before the suffix is shown
+			if i := strings.Index(got, " was "); i < 0 || lipgloss.Width(got[:i])-8-3 < minTitleForWas-1 {
+				t.Fatalf("w=%d: title below the floor with a suffix: %q", w, got)
 			}
 		}
 	}
-	if got := rowText(long, 40, TimeWidth, false); !strings.Contains(got, "… 12d") {
-		t.Fatalf("long: %q", got)
+	if !sawFull || !sawShort || !sawNone {
+		t.Fatalf("expected all three suffix states over the sweep: full=%v short=%v none=%v", sawFull, sawShort, sawNone)
+	}
+	// a short title keeps the full suffix as soon as it fits
+	short := Row{Title: "Bins", Done: true, Was: "was 28 Nov 09:45", WasShort: "was 28 Nov"}
+	if got := rowText(short, 40, 0, false); !strings.Contains(got, "Bins was 28 Nov 09:45") {
+		t.Fatalf("short title: %q", got)
+	}
+}
+
+// A title shorter than the floor keeps itself whole; the suffix degrades full,
+// short, none as the width shrinks and the row never changes width.
+func TestWasSuffixWithAShortTitle(t *testing.T) {
+	r := Row{Time: "10:30", Title: "Bins", Done: true, Was: "was 28 Nov 09:45", WasShort: "was 28 Nov"}
+	prev := 2
+	for w := 80; w >= 12; w-- {
+		for _, cursor := range []bool{false, true} {
+			if n := lipgloss.Width(RenderRow(th, r, w, TimeWidth, cursor)); n != w {
+				t.Fatalf("w=%d cursor=%v: width %d", w, cursor, n)
+			}
+		}
+		got := rowText(r, w, TimeWidth, false)
+		level := 0
+		switch {
+		case strings.Contains(got, "was 28 Nov 09:45"):
+			level = 2
+		case strings.Contains(got, "was 28 Nov"):
+			level = 1
+		}
+		if level > prev {
+			t.Fatalf("w=%d: suffix grew back while narrowing: %q", w, got)
+		}
+		prev = level
+		if level > 0 && (!strings.Contains(got, "Bins was") || strings.Contains(got, "…")) {
+			t.Fatalf("w=%d: short title cut to fit a suffix: %q", w, got)
+		}
+	}
+	if prev != 0 {
+		t.Fatal("the suffix should be gone at the narrowest width")
+	}
+	if got := rowText(r, 40, TimeWidth, false); !strings.Contains(got, "Bins was 28 Nov 09:45") {
+		t.Fatalf("roomy row: %q", got)
+	}
+	if got := rowText(r, 36, TimeWidth, false); !strings.Contains(got, "Bins was 28 Nov ") || strings.Contains(got, "09:45") {
+		t.Fatalf("mid width should use the short suffix: %q", got)
 	}
 }

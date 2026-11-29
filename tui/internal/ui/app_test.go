@@ -190,27 +190,28 @@ func TestNextUpIsAnInlineRowBelowTheNowLine(t *testing.T) {
 	}
 	var test string
 	for _, l := range strings.Split(view(m), "\n") {
-		if strings.Contains(l, "23:19  Test") {
+		if strings.Contains(l, "23:19   Test") {
 			test = l
 		}
 	}
-	if !strings.HasPrefix(test, "│┃ 23:19  Test") || !strings.HasSuffix(strings.TrimRight(test, " │"), "[ ]") {
+	if !strings.HasPrefix(test, "│┃ 23:19   Test") || !strings.HasSuffix(strings.TrimRight(test, " │"), "[ ]") {
 		t.Fatalf("next-up row not found in the box: %q", test)
 	}
 	// with the cursor elsewhere the row carries the accent next-up bar
 	m = press(m, "j")
 	var bar string
 	for _, l := range strings.Split(view(m), "\n") {
-		if strings.Contains(l, "23:19  Test") {
+		if strings.Contains(l, "23:19   Test") {
 			bar = l
 		}
 	}
-	if !strings.HasPrefix(bar, "│▌ 23:19  Test") {
+	if !strings.HasPrefix(bar, "│▌ 23:19   Test") {
 		t.Fatalf("next-up bar glyph missing: %q", bar)
 	}
-	// the past undone 09:30 task is a plain row above the now line, not next up
-	if rows[0].ID != "t0" || m.today.NowIndex() != 1 {
-		t.Fatalf("rows[0]=%q now line before row %d", rows[0].ID, m.today.NowIndex())
+	// the three open late tasks lead the list; the past undone 09:30 task is a
+	// plain row above the now line (which late rows do not count for), not next up
+	if rows[0].ID != "a1" || rows[3].ID != "t0" || m.today.NowIndex() != 4 {
+		t.Fatalf("rows[0]=%q rows[3]=%q now line before row %d", rows[0].ID, rows[3].ID, m.today.NowIndex())
 	}
 
 	// with a clock past 23:19 there is no next-up task
@@ -244,7 +245,7 @@ func TestTickRefreshesClock(t *testing.T) {
 	var cur tea.Model = m
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(fixture()))
-	if v := plain(cur.View()); !strings.Contains(v, "WED 26 NOV") || !strings.Contains(v, "┃ 23:19  Test") || !strings.Contains(v, "── 11:00 ─") {
+	if v := plain(cur.View()); !strings.Contains(v, "WED 26 NOV") || !strings.Contains(v, "┃ 23:19   Test") || !strings.Contains(v, "── 11:00 ─") {
 		t.Fatalf("unexpected initial view:\n%s", v)
 	}
 	// time passes: 23:30 local on the 26th
@@ -255,7 +256,7 @@ func TestTickRefreshesClock(t *testing.T) {
 	}
 	// the now line crossed 23:19: it moved below Test and shows the new time
 	v := plain(cur.View())
-	i, j := strings.Index(v, "23:19  Test"), strings.Index(v, "── 23:30 ─")
+	i, j := strings.Index(v, "23:19   Test"), strings.Index(v, "── 23:30 ─")
 	if i < 0 || j < i {
 		t.Fatalf("now line should sit below 23:19 Test at 23:30:\n%s", v)
 	}
@@ -279,7 +280,7 @@ func TestCursorMovesAndClamps(t *testing.T) {
 	if n < 4 {
 		t.Fatalf("fixture should have several rows, got %d", n)
 	}
-	if m.today.Cursor() != 1 { // the next-up task (23:19 Test)
+	if m.today.Cursor() != 4 { // the next-up task (23:19 Test), below three late rows and Standup
 		t.Fatalf("cursor starts at %d", m.today.Cursor())
 	}
 	m = press(m, "g", "k") // clamped at the first task: there is nothing above it
@@ -462,7 +463,7 @@ func TestShortTerminalsKeepFooterAndQuickAdd(t *testing.T) {
 	}
 	// priority: at 80x14 the list shrinks, drawers go before the rule.
 	out := view(newModel(t, noon, 80, 14))
-	if !strings.Contains(out, "TODAY") || !strings.Contains(out, "23:19  Test") || !strings.Contains(out, "───") {
+	if !strings.Contains(out, "TODAY") || !strings.Contains(out, "23:19   Test") || !strings.Contains(out, "───") {
 		t.Errorf("80x14 should keep the list, the next-up task and the rule:\n%s", out)
 	}
 	if strings.Contains(out, "WATCHING") {
@@ -515,12 +516,12 @@ func TestCursorOnNextUpRowStaysLegibleAndNeverLeavesTasks(t *testing.T) {
 	if !strings.Contains(m.View(), "243;220;127") { // accent still drawn
 		t.Fatal("next-up row lost its accent")
 	}
-	// k walks up over the now line to the 09:30 task, and stops there
+	// k walks up over the now line to the 09:30 task
 	m = press(m, "k")
-	if m.today.Cursor() != 0 || !strings.Contains(line(m, "Standup"), "┃") {
+	if m.today.Cursor() != 3 || !strings.Contains(line(m, "Standup"), "┃") {
 		t.Fatalf("k: cursor = %d", m.today.Cursor())
 	}
-	m = press(m, "k")
+	m = press(m, "g", "k")
 	if m.today.Cursor() != 0 {
 		t.Fatal("cannot go above the first task")
 	}
@@ -547,7 +548,7 @@ func TestCursorOnNextUpRowStaysLegibleAndNeverLeavesTasks(t *testing.T) {
 }
 
 func TestScrolledListShowsUpAndDownHints(t *testing.T) {
-	m := newModel(t, noon, 80, 16)
+	m := press(newModel(t, noon, 80, 16), "g")
 	if v := view(m); strings.Contains(v, "↑") {
 		t.Fatalf("no up hint at the top:\n%s", v)
 	}

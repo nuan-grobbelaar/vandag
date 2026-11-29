@@ -44,7 +44,7 @@ func HelpColumnsFrom(km keymap.Map) []HelpColumn {
 
 // legend is the line under the keys: what the badges on a row mean.
 var legend = []struct{ badge, text string }{
-	{"62d", "days late"},
+	{"25 Sep", "overdue since"},
 	{"2/3", "shared-task progress"},
 	{"SYNC", "waiting to upload"},
 }
@@ -183,7 +183,7 @@ func (h Help) lines(inner int) []string {
 	for _, e := range legend {
 		var badge string
 		switch e.badge {
-		case "62d":
+		case "25 Sep":
 			badge = th.LateBadge.Bold(true).Render(e.badge)
 		default:
 			badge = th.Key.Render(e.badge)

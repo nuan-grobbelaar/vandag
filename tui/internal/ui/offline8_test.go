@@ -125,8 +125,11 @@ func newOff8(t *testing.T, edit func(*Data)) (*off8, Model) {
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
 	// The Today cursor opens on the next-up task; most tests were written for
-	// a cursor on the first row, so start there (app_test.go covers the opening).
-	cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	// a cursor on Standup, the first timed row of today (below the three late
+	// rows), so start there (app_test.go covers the opening).
+	for _, k := range []string{"g", "j", "j", "j"} {
+		cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
 	return o, cur.(Model)
 }
 

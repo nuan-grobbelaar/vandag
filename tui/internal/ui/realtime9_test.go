@@ -677,7 +677,7 @@ func TestWriteResponseBeatsAnOlderOrEqualEvent(t *testing.T) {
 		Load: func(context.Context) (Data, error) { return d, nil }})
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
-	m := keys(cur.(Model), "g", "space") // Standup done; the response is stamped 09:10
+	m := keys(cur.(Model), "g", "j", "j", "j", "space") // Standup done; the response is stamped 09:10
 	if taskByID(m, "t0").Status != domain.StatusDone {
 		t.Fatal("not done")
 	}

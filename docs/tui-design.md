@@ -248,39 +248,61 @@ Port of `DayView.tsx`, top to bottom:
 
    ```
    ┌─ TODAY ───────────────────────────────────────────────────────────────┐
-   │  08:45  Leave for the zoo                                        [x]  │
-   │  10:30  Pick up parcel                                           [ ]  │
-   │  ── 14:02 ──────────────────────────────────────────────────────────  │
-   │▌ 16:00  Dentist                                                  [ ]  │
-   │  19:30  Book club                                                [ ]  │
+   │  28 Nov  Leave for the zoo                                       [ ]  │
+   │  25 Sep  Fix light switch                                        [ ]  │
+   │  20:15   Leave for the park was 28 Nov 09:45                     [x]  │
+   │  20:00   Christmas tree                                          [x]  │
+   │  ── 20:28 ──────────────────────────────────────────────────────────  │
+   │▌ 21:30   Book club                                               [ ]  │
    │  ───────────────────────────────────────────────────────────────────  │
-   │         Buy milk                                                 [ ]  │
-   │         Call plumber                                             [ ]  │
+   │          Buy milk                                                [ ]  │
    └───────────────────────────────────────────────────────────────────────┘
    ```
 
-   - **Timed tasks first**: the same members as the timed bucket of
-     `BucketTasksForDay` for the viewed member (past, late, done and shared
-     tasks included), then a plain dim divider rule, then the untimed tasks in
-     the anytime bucket's order. The timed rows are ordered by their
-     scheduled due, which is what the time column shows (never the
-     completion time, which the bucket sorts done tasks by), so it is a
-     timeline: ticking a task never moves it. Tasks due on an earlier day
-     (late, or finished late today) come first, still showing their own time
-     of day, so the column reads in order from the first of today's tasks on.
-     Untimed rows have a blank time column.
-   - Rows: title, then right-aligned badges — `62d` in coral for days late,
-     `2/3` for shared-task progress, `SYNC` for a queued write — then `[ ]` /
-     `[x]`; done rows are struck through and dim. A task ticked today that was
-     late keeps how late it was, in coral right after its struck-through title
-     (`Take out bins 1d`), not in the badge block (also on All tasks).
-   - **Now line**: an accent rule `── HH:MM ───` between the timed tasks
-     before now and those at or after it (by scheduled due, space timezone, also when
-     viewing another member). It is the first line before the first timed task and
+   (Illustrative: the rules below decide placement.) The time column is 6
+   cells wide (`TimeWidth`), so it can hold `20:15` or a short date.
+
+   - **Late tasks first**: every *open* task due on an earlier day (the
+     `DaysOverdueFor > 0` test, space zone; timed and all-day alike) leads the
+     list, above today's timed rows and above the now line, oldest due first
+     (an all-day task leads its day, then by time of day). Its time column
+     shows the due **date** (`28 Nov`, `5 Dec`: day without a leading zero,
+     three-letter month) in coral instead of a time, and there is no `Nd`
+     badge: the date says it. Late rows are not in the untimed section.
+   - **Today's timed section**: the timed tasks of today, plus every task the
+     viewed member ticked today that was due on an earlier day (all-day ones
+     too, `DoneLateDaysFor > 0`). Each sits at the time its row shows, so the
+     column reads in order top to bottom: a task not ticked late shows its
+     scheduled due (never its completion time, so ticking it never moves it);
+     a task ticked late shows when it was *completed* (the member's own
+     completion for a shared task, `EffectiveDueFor`), dim like any done row.
+     A task ticked late carries, in coral right after its struck-through
+     title, when it was due: `was 28 Nov 09:45` (timed) or `was 28 Nov`
+     (all-day). Under width pressure the title is cut first (it keeps about
+     10 cells), then the suffix shortens to `was 28 Nov`, then it drops; the
+     row is always exactly the box's width.
+   - Only the viewed member's own tasks get this: an observer row (created
+     by the member, assigned to someone else: WATCHING drawer, All tasks)
+     never shows a late date or `was ...`. A legacy done task with an empty
+     `done_at` falls back to its due for the day it belongs to, so it is never
+     "done late today".
+   - Then a plain dim divider rule, then the untimed tasks (today's open or
+     done-on-time all-day tasks) in the anytime bucket's order. Untimed rows
+     have a blank time column. With only late and untimed tasks there is no
+     now line (late rows are not timed-today rows) and the late rows come
+     first, then the divider.
+   - Rows: title, then right-aligned badges — `2/3` for shared-task progress,
+     `SYNC` for a queued write — then `[ ]` / `[x]`; done rows are struck
+     through and dim. All of this is shared with All tasks (§5.3). The web
+     keeps its own layout (`DayView.tsx` still shows `62d` badges).
+   - **Now line**: an accent rule `── HH:MM ───` between the timed-today
+     tasks before now and those at or after it (by the time shown in the
+     column, space timezone, also when viewing another member). It is the
+     first line before the first timed-today task (below any late rows) and
      sits just above the divider after the last one. It moves on the minute
-     tick. No timed tasks: no now line. No untimed tasks: no divider. No
-     timed tasks: no divider either (nothing to separate). An empty day shows
-     `Nothing planned for today.`
+     tick. No timed-today tasks: no now line. No untimed tasks: no divider.
+     Nothing above the divider (no late and no timed tasks): no divider
+     either. An empty day shows `Nothing planned for today.`
    - **Next up** is the first undone task below the now line. It is a normal
      row, drawn with an accent `▌` on its left edge and accent time and
      title (there is no separate pinned bar). The **cursor** is a thick
@@ -319,6 +341,13 @@ list items that the cursor skips. On open, `list.Model.Select` puts the
 cursor on the first task of today (else nearest upcoming, else latest
 past) — the equivalent of the web's `scrollIntoView`. Extra keys: `g/G`
 top/bottom, `/` filter (bubbles list's built-in filtering).
+
+Rows are the Today rows (§5.2): an open late task shows its due date in coral
+in the 6-cell time column and no `Nd` badge; a task ticked late today shows
+its completion time and `was 28 Nov 09:45` / `was 28 Nov` after the struck
+title; other rows show their time (a done task its completion time, as
+before). The grouping and order by date are unchanged, so an open late task
+stays under its own (past) day heading. The web keeps its own layout.
 
 ### 5.4 Inbox (`screens/inbox.go`)
 Titled box `UNCLAIMED · ANYONE CAN TAKE`. Rows show the due date on the
@@ -399,7 +428,7 @@ the same floating-date + `TZOFFSET` approach as `NewTaskPage.tsx`, set
 ### 5.8 Help (`screens/help.go`)
 `?` replaces the body with an accent box titled `KEYS`: three columns
 (`MOVE`, `ACT`, `VIEW`) generated from `help.Model.FullHelpView` over the
-keymap, plus a one-line legend for the badges (`62d` late, `2/3` shared
+keymap, plus a one-line legend for the badges (`25 Sep` overdue since, `2/3` shared
 progress, `SYNC` waiting to upload). `?` or `esc` closes it.
 
 ## 6. Styling (`ui/style.go`)

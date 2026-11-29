@@ -101,13 +101,13 @@ func TestHelpWordingFollowsTheWireframe(t *testing.T) {
 		}
 	}
 	// the legend
-	for _, want := range []string{"62d days late", "2/3 shared-task progress", "SYNC waiting to upload"} {
+	for _, want := range []string{"25 Sep overdue since", "2/3 shared-task progress", "SYNC waiting to upload"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("legend lacks %q", want)
 		}
 	}
-	if !strings.Contains(m.View(), "\x1b[") || !strings.Contains(m.View(), lipgloss.NewStyle().Foreground(m.cfg.Theme.Late).Bold(true).Render("62d")) {
-		t.Error("62d is not in the late colour")
+	if !strings.Contains(m.View(), "\x1b[") || !strings.Contains(m.View(), lipgloss.NewStyle().Foreground(m.cfg.Theme.Late).Bold(true).Render("25 Sep")) {
+		t.Error("25 Sep is not in the late colour")
 	}
 	// the box is accent-bordered, the chrome of the list underneath stays
 	if !strings.Contains(m.View(), m.cfg.Theme.Accented.Render("KEYS")) {
@@ -198,7 +198,7 @@ func TestHelpScrollsWhenTheTerminalIsShort(t *testing.T) {
 		all = append(all, k)
 	}
 	joined := strings.Join(all, "\n")
-	for _, want := range []string{"quit", "edit", "updates", "62d days late", "SYNC waiting to upload"} {
+	for _, want := range []string{"quit", "edit", "updates", "25 Sep overdue since", "SYNC waiting to upload"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("never saw %q while scrolling", want)
 		}

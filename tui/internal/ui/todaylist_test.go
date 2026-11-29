@@ -147,7 +147,7 @@ func TestLateAndDoneTasksSitAboveTheNowLine(t *testing.T) {
 	done := doneTask("A", "09:00", "09:10", "m1")
 	m := dayModel(t, "11:00", 80, 40, done, late, timedTask("C", "12:00", "m1"))
 	same(t, "late first", listKinds(m), []string{"L", "A", "now", "C"})
-	if l := line(m, "Task L"); !strings.Contains(l, "1d") || !strings.Contains(l, "[ ]") {
+	if l := line(m, "Task L"); !strings.Contains(l, "25 Nov  Task L") || strings.Contains(l, "1d") || !strings.Contains(l, "[ ]") {
 		t.Fatalf("late row: %q", l)
 	}
 	if l := line(m, "Task A"); !strings.Contains(l, "[x]") {
@@ -459,16 +459,20 @@ func TestTickingATimedTaskLeavesItInPlace(t *testing.T) {
 	if strings.Join(col, ",") != "08:00,16:00,19:30" {
 		t.Fatalf("time column %v", col)
 	}
-	// ticking a late task (due yesterday) shows its scheduled time and keeps its place too
+	// ticking a late task (due yesterday) moves it into today's timed section
+	// at its completion time (10:00), with its due after the title
 	late := timedTask("L", "20:00", "m1")
 	late.Due = "2025-11-25 19:00:00.000Z"
 	m2 := dayModel(t, "11:00", 80, 40, timedTask("A", "08:00", "m1"), late)
 	same(t, "late first", listKinds(m2), []string{"L", "A", "now"})
 	late.Status, late.DoneAt = domain.StatusDone, local("10:00")
 	next, _ := m2.Update(tasksLoadedMsg(Data{Household: fixture().Household, Members: fixture().Members, Tasks: []domain.Task{timedTask("A", "08:00", "m1"), late}}))
-	same(t, "late done", listKinds(next.(Model)), []string{"L", "A", "now"})
-	if c := timeColumn(next.(Model)); c[0] != "20:00" {
-		t.Fatalf("done-late row shows its scheduled time: %v", c)
+	same(t, "late done", listKinds(next.(Model)), []string{"A", "L", "now"})
+	if c := timeColumn(next.(Model)); strings.Join(c, ",") != "08:00,10:00" {
+		t.Fatalf("done-late row shows its completion time: %v", c)
+	}
+	if l := line(next.(Model), "Task L"); !strings.Contains(l, "Task L was 25 Nov 20:00") {
+		t.Fatalf("done-late row: %q", l)
 	}
 }
 

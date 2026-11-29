@@ -207,8 +207,8 @@ func TestAllTasksGroupsAndLabelsLikeTheWeb(t *testing.T) {
 			t.Errorf("view lacks %q:\n%s", want, v)
 		}
 	}
-	// rows reuse the task row: time, title, late days, progress, observer label
-	for _, want := range []string{"09:30  Standup", "62d  [ ]", "1/2  [ ]", "KIMBERLY", "INBOX"} {
+	// rows reuse the task row: time, late date (no Nd badge), title, progress, observer label
+	for _, want := range []string{"09:30   Standup", "25 Sep  Fix light switch", "1/2  [ ]", "KIMBERLY", "INBOX"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("rows lack %q:\n%s", want, v)
 		}
@@ -294,8 +294,8 @@ func TestAllTasksDoneTaskGroupedByCompletionDay(t *testing.T) {
 		t.Fatalf("not under TODAY: %v", ids)
 	}
 	row := line(m, "Finished late")
-	if !strings.Contains(row, "08:15  Finished late") || !strings.Contains(row, "[x]") || strings.Contains(row, "d  [") {
-		t.Errorf("done row (completion time 08:15, [x], no days-late badge): %q", row)
+	if !strings.Contains(row, "08:15   Finished late was 23 Nov 09:00") || !strings.Contains(row, "[x]") || strings.Contains(row, "d  [") {
+		t.Errorf("done row (completion time 08:15, [x], was 23 Nov 09:00): %q", row)
 	}
 	if !reflect.DeepEqual(asWeb(m.today.AllTasks().Groups()), webGroups(m.tasks, "m1", "Europe/Amsterdam", noon)) {
 		t.Error("differs from the web grouping")
@@ -324,7 +324,7 @@ func TestAllTasksSharedTaskDoneForMeUsesMyCompletionTime(t *testing.T) {
 			t.Errorf("grouped under %q, want TODAY (Alex's own completion)", l)
 		}
 	}
-	if row := line(m, "Shared chore"); !strings.Contains(row, "07:00  Shared chore") || !strings.Contains(row, "[x]") {
+	if row := line(m, "Shared chore"); !strings.Contains(row, "07:00   Shared chore was 24 Nov 09:00") || !strings.Contains(row, "[x]") {
 		t.Errorf("row %q", row)
 	}
 	// and from Kimberly's side it is under yesterday, her completion
@@ -694,8 +694,9 @@ func TestAllTasksSpaceTogglesLikeToday(t *testing.T) {
 	if m.today.CursorID() != "a1" {
 		t.Errorf("cursor left the toggled task: %q", m.today.CursorID())
 	}
-	// ticked today, 62 days late: the lateness moves next to the struck title
-	if row := line(m, "Fix light switch"); !strings.Contains(row, "[x]") || !strings.Contains(row, "Fix light switch 62d") {
+	// ticked today, due 25 Sep (all-day): the column shows when it was ticked,
+	// the struck title carries when it was due
+	if row := line(m, "Fix light switch"); !strings.Contains(row, "[x]") || !strings.Contains(row, "Fix light switch was 25 Sep") || strings.Contains(row, "62d") {
 		t.Errorf("row %q", row)
 	}
 	// and again to undo

@@ -25,3 +25,22 @@ func TestDuePartsAllDayUTCMidnight(t *testing.T) {
 		}
 	}
 }
+
+func TestDueDateShortUsesTheSpaceDayAndTheAllDayRule(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tk   domain.Task
+		tz   string
+		want string
+	}{
+		{"all-day UTC midnight keeps its date behind UTC", domain.Task{Due: "2025-11-20 00:00:00.000Z", AllDay: true}, "America/New_York", "20 Nov"},
+		{"timed at UTC midnight is the local evening before", domain.Task{Due: "2025-11-20 00:00:00.000Z"}, "America/New_York", "19 Nov"},
+		{"all-day at local midnight", domain.Task{Due: "2025-11-19 23:00:00.000Z", AllDay: true}, "Europe/Amsterdam", "20 Nov"},
+		{"timed 23:30 local", domain.Task{Due: "2025-11-25 22:30:00.000Z"}, "Europe/Amsterdam", "25 Nov"},
+		{"no leading zero", domain.Task{Due: "2025-12-05 10:00:00.000Z"}, "Europe/Amsterdam", "5 Dec"},
+	} {
+		if got := dueDateShort(c.tk, c.tz); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}

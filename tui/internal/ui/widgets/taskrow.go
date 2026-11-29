@@ -21,10 +21,12 @@ import (
 // All tasks later needs built-in filtering (§5.3), that screen can wrap this
 // same RenderRow in a delegate.
 type Row struct {
-	Time     string // "HH:mm"; "" for an anytime task
+	Time     string // time column: "HH:mm", or a short date ("28 Nov") for an open late task; "" for an anytime task
+	TimeLate bool   // the time column is a late date: coral instead of dim
 	Title    string
 	Done     bool
-	Late     int    // days late: "62d" in the badges; on a Done row (ticked late, today) right after the title
+	Was      string // coral "was 28 Nov 09:45" right after the title of a task ticked late today
+	WasShort string // the same without the time ("was 28 Nov"), used when Was does not fit; "" = none
 	Progress string // "2/3"
 	Syncing  bool   // queued write: "SYNC"
 	Observer string // watching-drawer label (assignee / INBOX) in place of the checkbox
@@ -37,8 +39,11 @@ type Row struct {
 const (
 	checkOpen = "[ ]"
 	checkDone = "[x]"
-	// TimeWidth is the time column ("23:19").
-	TimeWidth = 5
+	// TimeWidth is the time column ("23:19", or a late date "28 Nov").
+	TimeWidth = 6
+	// minTitleForWas is how much of a title must stay visible before the "was
+	// ..." suffix is shortened or dropped to make room (shorter titles count in full).
+	minTitleForWas = 10
 )
 
 // RenderRow renders one row exactly width cells wide. timeW is the width of
@@ -46,7 +51,8 @@ const (
 // anytime rows keeps its titles aligned. With cursor set, the row gets the
 // CursorRow style: accent thick bar on the left edge and a lighter background.
 //
-//	 23:19  Fix light switch            62d  [ ]
+//	 23:19  Fix light switch                 [ ]
+//	 28 Nov Fix light switch                 [ ]
 //	┃       Take Out Trash         2/3  SYNC  [x]
 func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 	if width < 6 {
@@ -80,11 +86,8 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 		rightParts = append(rightParts, seg(st).Render(text))
 		rightW += lipgloss.Width(text)
 	}
-	// Order left-to-right: meta, late, progress, SYNC, chip, then checkbox/observer.
+	// Order left-to-right: meta, progress, SYNC, chip, then checkbox/observer.
 	add(r.Meta, th.Muted)
-	if r.Late > 0 && !r.Done {
-		add(itoaD(r.Late), th.LateBadge)
-	}
 	add(r.Progress, th.Muted)
 	if r.Syncing {
 		add("SYNC", th.Accented)
@@ -111,20 +114,28 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 		if r.NextUp {
 			timeStyle = th.Accented
 		}
+		if r.TimeLate {
+			timeStyle = th.LateBadge
+		}
 		timeCol = seg(timeStyle).Render(padRight(r.Time, timeW)) + gap
 		timeUsed = timeW + 2
 	}
-	// A task ticked late keeps how late it was, right after its struck-through
-	// title (the badge block only shows lateness of open tasks).
-	doneLate := ""
-	if r.Done && r.Late > 0 {
-		doneLate = itoaD(r.Late)
+	rightGap := 2 // gap before the right block
+	titleAvail := cw - timeUsed - rightW - rightGap
+	// A task ticked late keeps when it was due, in coral right after its
+	// struck-through title. The title gives way first (down to a floor), then
+	// the suffix loses its time, then it goes.
+	was, suffixW := "", 0
+	for _, cand := range []string{r.Was, r.WasShort} {
+		if cand == "" {
+			continue
+		}
+		if w := 1 + lipgloss.Width(cand); titleAvail-w >= min(lipgloss.Width(r.Title), minTitleForWas) {
+			was, suffixW = cand, w
+			break
+		}
 	}
-	suffixW := 0
-	if doneLate != "" {
-		suffixW = 1 + lipgloss.Width(doneLate)
-	}
-	titleW := cw - timeUsed - rightW - 2 - suffixW // 2 = gap before right block
+	titleW := titleAvail - suffixW
 	if titleW < 1 {
 		titleW = 1
 	}
@@ -139,8 +150,8 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 		titleStyle = th.Accented
 	}
 	titleR := seg(titleStyle).Render(title)
-	if doneLate != "" {
-		titleR += seg(lipgloss.NewStyle()).Render(" ") + seg(th.LateBadge).Render(doneLate)
+	if was != "" {
+		titleR += seg(lipgloss.NewStyle()).Render(" ") + seg(th.LateBadge).Render(was)
 	}
 	fill := cw - timeUsed - lipgloss.Width(title) - suffixW - rightW
 	if fill < 0 {
@@ -168,16 +179,4 @@ func padRight(s string, w int) string {
 		return s + strings.Repeat(" ", n)
 	}
 	return s
-}
-
-func itoaD(n int) string {
-	var b [20]byte
-	i := len(b)
-	b[i-1] = 'd'
-	i--
-	for ; n > 0; n /= 10 {
-		i--
-		b[i] = byte('0' + n%10)
-	}
-	return string(b[i:])
 }

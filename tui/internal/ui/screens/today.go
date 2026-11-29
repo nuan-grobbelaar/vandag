@@ -126,9 +126,10 @@ type Today struct {
 	// derived by SetProps
 	nextUp       *domain.Task
 	nextIdx      int           // index of the next-up task in rows (-1 = none)
-	rows         []domain.Task // the TODAY list: timed tasks in time order, then untimed ones
-	nTimed       int           // rows[:nTimed] are timed; the rest are untimed
-	nowAt        int           // the now line sits before rows[nowAt] (0..nTimed); meaningful when nTimed > 0
+	rows         []domain.Task // the TODAY list: open late tasks, today's timed tasks in time order, then untimed ones
+	nLate        int           // rows[:nLate] are open late tasks (timed or all-day), oldest due first
+	nTimed       int           // rows[:nTimed] are late or timed; the rest are untimed
+	nowAt        int           // the now line sits before rows[nowAt] (nLate..nTimed); meaningful when nTimed > nLate
 	watching     []domain.Task
 	tomorrow     []domain.Task
 	showTomorrow bool
@@ -164,7 +165,7 @@ func (t Today) SetProps(p Props) Today {
 	if t.loc == nil {
 		t.loc = time.UTC
 	}
-	t.nextUp, t.nextIdx, t.rows, t.nTimed, t.nowAt = nil, -1, nil, 0, 0
+	t.nextUp, t.nextIdx, t.rows, t.nLate, t.nTimed, t.nowAt = nil, -1, nil, 0, 0, 0
 	t.watching, t.tomorrow, t.showTomorrow = nil, nil, false
 	t.inbox = domain.InboxTasks(p.Tasks)
 
@@ -178,45 +179,66 @@ func (t Today) SetProps(p Props) Today {
 			}
 			return false
 		}
-		var timed []domain.Task
-		for _, tk := range b.Timed {
-			if assigned(tk) {
+		// Three groups. Open late tasks (timed or all-day) lead the list, oldest
+		// due first. Today's timed section holds the timed tasks plus any task
+		// ticked late today (all-day too), each at the time its row shows:
+		// scheduled due, or for a task ticked late the completion time. The
+		// rest (all-day) are the untimed section.
+		var late, timed, anytime []domain.Task
+		timeKey := map[domain.TaskID]time.Time{}
+		for _, tk := range append(append([]domain.Task{}, b.Timed...), b.Anytime...) {
+			if !assigned(tk) {
+				t.watching = append(t.watching, tk)
+				continue
+			}
+			switch {
+			case !domain.IsTaskDoneFor(tk, p.Viewing) && domain.DaysOverdueFor(tk, p.Timezone, p.Now) > 0:
+				late = append(late, tk)
+			case domain.DoneLateDaysFor(tk, p.Viewing, p.Timezone, p.Now) > 0:
+				at, _ := domain.ParsePBTime(domain.EffectiveDueFor(tk, p.Viewing))
+				timeKey[tk.ID] = at
 				timed = append(timed, tk)
-			} else {
-				t.watching = append(t.watching, tk)
-			}
-		}
-		var anytime []domain.Task
-		for _, tk := range b.Anytime {
-			if assigned(tk) {
+			case !tk.AllDay:
+				at, _ := domain.ParsePBTime(tk.Due)
+				timeKey[tk.ID] = at
+				timed = append(timed, tk)
+			default:
 				anytime = append(anytime, tk)
-			} else {
-				t.watching = append(t.watching, tk)
 			}
 		}
-		// A timeline keeps a task at its scheduled place, so the timed rows
-		// are ordered by the due shown in their time column, not by when
-		// they were finished (the bucket sorts by that). Tasks from earlier
-		// days (late, or done late today) sort first.
-		sort.SliceStable(timed, func(i, j int) bool {
-			a, _ := domain.ParsePBTime(timed[i].Due)
-			b, _ := domain.ParsePBTime(timed[j].Due)
+		// A timeline keeps a task at its scheduled place, so ticking a task
+		// never moves it (done-late rows sit at their completion time).
+		sort.SliceStable(timed, func(i, j int) bool { return timeKey[timed[i].ID].Before(timeKey[timed[j].ID]) })
+		loc := t.loc
+		sort.SliceStable(late, func(i, j int) bool {
+			ki, _ := domain.TaskDayKey(late[i], late[i].Due, loc)
+			kj, _ := domain.TaskDayKey(late[j], late[j].Due, loc)
+			if ki != kj {
+				return ki < kj
+			}
+			if late[i].AllDay != late[j].AllDay { // an all-day task has no time: it leads its day
+				return late[i].AllDay
+			}
+			a, _ := domain.ParsePBTime(late[i].Due)
+			b, _ := domain.ParsePBTime(late[j].Due)
 			return a.Before(b)
 		})
-		// The now line goes before the first timed task due at or after now;
-		// next up is the first undone one from there.
-		t.nowAt = len(timed)
+		// The now line goes before the first timed task of today at or after
+		// now; next up is the first undone one from there. Late rows are not
+		// timed-today rows, so they neither get the line nor count for it.
+		t.nLate = len(late)
+		t.nowAt = t.nLate + len(timed)
 		for i, tk := range timed {
-			if due, ok := domain.ParsePBTime(tk.Due); ok && !due.Before(p.Now) {
-				t.nowAt = i
+			if !timeKey[tk.ID].Before(p.Now) {
+				t.nowAt = t.nLate + i
 				break
 			}
 		}
-		t.rows = append(append(t.rows, timed...), anytime...)
-		t.nTimed = len(timed)
-		for i := t.nowAt; i < len(timed); i++ {
-			if !domain.IsTaskDoneFor(timed[i], p.Viewing) {
-				c := timed[i]
+		t.rows = append(append(append(t.rows, late...), timed...), anytime...)
+		t.nTimed = t.nLate + len(timed)
+		for i := t.nowAt; i < t.nTimed; i++ {
+			if !domain.IsTaskDoneFor(t.rows[i], p.Viewing) {
+				c := t.rows[i]
 				t.nextUp, t.nextIdx = &c, i
 				break
 			}
@@ -376,9 +398,10 @@ func (t Today) Rows() []domain.Task { return t.rows }
 func (t Today) NextUp() *domain.Task { return t.nextUp }
 
 // NowIndex is the number of Rows above the now line (it is drawn just above
-// Rows[NowIndex]), or -1 when the day has no timed task and so no line.
+// Rows[NowIndex]), or -1 when the day has no timed task of its own (late rows
+// do not count) and so no line.
 func (t Today) NowIndex() int {
-	if t.nTimed == 0 {
+	if t.nTimed == t.nLate {
 		return -1
 	}
 	return t.nowAt
@@ -585,12 +608,13 @@ const (
 	lineDivider
 )
 
-// listLines is the list top to bottom: the timed tasks with the now line
-// among them, the divider, then the untimed tasks.
+// listLines is the list top to bottom: the late tasks, today's timed tasks
+// with the now line among them, the divider, then the untimed tasks.
 func (t Today) listLines() []listLine {
 	var ls []listLine
+	hasNow := t.nTimed > t.nLate
 	for i := range t.rows {
-		if t.nTimed > 0 && i == t.nowAt {
+		if hasNow && i == t.nowAt {
 			ls = append(ls, listLine{-1, lineNow})
 		}
 		if t.nTimed > 0 && i == t.nTimed && t.nTimed < len(t.rows) {
@@ -598,7 +622,7 @@ func (t Today) listLines() []listLine {
 		}
 		ls = append(ls, listLine{i, lineTask})
 	}
-	if t.nTimed > 0 && t.nowAt == len(t.rows) { // after the last timed task, no untimed ones
+	if hasNow && t.nowAt == len(t.rows) { // after the last timed task, no untimed ones
 		ls = append(ls, listLine{-1, lineNow})
 	}
 	return ls
@@ -966,10 +990,23 @@ func rowFor(p Props, tk domain.Task, observer bool) widgets.Row {
 	if !tk.AllDay {
 		r.Time = domain.FormatTaskTime(tk.Due, p.Timezone)
 	}
-	if !done {
-		r.Late = domain.DaysOverdueFor(tk, p.Timezone, p.Now)
-	} else {
-		r.Late = domain.DoneLateDaysFor(tk, p.Viewing, p.Timezone, p.Now)
+	// An observer row (created for someone else) is theirs, not the viewer's:
+	// it gets no late date and no "was ..." (nor the completion time).
+	switch {
+	case observer:
+	case !done && domain.DaysOverdueFor(tk, p.Timezone, p.Now) > 0:
+		// An open late task shows its due date in the time column, in place
+		// of a time (or the blank of an all-day task); no "Nd" badge.
+		r.Time, r.TimeLate = dueDateShort(tk, p.Timezone), true
+	case done && domain.DoneLateDaysFor(tk, p.Viewing, p.Timezone, p.Now) > 0:
+		// Ticked late today: the column shows when it was finished, the
+		// title says when it was due.
+		r.Time = domain.FormatTaskTime(domain.EffectiveDueFor(tk, p.Viewing), p.Timezone)
+		r.WasShort = "was " + dueDateShort(tk, p.Timezone)
+		r.Was = r.WasShort
+		if !tk.AllDay {
+			r.Was += " " + domain.FormatTaskTime(tk.Due, p.Timezone)
+		}
 	}
 	if observer {
 		// A multi-assign row has no label (TaskRow.tsx); the progress badge
@@ -978,6 +1015,24 @@ func rowFor(p Props, tk domain.Task, observer bool) widgets.Row {
 		r.NoCheck = r.Observer == ""
 	}
 	return r
+}
+
+// dueDateShort is the task's due day as "2 Jan" (space zone; an all-day task
+// keeps its floating day, as in TaskDayKey).
+func dueDateShort(tk domain.Task, tz string) string {
+	loc, err := domain.LoadHouseholdLocation(tz)
+	if err != nil || loc == nil {
+		loc = time.UTC
+	}
+	key, ok := domain.TaskDayKey(tk, tk.Due, loc)
+	if !ok {
+		return ""
+	}
+	d, err := time.Parse("2006-01-02", key)
+	if err != nil {
+		return ""
+	}
+	return d.Format("2 Jan")
 }
 
 func anyTimed(ts []domain.Task) bool {
@@ -995,8 +1050,11 @@ func (t Today) listBox(w, h int) string {
 	inner := b.InnerWidth()
 	vis := max(h-2, 1)
 	timeW := 0
-	if anyTimed(t.rows) {
-		timeW = widgets.TimeWidth
+	for _, tk := range t.rows {
+		if t.rowFor(tk, false).Time != "" {
+			timeW = widgets.TimeWidth
+			break
+		}
 	}
 	if len(t.rows) == 0 {
 		b.Body = "  " + th.Muted.Render("Nothing planned for today.")

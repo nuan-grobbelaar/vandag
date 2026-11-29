@@ -117,8 +117,11 @@ func newWModel(t *testing.T, now time.Time, w, h int, fw *fakeWriter, edit func(
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
 	// The Today cursor opens on the next-up task; most tests were written for
-	// a cursor on the first row, so start there (app_test.go covers the opening).
-	cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	// a cursor on Standup, the first timed row of today (below the three late
+	// rows), so start there (app_test.go covers the opening).
+	for _, k := range []string{"g", "j", "j", "j"} {
+		cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
 	return cur.(Model)
 }
 
@@ -261,7 +264,7 @@ func TestSpaceOnNextUpRowToggles(t *testing.T) {
 	if m.today.NextUp() != nil {
 		t.Fatalf("no next-up task should be left after finishing the only one: %+v", m.today.NextUp())
 	}
-	if got := line(m, "23:19  Test"); !strings.Contains(got, "[x]") {
+	if got := line(m, "23:19   Test"); !strings.Contains(got, "[x]") {
 		t.Fatalf("toggled task should show [x]: %q", got)
 	}
 	// the cursor stayed on the task
