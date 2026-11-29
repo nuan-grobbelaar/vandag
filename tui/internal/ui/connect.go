@@ -33,6 +33,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/ui/keymap"
@@ -63,6 +64,9 @@ type Session struct {
 	Renew    func(ctx context.Context) error
 	Notice   string // e.g. that the queue file was corrupt
 	Email    string // who signed in, for the Account screen
+	// Context is the context the session is on ("" for an ad-hoc one): a
+	// sign-in on Connect may have made or moved it (§11.12.6).
+	Context string
 	// Stop ends the session's background work (its stream). May be nil.
 	Stop func()
 }
@@ -94,6 +98,20 @@ type Connector struct {
 	// Choice, when set, opens the screen on the space picker: the stored
 	// sign-in works but the account is in several spaces (§11.9).
 	Choice *ChoiceError
+	// Target tells main which context the next sign-in is for (§11.12.6): name
+	// is the Connect screen's context-name field. A name makes (or, for an
+	// existing server context, updates) that context after a sign-in that
+	// worked, and makes it current; "" restores the run's own context. Called
+	// on every enter on the server or name field. nil = the field is ignored.
+	Target func(name string)
+	// Begin is called when a sign-in attempt starts, after Target: it returns ctx
+	// carrying what Target said, as it was then, so the attempt's own calls (Finish,
+	// Restore, Pick) are never affected by a later Target. nil = they read the
+	// live state.
+	Begin func(ctx context.Context) context.Context
+	// AutoStart asks for the sign-in code as soon as the screen opens (the
+	// next run after a server context was picked on Connect, §11.12.6).
+	AutoStart bool
 }
 
 // ErrSignedOut is Restore's answer when the stored sign-in is gone or was
@@ -277,21 +295,20 @@ func (m Model) updateConnect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		return m.cancelConnect(), tea.Quit
 	}
+	if m.connNew { // the New screen is open over Connect (local form only)
+		return m.updateNewContext(msg)
+	}
 	var in screens.ConnectIntent
 	var cmd tea.Cmd
 	m.connect, cmd, in = m.connect.Update(msg)
 	c := m.cfg.Connect
 	switch {
 	case in.Submit:
-		base, err := c.Normalize(in.Server)
-		if err != nil {
-			m.connect = m.connect.BackToURL(domain.SanitizeText(err.Error()))
-			return m.sync(), nil
-		}
-		if c.Restore != nil && base == c.RestoreBase && !m.noStored {
-			return m.startRestore(base)
-		}
-		return m.startConnect(base)
+		return m.submitConnect(in.Server, in.Name)
+	case in.Open != "":
+		return m.openContext(in.Open)
+	case in.NewLocal:
+		return m.openNewLocal()
 	case in.Retry:
 		if c.Restore != nil && m.connBase == c.RestoreBase && !m.noStored && m.restoring {
 			return m.startRestore(m.connBase)
@@ -302,9 +319,102 @@ func (m Model) updateConnect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case in.Cancel:
 		m = m.cancelConnect()
 		m.choice = nil
+		if c.Target != nil { // nothing named for the next attempt
+			c.Target("")
+		}
 		m.connect = m.connect.BackToURL("")
 	}
 	return m.sync(), cmd
+}
+
+// submitConnect is enter on the server or name field: the typed server's
+// sign-in, with the context the name field asks for (§11.12.6).
+func (m Model) submitConnect(server, name string) (tea.Model, tea.Cmd) {
+	c := m.cfg.Connect
+	base, err := c.Normalize(server)
+	if err != nil {
+		m.connect = m.connect.BackToURL(domain.SanitizeText(err.Error()))
+		return m.sync(), nil
+	}
+	if name != "" {
+		if err := m.checkContextName(name, base); err != nil {
+			m.connect = m.connect.BackToURL(domain.SanitizeText(err.Error()))
+			return m.sync(), nil
+		}
+	}
+	if c.Target != nil { // every submit says it, empty when the field is not there: no stale name
+		c.Target(name)
+	}
+	if c.Restore != nil && base == c.RestoreBase && !m.noStored {
+		return m.startRestore(base)
+	}
+	return m.startConnect(base)
+}
+
+// checkContextName is the rule for a name typed on Connect: the naming rule;
+// not a local context's; and, for a server context, only one that is on the
+// server being signed in to (§11.12.6: a sign-in does not move a context to
+// another server behind the person's back; the old rule for the run's own
+// context is separate).
+func (m Model) checkContextName(name, base string) error {
+	if err := contexts.ValidName(name); err != nil {
+		return err
+	}
+	for _, r := range m.contextRowsNow() {
+		switch {
+		case r.Name != name:
+		case r.Kind == contexts.KindLocal:
+			return fmt.Errorf("context %q is local: choose another name", name)
+		case r.Server != base:
+			return fmt.Errorf("context %q points at %s: choose another name, or leave the name empty", name, r.Server)
+		}
+	}
+	return nil
+}
+
+// openContext is enter on a context row of the Connect screen: it becomes
+// current and the program starts over on it. A server context goes through
+// start-up, which uses its server's stored sign-in if there is one and else
+// asks for a code at once (SwitchSignIn).
+func (m Model) openContext(name string) (tea.Model, tea.Cmd) {
+	c := m.cfg.Contexts
+	if c == nil || c.Use == nil {
+		return m.sync(), nil
+	}
+	signIn := false
+	for _, r := range m.contextRowsNow() {
+		if r.Name != name {
+			continue
+		}
+		if r.Kind == contexts.KindServer {
+			signIn = true
+			if _, err := m.cfg.Connect.Normalize(r.Server); err != nil {
+				m.connect = m.connect.BackToURL(domain.SanitizeText(fmt.Sprintf("context %s: %v", name, err)))
+				return m.sync(), nil
+			}
+		}
+	}
+	if err := c.Use(name); err != nil {
+		m.connect = m.connect.BackToURL("could not open " + domain.SanitizeText(name) + ": " + domain.SanitizeText(err.Error()))
+		return m.sync(), nil
+	}
+	return m.sync(), func() tea.Msg { return switchContextMsg{name: name, signIn: signIn} }
+}
+
+// adoptContext makes the context a sign-in on Connect made or moved the one the
+// Account screen and the header show.
+func (m Model) adoptContext(s Session) Model {
+	c := m.cfg.Contexts
+	if c == nil || s.Context == "" || s.Context == c.Name {
+		return m
+	}
+	cc := *c
+	cc.Name = s.Context
+	if c.Rows != nil {
+		cc.All = c.Rows()
+	}
+	m.cfg.Contexts = &cc
+	return m
 }
 
 // pickRows are the picker's rows.
@@ -322,8 +432,12 @@ func (m Model) startPick(i int) (tea.Model, tea.Cmd) {
 	if ce == nil || ce.Pick == nil || i < 0 || i >= len(ce.Options) {
 		return m, nil
 	}
+	parent := context.Background() // the choice belongs to the attempt that signed in
+	if m.connCtx != nil {
+		parent = context.WithoutCancel(m.connCtx)
+	}
 	m = m.cancelConnect()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	m.connCtx, m.connCancel = ctx, cancel
 	gen, cur, opt := m.connGen, m.account, ce.Options[i]
 	var tick tea.Cmd
@@ -339,6 +453,9 @@ func (m Model) startPick(i int) (tea.Model, tea.Cmd) {
 func (m Model) startRestore(base string) (tea.Model, tea.Cmd) {
 	m = m.cancelConnect()
 	ctx, cancel := context.WithCancel(context.Background())
+	if b := m.cfg.Connect.Begin; b != nil {
+		ctx = b(ctx)
+	}
 	m.connCtx, m.connCancel, m.connBase, m.restoring = ctx, cancel, base, true
 	gen, c, cur := m.connGen, m.cfg.Connect, m.account
 	var tick tea.Cmd
@@ -354,6 +471,9 @@ func (m Model) startRestore(base string) (tea.Model, tea.Cmd) {
 func (m Model) startConnect(base string) (tea.Model, tea.Cmd) {
 	m = m.cancelConnect()
 	ctx, cancel := context.WithCancel(context.Background())
+	if b := m.cfg.Connect.Begin; b != nil {
+		ctx = b(ctx)
+	}
 	m.connCtx, m.connCancel, m.connBase, m.restoring = ctx, cancel, base, false
 	gen := m.connGen
 	c := m.cfg.Connect
@@ -461,6 +581,7 @@ func (m Model) onConnect(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // adoptSession makes the freshly signed-in account the running one.
 func (m Model) adoptSession(s Session) (Model, tea.Cmd) {
+	m = m.adoptContext(s)
 	same := m.account.User != "" && m.account == s.Identity
 	m = m.cancelConnect()
 	if !same {
@@ -526,6 +647,9 @@ func (m Model) switchSession(s Session) (Model, tea.Cmd) {
 
 // connectKeys is the Connect footer's keymap.
 func (m Model) connectKeys() keymap.Map {
+	if m.connNew {
+		return m.newKeys()
+	}
 	enter, esc := "continue", ""
 	switch m.connect.Stage() {
 	case screens.StageStarting, screens.StageWaiting, screens.StageFinishing:
@@ -535,7 +659,17 @@ func (m Model) connectKeys() keymap.Map {
 	case screens.StagePick:
 		enter, esc = "choose", "back"
 	}
-	return m.keys.For(keymap.CtxConnect).WithConnect(enter, esc)
+	km := m.keys.For(keymap.CtxConnect).WithConnect(enter, esc)
+	switch {
+	case m.connect.OnList():
+		enter = "open"
+		km = km.WithConnect(enter, esc).WithConnectMove("next")
+	case m.connect.RichActive():
+		km = km.WithConnectMove("contexts")
+	default:
+		km = km.WithConnectMove("")
+	}
+	return km
 }
 
 // spinnerTick feeds the spinner while the Connect screen is up.

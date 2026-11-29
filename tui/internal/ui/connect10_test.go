@@ -405,7 +405,7 @@ func TestConnectPollSuccessSavesAndOpensToday(t *testing.T) {
 	if m.screen != ScreenToday || !m.loaded || m.me != "m1" {
 		t.Fatalf("screen %v loaded %v me %q\n%s", m.screen, m.loaded, m.me, view(m))
 	}
-	if v := view(m); !strings.Contains(v, "ALEX'S DAY") {
+	if v := view(m); !strings.Contains(v, "MY DAY") {
 		t.Fatalf("not Today:\n%s", v)
 	}
 	if m.account != (Identity{Server: srvURL, User: "u1"}) {
@@ -1130,7 +1130,7 @@ func TestOfflineNoticeEnterRetriesTheStoredSignInBeforeAnyCode(t *testing.T) {
 		wantDev bool
 		wantVal string
 	}{
-		{"works", nil, false, "ALEX'S DAY"},
+		{"works", nil, false, "MY DAY"},
 		{"signed out: a code follows", ErrSignedOut, true, codeText},
 		{"still offline: a message, no code", errNet, false, "Could not reach vandag.example.com"},
 	} {

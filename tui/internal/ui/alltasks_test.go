@@ -202,7 +202,7 @@ func TestAllTasksGroupsAndLabelsLikeTheWeb(t *testing.T) {
 		}
 	}
 	v := view(m)
-	for _, want := range []string{"ALEX'S TASKS", "[A] ← TODAY", "ALL · 10", "NO DATE", "THU 25 SEP", "TODAY", "TOMORROW"} {
+	for _, want := range []string{"MY TASKS", "[A] ← TODAY", "ALL · 10", "NO DATE", "THU 25 SEP", "TODAY", "TOMORROW"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("view lacks %q:\n%s", want, v)
 		}
@@ -587,7 +587,7 @@ func TestATogglesBetweenTodayAndAllTasks(t *testing.T) {
 	m := newS6(t, noon, 80, 24, nil, nil, nil)
 	today := view(m)
 	m = go5(m, "A")
-	if m.screen != ScreenAllTasks || !strings.Contains(view(m), "ALEX'S TASKS") {
+	if m.screen != ScreenAllTasks || !strings.Contains(view(m), "MY TASKS") {
 		t.Fatalf("A did not open All tasks (screen %v)", m.screen)
 	}
 	if len(m.history) != 0 {
@@ -653,11 +653,11 @@ func TestAllTasksEnterOpensTheTaskAndEscComesBack(t *testing.T) {
 		t.Fatal(cursorTitle(m))
 	}
 	m = go5(m, "enter")
-	if m.screen != ScreenTask || m.taskID != "a1" || !strings.Contains(view(m), "ALEX'S DAY / TASK") {
+	if m.screen != ScreenTask || m.taskID != "a1" || !strings.Contains(view(m), "MY DAY / TASK") {
 		t.Fatalf("enter: screen %v task %q\n%s", m.screen, m.taskID, view(m))
 	}
 	m = go5(m, "esc")
-	if m.screen != ScreenAllTasks || cursorTitle(m) != "Fix light switch" || !strings.Contains(view(m), "ALEX'S TASKS") {
+	if m.screen != ScreenAllTasks || cursorTitle(m) != "Fix light switch" || !strings.Contains(view(m), "MY TASKS") {
 		t.Errorf("esc: screen %v cursor %q", m.screen, cursorTitle(m))
 	}
 	// e: edit, esc cancels back to All tasks
@@ -1019,12 +1019,12 @@ func TestHeaderHintsAndBadgeDropOrder(t *testing.T) {
 		t.Errorf("80: %q", h)
 	}
 	// narrowing: the badge goes first, then the A hint, then the title is cut
-	h := head(50)
+	h := head(46)
 	if strings.Contains(h, "NEW") || !strings.Contains(h, "[A] ALL TASKS →") || !strings.Contains(h, "WED 26 NOV") {
-		t.Errorf("50: %q", h)
+		t.Errorf("46: %q", h)
 	}
 	h = head(32)
-	if strings.Contains(h, "NEW") || strings.Contains(h, "[A]") || !strings.Contains(h, "ALEX'S DAY") || !strings.Contains(h, "WED 26 NOV") {
+	if strings.Contains(h, "NEW") || strings.Contains(h, "[A]") || !strings.Contains(h, "MY DAY") || !strings.Contains(h, "WED 26 NOV") {
 		t.Errorf("32: %q", h)
 	}
 	for _, w := range []int{20, 24, 28, 40, 55, 70} {
@@ -1034,7 +1034,7 @@ func TestHeaderHintsAndBadgeDropOrder(t *testing.T) {
 	}
 	// the badge shows on All tasks and the inbox too, and not when there is nothing new
 	m := go5(newS6(t, noon, 80, 24, nil, nil, newer), "A")
-	if h := strings.Split(view(m), "\n")[0]; !strings.Contains(h, "● 2 NEW u") || !strings.Contains(h, "ALEX'S TASKS") || !strings.Contains(h, "← TODAY") {
+	if h := strings.Split(view(m), "\n")[0]; !strings.Contains(h, "● 2 NEW u") || !strings.Contains(h, "MY TASKS") || !strings.Contains(h, "← TODAY") {
 		t.Errorf("all tasks header %q", h)
 	}
 	m = go5(newS6(t, noon, 80, 24, nil, nil, newer), "3")

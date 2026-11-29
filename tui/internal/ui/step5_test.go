@@ -190,7 +190,7 @@ func TestEnterOpensFromAListRowAndEscReturnsToTheSameCursor(t *testing.T) {
 		t.Fatalf("screen %v task %q, want Task %q", m.screen, m.taskID, id)
 	}
 	v := view(m)
-	if !strings.HasPrefix(v, "ALEX'S DAY / TASK") || !strings.Contains(strings.Split(v, "\n")[0], "[esc] ← BACK") {
+	if !strings.HasPrefix(v, "MY DAY / TASK") || !strings.Contains(strings.Split(v, "\n")[0], "[esc] ← BACK") {
 		t.Errorf("header is not the breadcrumb:\n%s", v)
 	}
 	if strings.Contains(v, "QUICK ADD") || strings.Contains(v, "1 ALEX") {
@@ -861,7 +861,7 @@ func TestEditFromARowOpensDirectlyAndEscReturnsToTheList(t *testing.T) {
 	if m.screen != ScreenEdit || m.taskID != id {
 		t.Fatalf("e: %v %q", m.screen, m.taskID)
 	}
-	if !strings.HasPrefix(view(m), "ALEX'S DAY / EDIT") || !strings.Contains(view(m), "[esc] CANCEL") {
+	if !strings.HasPrefix(view(m), "MY DAY / EDIT") || !strings.Contains(view(m), "[esc] CANCEL") {
 		t.Errorf("breadcrumb:\n%s", view(m))
 	}
 	m, _ = do(m, "esc")
@@ -871,7 +871,7 @@ func TestEditFromARowOpensDirectlyAndEscReturnsToTheList(t *testing.T) {
 	// from the Task screen the crumb has TASK in it and esc goes back to the Task screen
 	m = openTaskScreen(t, m, id)
 	m, _ = do(m, "e")
-	if !strings.HasPrefix(view(m), "ALEX'S DAY / TASK / EDIT") {
+	if !strings.HasPrefix(view(m), "MY DAY / TASK / EDIT") {
 		t.Errorf("breadcrumb from Task:\n%s", view(m))
 	}
 	m, _ = do(m, "esc")

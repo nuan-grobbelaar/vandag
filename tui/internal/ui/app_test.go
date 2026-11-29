@@ -126,7 +126,7 @@ func TestLoadingThenLoaded(t *testing.T) {
 		t.Fatalf("want loading line, got %q", v)
 	}
 	cur, _ = cur.Update(tasksLoadedMsg(fixture()))
-	if v := plain(cur.View()); strings.Contains(v, "Loading") || !strings.Contains(v, "ALEX'S DAY") {
+	if v := plain(cur.View()); strings.Contains(v, "Loading") || !strings.Contains(v, "MY DAY") {
 		t.Fatalf("want Today after load, got:\n%s", v)
 	}
 }
@@ -331,7 +331,7 @@ func TestCursorScrollsInShortTerminal(t *testing.T) {
 func TestSwitchPerson(t *testing.T) {
 	m := newModel(t, noon, 80, 24)
 	v1 := view(m)
-	if !strings.Contains(v1, "ALEX'S DAY") || !strings.Contains(v1, "Fix light switch") {
+	if !strings.Contains(v1, "MY DAY") || !strings.Contains(v1, "Fix light switch") {
 		t.Fatalf("Alex view wrong:\n%s", v1)
 	}
 	m = press(m, "j", "j")
@@ -347,12 +347,12 @@ func TestSwitchPerson(t *testing.T) {
 		t.Fatalf("cursor should reset on person switch, got %d", m.today.Cursor())
 	}
 	m = press(m, "1")
-	if !strings.Contains(view(m), "ALEX'S DAY") {
+	if !strings.Contains(view(m), "MY DAY") {
 		t.Fatal("1 should return to Alex")
 	}
 	// out-of-range digits are ignored
 	m = press(m, "7")
-	if !strings.Contains(view(m), "ALEX'S DAY") {
+	if !strings.Contains(view(m), "MY DAY") {
 		t.Fatal("7 has no tab; viewing must not change")
 	}
 }
@@ -558,7 +558,7 @@ func TestRefreshErrorKeepsData(t *testing.T) {
 	var cur tea.Model = m
 	cur, _ = cur.Update(apiErrorMsg{err: errors.New("network down")})
 	v := plain(cur.View())
-	if !strings.Contains(v, "Fix light switch") || !strings.Contains(v, "ALEX'S DAY") {
+	if !strings.Contains(v, "Fix light switch") || !strings.Contains(v, "MY DAY") {
 		t.Fatalf("data must stay on screen:\n%s", v)
 	}
 	lines := strings.Split(v, "\n")

@@ -45,6 +45,7 @@ const (
 	ScreenEdit
 	ScreenHelp
 	ScreenAccount
+	ScreenNewContext
 )
 
 // Data is one successful load.
@@ -215,6 +216,13 @@ type ContextConfig struct {
 	// or on the same one when name is "" (after a sign-out, which then lands on
 	// Connect with the server filled in).
 	Switch func(name string)
+	// SwitchSignIn is Switch for a context picked on the Connect screen: the
+	// next run, if it lands on Connect, also asks for the sign-in code at once
+	// (§11.12.6). nil = Switch.
+	SwitchSignIn func(name string)
+	// New is what the picker's "+ New…" row and Connect's "+ New local context"
+	// do (§11.12). nil = neither is offered.
+	New *NewContextConfig
 }
 
 // Messages (§3).
@@ -382,7 +390,16 @@ type Model struct {
 	// The Account screen (account.go): acct is its state; syncedAt is the
 	// time of the last load that worked, rtDown says the live stream is
 	// lost and retrying, email is who is signed in (Config.Email).
-	acct     screens.Account
+	acct screens.Account
+	// The New screen (newcontext.go): newctx is its state, newGen numbers its
+	// calls (an answer for an older one is dropped), newNames are the contexts
+	// as the file had them when it opened, connNew says it is open over the
+	// Connect screen.
+	newctx   screens.NewContext
+	newGen   int64
+	newNames []string
+	connNew  bool
+	newMade  *madeSpace // see madeSpace
 	syncedAt time.Time
 	rtDown   bool
 	email    string
@@ -442,6 +459,13 @@ func New(cfg Config) Model {
 	if cfg.ConnectFirst && cfg.Connect != nil {
 		m.screen = ScreenConnect
 		m.connect = screens.NewConnect(th, cfg.Connect.Server, cfg.Connect.Notice)
+		if cc := cfg.Contexts; cc != nil { // the contexts mode of §11.12.6
+			rows := cc.All
+			if cc.Rows != nil {
+				rows = cc.Rows()
+			}
+			m.connect = m.connect.WithContexts(rows, cc.New != nil && cc.New.AddLocal != nil)
+		}
 		if ce := cfg.Connect.Choice; ce != nil && len(ce.Options) > 0 {
 			m.choice = ce
 			m.connect = m.connect.ShowPick(pickRows(ce))
@@ -456,6 +480,9 @@ func New(cfg Config) Model {
 // Init starts the load and the minute clock.
 func (m Model) Init() tea.Cmd {
 	if m.screen == ScreenConnect { // nothing to load until someone has signed in
+		if c := m.cfg.Connect; c != nil && c.AutoStart && m.choice == nil {
+			return tea.Batch(m.tickCmd(), func() tea.Msg { return connectAutoMsg{} })
+		}
 		return m.tickCmd()
 	}
 	return tea.Batch(m.loadCmd(), m.tickCmd())
@@ -525,6 +552,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case switchContextMsg, signedOutMsg:
 		return m.onAccount(msg)
+
+	case newSpacesMsg, newDoneMsg:
+		return m.onNewContext(msg)
+
+	case connectAutoMsg:
+		if m.screen == ScreenConnect && m.connect.Stage() == screens.StageURL && !m.connNew {
+			return m.submitConnect(m.connect.Value(), "")
+		}
+		return m, nil
 
 	case apiErrorMsg:
 		if msg.gen > 0 && msg.gen < m.minGen {
@@ -696,6 +732,8 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateHelp(msg)
 	case ScreenAccount:
 		return m.updateAccount(msg)
+	case ScreenNewContext:
+		return m.updateNewContext(msg)
 	}
 	m.writeErr = "" // any key acknowledges the last write error
 	switch {
@@ -863,6 +901,8 @@ func (m Model) keysNow() keymap.Map {
 		return m.keys.For(keymap.CtxHelp).WithScroll(m.today.HelpOverflows())
 	case m.screen == ScreenAccount:
 		return m.accountKeys()
+	case m.screen == ScreenNewContext:
+		return m.newKeys()
 	case m.screen == ScreenTask:
 		ctx := keymap.CtxTask
 		if m.task.Confirming() {
@@ -1185,7 +1225,11 @@ func (m Model) sync() Model {
 	// UpdatesContext.newTasks: recomputed whenever the data or lastSeen moved.
 	m.newSince = domain.NewTasksFor(m.tasks, m.me, m.lastSeen)
 	if m.screen == ScreenConnect {
+		m.connect = m.connect.SetLayout(m.width, m.height, "") // the size first: the keys depend on what fits
 		m.connect = m.connect.SetLayout(m.width, m.height, m.footerFor(m.connectKeys()))
+		if m.connNew {
+			m.newctx = m.newctx.SetProps(m.newProps())
+		}
 	}
 	var qa *screens.QuickAdd
 	if m.quickAddOpen {
@@ -1240,6 +1284,8 @@ func (m Model) sync() Model {
 		}
 	case ScreenAccount:
 		m.acct = m.acct.SetProps(m.accountProps())
+	case ScreenNewContext:
+		m.newctx = m.newctx.SetProps(m.newProps())
 	case ScreenEdit:
 		date := strings.ToUpper(m.now.In(m.location()).Format("Mon 2 Jan"))
 		m.edit = m.edit.SetLayout(m.width, m.height, m.footerFor(m.keysNow()), m.status(), date)
@@ -1294,6 +1340,9 @@ func (m Model) View() string {
 		return screens.TooSmallView(m.width, m.height)
 	}
 	if m.screen == ScreenConnect {
+		if m.connNew {
+			return m.newctx.View()
+		}
 		return m.connect.View()
 	}
 	switch {
@@ -1315,6 +1364,8 @@ func (m Model) View() string {
 		return m.updates.View()
 	case ScreenAccount:
 		return m.acct.View()
+	case ScreenNewContext:
+		return m.newctx.View()
 	default:
 		return m.today.View()
 	}
@@ -1352,14 +1403,18 @@ func (m Model) leaveIfGone() Model {
 	return m
 }
 
-// crumb is the header breadcrumb's first part: "ALEX'S DAY /" or "INBOX /".
+// crumb is the header breadcrumb's first part: "MY DAY /", "ALEX'S DAY /" or
+// "INBOX /".
 func (m Model) crumb() string {
 	if m.viewing == "" {
 		return "INBOX /"
 	}
+	if m.viewing == m.me {
+		return screens.Whose("", true) + " DAY /"
+	}
 	for _, mb := range m.members {
 		if mb.ID == m.viewing {
-			return strings.ToUpper(mb.Name) + "'S DAY /"
+			return screens.Whose(mb.Name, false) + " DAY /"
 		}
 	}
 	return "?'S DAY /"

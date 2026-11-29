@@ -1062,7 +1062,7 @@ func TestPanelFitsShortTerminals(t *testing.T) {
 	// 80x24: boxed panel, list shrinks, nothing else lost
 	m := open(t, noon, 80, 24, &fakeWriter{})
 	v := view(m)
-	for _, s := range []string{"ALEX'S DAY", "INBOX·2", "23:19  Test", "ANYTIME", "┌─ QUICK ADD ─", "for ", "when ", "at ", "[ + QUICK ADD ]", "esc cancel"} {
+	for _, s := range []string{"MY DAY", "INBOX·2", "23:19  Test", "ANYTIME", "┌─ QUICK ADD ─", "for ", "when ", "at ", "[ + QUICK ADD ]", "esc cancel"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("80x24 lacks %q:\n%s", s, v)
 		}

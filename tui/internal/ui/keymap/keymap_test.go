@@ -78,7 +78,7 @@ func TestHelpColumnsAndWording(t *testing.T) {
 	want := [][]string{
 		{"j/k ↑/↓ move cursor", "g/G top / bottom", "1-3 switch person", "A all tasks / today", "u updates", "enter open task", "esc back"},
 		{"space done / undo", "a quick add", "c claim (inbox)", "e edit", "d delete (y to confirm)"},
-		{"w watching drawer", "t tomorrow drawer", "/ filter", ", account", "? close help", "q quit"},
+		{"w watching drawer", "t tomorrow drawer", "/ filter", ", account/context", "? close help", "q quit"},
 	}
 	for i, col := range cols {
 		var got []string

@@ -10,6 +10,15 @@ import (
 	"vandag/tui/internal/ui/widgets"
 )
 
+// Whose is the possessive used in titles such as "MY DAY" and "ALEX'S TASKS":
+// "MY" for the signed-in member, else the upper-cased name with 'S.
+func Whose(name string, self bool) string {
+	if self {
+		return "MY"
+	}
+	return strings.ToUpper(name) + "'S"
+}
+
 // pageHeader is the header of a pushed screen (§4): a breadcrumb (`ALEX'S DAY
 // / TASK`) at the left, the date and `[esc] ← BACK` at the right. When the
 // line is too narrow the date goes first, then the hint, then the breadcrumb

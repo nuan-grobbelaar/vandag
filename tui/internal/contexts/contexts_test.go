@@ -472,3 +472,45 @@ func TestOldHouseholdKeyIsReadAndRewrittenAsSpace(t *testing.T) {
 		t.Error("a conflicting file must not be rewritten")
 	}
 }
+
+func TestSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"Home":                         "home",
+		"My Home!":                     "my-home",
+		"  --Work  trips--  ":          "work-trips",
+		"pb.example.com":               "pb-example-com",
+		"localhost:8090":               "localhost-8090",
+		"Ünïcode café":                 "n-code-caf",
+		"!!!":                          "",
+		"":                             "",
+		strings.Repeat("a", 40):        strings.Repeat("a", SlugMax),
+		strings.Repeat("a", 27) + " b": strings.Repeat("a", 27),
+	} {
+		if got := Slug(in); got != want {
+			t.Errorf("Slug(%q) = %q, want %q", in, got, want)
+		}
+		if got := Slug(in); got != "" && ValidName(got) != nil {
+			t.Errorf("Slug(%q) = %q is not a valid name", in, got)
+		}
+	}
+}
+
+func TestFreeIn(t *testing.T) {
+	taken := map[string]bool{"a": true, "a-2": true, "a-3": true}
+	free := func(n string) bool { return taken[n] }
+	if got := FreeIn("a", free); got != "a-4" {
+		t.Fatalf("got %q", got)
+	}
+	if got := FreeIn("b", free); got != "b" {
+		t.Fatalf("got %q", got)
+	}
+	f := File{Contexts: map[string]Context{"x": {}, "x-2": {}}}
+	if got := f.FreeName("x"); got != "x-3" {
+		t.Fatalf("FreeName %q", got)
+	}
+	// a 28 character base still has room for the longest suffix
+	long := strings.Repeat("a", SlugMax)
+	if n := FreeIn(long, func(s string) bool { return s == long || strings.HasSuffix(s, "-2") }); ValidName(n) != nil {
+		t.Fatalf("%q", n)
+	}
+}

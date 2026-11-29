@@ -154,7 +154,7 @@ func TestUpdatesScreenLooksLikeTheWireframe(t *testing.T) {
 	m := go5(newS6(t, noon, 80, 24, nil, nil, twoNew), "u")
 	v := view(m)
 	ls := strings.Split(v, "\n")
-	if !strings.HasPrefix(ls[0], "ALEX'S DAY / UPDATES") || !strings.HasSuffix(strings.TrimRight(ls[0], " "), "WED 26 NOV  [esc] ← BACK") {
+	if !strings.HasPrefix(ls[0], "MY DAY / UPDATES") || !strings.HasSuffix(strings.TrimRight(ls[0], " "), "WED 26 NOV  [esc] ← BACK") {
 		t.Errorf("header %q", ls[0])
 	}
 	if strings.Contains(ls[0], "NEW") || strings.Contains(v, "TABS") || strings.Contains(v, "1 ALEX") || strings.Contains(v, "QUICK ADD") {
@@ -249,7 +249,7 @@ func TestEnterOpensTaskAndBackReturnsToUpdatesStillUnseen(t *testing.T) {
 	if m.screen != ScreenTask || m.taskID != "i1" {
 		t.Fatalf("enter: screen %v task %q", m.screen, m.taskID)
 	}
-	if !strings.Contains(view(m), "ALEX'S DAY / TASK") {
+	if !strings.Contains(view(m), "MY DAY / TASK") {
 		t.Errorf("task header:\n%s", view(m))
 	}
 	m = go5(m, "esc")

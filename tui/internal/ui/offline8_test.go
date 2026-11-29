@@ -874,7 +874,7 @@ func TestOfflineHeaderFitsAtEverySize(t *testing.T) {
 	}
 	// at 40 columns the marker is shed after the date's neighbours, never the title
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 24})
-	if first := strings.Split(view(next.(Model)), "\n")[0]; !strings.HasPrefix(first, "ALEX'S DAY") || !strings.Contains(first, "WED 26 NOV") {
+	if first := strings.Split(view(next.(Model)), "\n")[0]; !strings.HasPrefix(first, "MY DAY") || !strings.Contains(first, "WED 26 NOV") {
 		t.Fatalf("header: %q", first)
 	}
 }

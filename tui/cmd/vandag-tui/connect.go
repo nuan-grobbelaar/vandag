@@ -35,28 +35,146 @@ type connector struct {
 	// server is the server space belongs to ("" = whichever the first
 	// sign-in is on): a sign-in on another one starts without a space.
 	server string
+	// explicit says ctxName was named on the Connect screen (§11.12.6): the
+	// sign-in makes it, or moves it, and makes it current. orig is the run's own
+	// context, which Target("") goes back to.
+	explicit bool
+	orig     struct{ ctxName, space, server string }
+	haveOrig bool
 
 	mu      sync.Mutex
 	clients map[string]*pbapi.Client // one signed-in client per server
 }
 
-// followContext points the running named context at base after a sign-in
-// there, when it was on another server. With no contexts file (the derived
-// `default` follows serverstate, which Remember already updated) and for an
-// ad-hoc session nothing is written.
-func (c *connector) followContext(base string) error {
-	if c.ctxName == "" {
+// target is Connector.Target: the context the next sign-in is for, as the
+// Connect screen's name field says (§11.12.6). "" goes back to the run's own.
+func (c *connector) target(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.haveOrig {
+		c.orig.ctxName, c.orig.space, c.orig.server, c.haveOrig = c.ctxName, c.space, c.server, true
+	}
+	if name == "" {
+		c.ctxName, c.space, c.server, c.explicit = c.orig.ctxName, c.orig.space, c.orig.server, false
+		return
+	}
+	c.ctxName, c.explicit, c.space, c.server = name, true, "", ""
+	if f, err := c.d.contextStore().Load(); err == nil {
+		if cur, ok := f.Get(name); ok && cur.Kind == contexts.KindServer {
+			c.server, c.space = cur.Server, cur.Space // its own space stays with its own server
+		}
+	}
+}
+
+// name is the context the run is on now ("" for an ad-hoc session).
+func (c *connector) name() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ctxName
+}
+
+func (c *connector) isExplicit() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.explicit
+}
+
+// attempt is what a sign-in attempt was started for: the context named on the
+// Connect screen (or the run's own) as it was when the attempt began. The
+// attempt's goroutines read this snapshot, never the live fields, so an attempt
+// that was cancelled cannot write under a name chosen for the next one.
+type attempt struct {
+	name          string
+	explicit      bool
+	space, server string
+}
+
+// spaceOn is the space the attempt's context works on for a sign-in on base:
+// the space of another server is none.
+func (a attempt) spaceOn(base string) string {
+	if a.server != "" && a.server != base {
+		return ""
+	}
+	return a.space
+}
+
+type attemptKey struct{}
+
+// begin is Connector.Begin: ctx, carrying a snapshot of Target's state.
+func (c *connector) begin(ctx context.Context) context.Context {
+	c.mu.Lock()
+	a := attempt{c.ctxName, c.explicit, c.space, c.server}
+	c.mu.Unlock()
+	return context.WithValue(ctx, attemptKey{}, a)
+}
+
+// at is the attempt ctx belongs to; a ctx without one (a start-up choice, a
+// test) reads the live state.
+func (c *connector) at(ctx context.Context) attempt {
+	if a, ok := ctx.Value(attemptKey{}).(attempt); ok {
+		return a
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return attempt{c.ctxName, c.explicit, c.space, c.server}
+}
+
+// commit is the one write a sign-in makes to the contexts file, after it has
+// worked (and, for an account in several spaces, after the space was chosen:
+// space is then that choice). An attempt without a context writes nothing.
+//
+//   - A context named on the Connect screen (explicit) is added, or moved to
+//     base, given the space, and made current: in one update, so nothing is
+//     left behind when any part fails (a context with no space, say).
+//   - The run's own named context follows base when it was on another server
+//     (§11.7; not for a derived `default`, which follows serverstate) and keeps
+//     the chosen space.
+func (c *connector) commit(a attempt, base, space string) error {
+	if a.name == "" {
 		return nil
 	}
 	store := c.d.contextStore()
-	f, err := store.Load()
-	if err != nil || f.Derived {
-		return err
+	if a.explicit {
+		return store.Update(func(f *contexts.File) error {
+			cur, ok := f.Get(a.name)
+			switch {
+			case !ok:
+				if err := f.Add(a.name, base); err != nil {
+					return err
+				}
+			case cur.Kind != contexts.KindServer:
+				return fmt.Errorf("context %q is local", a.name)
+			case cur.Server != base:
+				if err := f.Set(a.name, base); err != nil {
+					return err
+				}
+			}
+			if space != "" {
+				if err := f.SetSpace(a.name, space); err != nil {
+					return err
+				}
+			}
+			return f.Use(a.name)
+		})
 	}
-	if cur, ok := f.Get(c.ctxName); !ok || cur.Server == base {
-		return nil
+	if space == "" {
+		f, err := store.Load()
+		if err != nil || f.Derived {
+			return err
+		}
+		if cur, ok := f.Get(a.name); !ok || cur.Server == base {
+			return nil
+		}
+		return store.Update(func(f *contexts.File) error { return f.Set(a.name, base) })
 	}
-	return store.Update(func(f *contexts.File) error { return f.Set(c.ctxName, base) })
+	return store.Update(func(f *contexts.File) error {
+		if cur, ok := f.Get(a.name); ok && cur.Kind == contexts.KindServer && cur.Server != base {
+			if err := f.Set(a.name, base); err != nil {
+				return err
+			}
+		}
+		return f.SetSpace(a.name, space)
+	})
 }
 
 // sessionClient is the authenticated client of base. Every session on that
@@ -113,32 +231,51 @@ func (c *connector) connector(server, notice string) *ui.Connector {
 	}
 }
 
-// finish is a successful approval: save the token, put it on the client,
-// work out which member this login is, and build the session. It never
-// returns the token, nor puts it in an error.
+// finish is a successful approval: put the token on the client, work out
+// which member this login is, save the token, and build the session. It never
+// returns the token, nor puts it in an error. Nothing is kept (the token
+// included) for a sign-in that failed to resolve or was cancelled: ctx is
+// checked before the token is saved and before the contexts file is written.
 func (c *connector) finish(ctx context.Context, base string, res *pbapi.AuthResult, cur ui.Identity) (ui.Session, error) {
+	a := c.at(ctx)
 	client := c.sessionClient(base)
-	// Token on the client first, then the store: a refresh of the previous
+	// The token is on the client first (the member lookup needs it), then in
+	// the store once the login is known to be usable: a refresh of the previous
 	// account's token that is still out can then no longer win either.
 	client.SetToken(res.Token)
-	saveErr := c.d.store.Save(authstore.Creds{Server: base, Token: res.Token})
 
 	fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	me, email, err := identify(fctx, client, res.Record, c.hhOn(base))
-	if err != nil {
-		c.attachPickErr(err, base)
+	me, email, err := identify(fctx, client, res.Record, a.spaceOn(base))
+	var ce *ui.ChoiceError
+	choice := errors.As(err, &ce)
+	if err != nil && !choice {
 		return ui.Session{}, err
 	}
-	s := c.d.buildSession(c.ctx, base, c.hhOn(base), client, me, cur)
+	if err := ctx.Err(); err != nil {
+		return ui.Session{}, err
+	}
+	saveErr := c.d.store.Save(authstore.Creds{Server: base, Token: res.Token})
+	if choice {
+		c.attachPick(ce, base)
+		return ui.Session{}, err
+	}
+	s := c.d.buildSession(c.ctx, base, a.spaceOn(base), client, me, cur)
+	if err := ctx.Err(); err != nil {
+		if s.Stop != nil {
+			s.Stop()
+		}
+		return ui.Session{}, err
+	}
 	s.Email = email
 	c.movedTo(base)
-	if err := c.followContext(base); err != nil && s.Notice == "" {
-		s.Notice = "could not update context " + c.ctxName + ": " + domain.SanitizeText(err.Error())
+	if err := c.commit(a, base, ""); err != nil && s.Notice == "" {
+		s.Notice = "could not update context " + a.name + ": " + domain.SanitizeText(err.Error())
 	}
 	if saveErr != nil && s.Notice == "" {
 		s.Notice = "could not keep you signed in: " + domain.SanitizeText(saveErr.Error())
 	}
+	s.Context = a.name
 	return s, nil
 }
 
@@ -182,6 +319,10 @@ func (c *connector) attachPickErr(err error, base string) {
 // and build the session on it.
 func (c *connector) attachPick(ce *ui.ChoiceError, base string) {
 	ce.Pick = func(ctx context.Context, opt ui.SpaceOption, cur ui.Identity) (ui.Session, error) {
+		a := c.at(ctx)
+		if err := ctx.Err(); err != nil {
+			return ui.Session{}, err
+		}
 		c.movedTo(base)
 		c.mu.Lock()
 		c.space = opt.ID
@@ -189,23 +330,14 @@ func (c *connector) attachPick(ce *ui.ChoiceError, base string) {
 		client := c.sessionClient(base)
 		s := c.d.buildSession(c.ctx, base, opt.ID, client, opt.Member, cur)
 		s.Email = ce.Email
-		err := c.followContext(base) // a sign-in on a server typed on the Connect screen
-		if err == nil {
-			err = c.saveSpace(opt.ID)
-		}
-		if err != nil && s.Notice == "" {
+		// One write: the context (made or moved, for a server typed on the
+		// Connect screen) and its space together.
+		if err := c.commit(a, base, opt.ID); err != nil && s.Notice == "" {
 			s.Notice = "could not remember the space: " + domain.SanitizeText(err.Error())
 		}
+		s.Context = a.name
 		return s, nil
 	}
-}
-
-// saveSpace writes the chosen space into the running context.
-func (c *connector) saveSpace(id string) error {
-	if c.ctxName == "" {
-		return nil
-	}
-	return c.d.contextStore().Update(func(f *contexts.File) error { return f.SetSpace(c.ctxName, id) })
 }
 
 // liveParts is what belongs to a session's client: the stream, the token
@@ -264,7 +396,8 @@ func (d tuiDeps) buildSession(ctx context.Context, base, keySpace string, client
 // restore is Connector.Restore: the stored sign-in of base, refreshed and
 // resolved as at start. No usable token is ui.ErrSignedOut.
 func (c *connector) restore(ctx context.Context, base string, cur ui.Identity) (ui.Session, error) {
-	me, email, err := connect(ctx, base, c.d.store, c.sessionClient(base), c.hhOn(base))
+	a := c.at(ctx)
+	me, email, err := connect(ctx, base, c.d.store, c.sessionClient(base), a.spaceOn(base))
 	switch {
 	case errors.Is(err, errNoToken), errors.Is(err, errSignedOut):
 		return ui.Session{}, ui.ErrSignedOut
@@ -272,7 +405,23 @@ func (c *connector) restore(ctx context.Context, base string, cur ui.Identity) (
 		c.attachPickErr(err, base)
 		return ui.Session{}, err
 	}
-	s := c.d.buildSession(c.ctx, base, c.hhOn(base), c.sessionClient(base), me, cur)
+	if err := ctx.Err(); err != nil {
+		return ui.Session{}, err
+	}
+	s := c.d.buildSession(c.ctx, base, a.spaceOn(base), c.sessionClient(base), me, cur)
+	if err := ctx.Err(); err != nil {
+		if s.Stop != nil {
+			s.Stop()
+		}
+		return ui.Session{}, err
+	}
 	s.Email = email
+	if a.explicit { // the stored sign-in of a context named on Connect: make it, and current
+		c.movedTo(base)
+		if err := c.commit(a, base, ""); err != nil && s.Notice == "" {
+			s.Notice = "could not update context " + a.name + ": " + domain.SanitizeText(err.Error())
+		}
+	}
+	s.Context = a.name
 	return s, nil
 }

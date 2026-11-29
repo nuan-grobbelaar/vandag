@@ -114,7 +114,7 @@ func TestHelpWordingFollowsTheWireframe(t *testing.T) {
 		t.Error("KEYS title is not accent")
 	}
 	first := strings.Split(v, "\n")[0]
-	if !strings.Contains(first, "ALEX'S DAY") || !strings.Contains(first, "[A] ALL TASKS →") || !strings.Contains(v, "1 ALEX") {
+	if !strings.Contains(first, "MY DAY") || !strings.Contains(first, "[A] ALL TASKS →") || !strings.Contains(v, "1 ALEX") {
 		t.Errorf("header and tabs should stay:\n%s", v)
 	}
 	if strings.Contains(v, "QUICK ADD") {
@@ -280,7 +280,7 @@ func TestHelpFromAllTasksKeepsFilterAndCursor(t *testing.T) {
 	m = go5(m, "enter")
 	before := view(m)
 	m = go5(m, "?")
-	if v := view(m); !strings.Contains(v, "ALEX'S TASKS") || !strings.Contains(v, "[A] ← TODAY") || !strings.Contains(v, "KEYS") {
+	if v := view(m); !strings.Contains(v, "MY TASKS") || !strings.Contains(v, "[A] ← TODAY") || !strings.Contains(v, "KEYS") {
 		t.Errorf("help over All tasks:\n%s", v)
 	}
 	m = go5(m, "esc")

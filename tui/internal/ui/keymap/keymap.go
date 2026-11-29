@@ -31,6 +31,9 @@ const (
 	CtxAccount                       // the Account screen (§11.4)
 	CtxAccountPick                   // its context picker
 	CtxAccountConfirm                // its "sign out?" question: only y / n / esc
+	CtxNewKind                       // the New screen's lists: kind, or which existing space (§11.12)
+	CtxNewForm                       // the New screen's form: it owns every key but ctrl+c
+	CtxNewWorking                    // the New screen while a space is being made: only ctrl+c
 )
 
 // Map holds the bindings. Use For to get the set for one context: bindings
@@ -83,6 +86,7 @@ type Map struct {
 	// Connect screen (CtxConnect only). Whatever is not listed is typed into
 	// the server field.
 	ConnEnter, ConnBack, ConnQuit key.Binding
+	ConnMove                      key.Binding // tab / shift+tab / up / down: between the fields and the contexts (§11.12.6)
 
 	// Account screen (§11.4). Account (`,`) opens it from a list screen; the
 	// rest apply on the screen itself.
@@ -142,6 +146,7 @@ func Default(tabs int) Map {
 		ConnEnter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "continue")),
 		ConnBack:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 		ConnQuit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
+		ConnMove:     key.NewBinding(key.WithKeys("tab", "shift+tab", "up", "down"), key.WithHelp("tab", "contexts")),
 		Account:      key.NewBinding(key.WithKeys(","), key.WithHelp(",", "account")),
 		AcctSwitch:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "switch context")),
 		AcctSignOut:  key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sign out")),
@@ -180,7 +185,7 @@ func (m Map) For(ctx Context) Map {
 		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
 		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
-		&m.ConnEnter, &m.ConnBack, &m.ConnQuit,
+		&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.ConnMove,
 		&m.Account, &m.AcctSwitch, &m.AcctSignOut, &m.AcctChoose, &m.AcctYes, &m.AcctNo,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
 	for _, b := range all {
@@ -222,6 +227,18 @@ func (m Map) For(ctx Context) Map {
 		return m
 	case CtxAccountConfirm:
 		on(&m.AcctYes, &m.AcctNo)
+		return m
+	case CtxNewKind:
+		on(&m.Up, &m.Down, &m.moveHelp, &m.AcctChoose, &m.Back)
+		m.Back.SetHelp("esc", "back")
+		return m
+	case CtxNewForm:
+		on(&m.QANext, &m.QASave, &m.QACancel)
+		m.QASave.SetHelp("enter", "create")
+		m.QACancel.SetHelp("esc", "back")
+		return m
+	case CtxNewWorking:
+		on(&m.ConnQuit)
 		return m
 	case CtxFilter: // typing: enter keeps, esc clears, arrows still move; everything else is text
 		on(&m.FilterKeep, &m.FilterClear)
@@ -281,6 +298,19 @@ func (m Map) WithConnect(enter, esc string) Map {
 		m.ConnBack.SetEnabled(false)
 	} else {
 		m.ConnBack.SetHelp("esc", esc)
+	}
+	return m
+}
+
+// WithConnectMove returns the map with the Connect footer's `tab` text for what
+// is focused ("contexts" on a field, "next" on a context row); an empty text
+// turns it off (the screen has no contexts list, or a sign-in is running).
+func (m Map) WithConnectMove(text string) Map {
+	if text == "" {
+		m.ConnMove.SetEnabled(false)
+	} else {
+		m.ConnMove.SetEnabled(true)
+		m.ConnMove.SetHelp("tab", text)
 	}
 	return m
 }
@@ -365,7 +395,7 @@ func (m Map) entries() []entry {
 		{m.Account, -1}, // dropped first: it only shows where the line has room
 		{m.HelpEsc, 9},
 		{m.Quit, 10},
-		{m.ConnEnter, 10}, {m.ConnBack, 9}, {m.ConnQuit, 10},
+		{m.ConnEnter, 10}, {m.ConnMove, 8}, {m.ConnBack, 9}, {m.ConnQuit, 10},
 		// quick-add panel: footer order is the order here
 		{m.QANext, 6},
 		{m.qaChangeHelp, 5},
@@ -463,7 +493,7 @@ func (m Map) helpRows() [][]HelpRow {
 			full(m.Watching, "w", "watching drawer", "Watching"),
 			full(m.Tomorrow, "t", "tomorrow drawer", "Tomorrow"),
 			full(m.Filter, "/", "filter", "Filter"),
-			full(m.Account, ",", "account", "Account"),
+			full(m.Account, ",", "account/context", "Account"),
 			full(m.Help, "?", "close help", "Help"),
 			full(m.Quit, "q", "quit", "Quit"),
 		},
@@ -510,7 +540,7 @@ var helpOnly = map[string]string{
 	"QAToggle": "panel keys", "QASave": "panel keys", "QACancel": "panel keys", "QADayUp": "panel keys",
 	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
-	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only",
+	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only", "ConnMove": "Connect screen only",
 	"AcctSwitch": "Account screen only", "AcctSignOut": "Account screen only", "AcctChoose": "Account screen only",
 	"AcctYes": "Account screen only", "AcctNo": "Account screen only",
 	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",

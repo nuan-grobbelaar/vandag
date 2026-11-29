@@ -17,7 +17,12 @@ import (
 // Messages of the Account screen.
 type (
 	// switchContextMsg: current has been written; end the program on name.
-	switchContextMsg struct{ name string }
+	// signIn asks the next run to start its sign-in at once if it lands on
+	// Connect (the Connect screen's list, §11.12.6).
+	switchContextMsg struct {
+		name   string
+		signIn bool
+	}
 	// signedOutMsg is the outcome of Contexts.SignOut.
 	signedOutMsg struct{ err error }
 )
@@ -79,6 +84,7 @@ func (m Model) accountProps() screens.AccountProps {
 	}
 	if c := m.cfg.Contexts; c != nil {
 		p.Context, p.Contexts = c.Name, c.All
+		p.CanNew = c.New != nil
 		if c.Rows != nil && m.acct.Picking() {
 			p.Contexts = c.Rows()
 		}
@@ -105,6 +111,8 @@ func (m Model) updateAccount(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m = m.pop()
 	case in.Pick != "":
 		return m.pickContext(in.Pick)
+	case in.New:
+		return m.openNew()
 	case in.SignOut:
 		return m.signOutNow()
 	}
@@ -156,7 +164,10 @@ func (m Model) onAccount(msg tea.Msg) (tea.Model, tea.Cmd) {
 	c := m.cfg.Contexts
 	switch msg := msg.(type) {
 	case switchContextMsg:
-		if c != nil && c.Switch != nil {
+		switch {
+		case c != nil && msg.signIn && c.SwitchSignIn != nil:
+			c.SwitchSignIn(msg.name)
+		case c != nil && c.Switch != nil:
 			c.Switch(msg.name)
 		}
 		return m, tea.Quit

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -240,14 +239,9 @@ that adds a context for it; --add-context CTX adds that context itself.
 `)
 }
 
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
 // contextNameFor suggests a context name for a space name.
 func contextNameFor(f contexts.File, space string) string {
-	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(space), "-"), "-")
-	if len(s) > 28 {
-		s = strings.Trim(s[:28], "-")
-	}
+	s := contexts.Slug(space)
 	if s == "" {
 		s = "space"
 	}
@@ -395,14 +389,20 @@ func (d tuiDeps) spaceList(ctx context.Context, client *pbapi.Client, userID str
 	return 0
 }
 
+// spaceCreateError is the one-line error of a failed CreateSpace, for the
+// command line and the New screen alike.
+func spaceCreateError(err error) error {
+	var ae *pbapi.APIError
+	if errors.As(err, &ae) && ae.Message != "" && (ae.Status == 400 || ae.Status == 403) {
+		return fmt.Errorf("the server refused it: %s", ae.Message)
+	}
+	return fmt.Errorf("could not create the space: %w", err)
+}
+
 func (d tuiDeps) spaceCreate(ctx context.Context, client *pbapi.Client, in pbapi.NewSpace, t target, addCtx string, stdout, stderr io.Writer, fail func(error) int) int {
 	res, err := client.CreateSpace(ctx, in)
 	if err != nil {
-		var ae *pbapi.APIError
-		if errors.As(err, &ae) && ae.Message != "" && (ae.Status == 400 || ae.Status == 403) {
-			return fail(fmt.Errorf("the server refused it: %s", ae.Message))
-		}
-		return fail(fmt.Errorf("could not create the space: %w", err))
+		return fail(spaceCreateError(err))
 	}
 	id := res.Space.ID
 	if !pbapi.ValidHouseholdID(id) {

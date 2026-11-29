@@ -10,7 +10,7 @@ import { KioskCycler } from './kiosk/KioskCycler';
 export function App() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isAuthenticated, ready, isKiosk, needsSpaceChoice, space } = useAuth();
+  const { isAuthenticated, ready, isKiosk, needsSpaceChoice, space, me } = useAuth();
   const { members } = useMembers();
   const { newTasks, markSeen } = useUpdates();
   const dayMatch = useMatch('/day/:memberId');
@@ -34,7 +34,12 @@ export function App() {
 
   const memberId = dayMatch?.params.memberId ?? allMatch?.params.memberId;
   const activeMember = memberId ? members.find((m) => m.id === memberId) : undefined;
-  const memberName = (activeMember?.name ?? '').toUpperCase();
+  // "MY DAY" for yourself, "ALEX'S DAY" for anyone else. A kiosk is shared, so
+  // it always uses names.
+  const whose =
+    !isKiosk && activeMember && me && activeMember.id === me.id
+      ? 'MY'
+      : `${(activeMember?.name ?? '').toUpperCase()}'S`;
   const title = newTaskMatch
     ? 'NEW TASK'
     : accountMatch
@@ -46,9 +51,9 @@ export function App() {
       : taskMatch
         ? 'TASK'
         : allMatch
-          ? `${memberName}'S TASKS`
+          ? `${whose} TASKS`
           : dayMatch
-            ? `${memberName}'S DAY`
+            ? `${whose} DAY`
             : 'INBOX';
 
   return (

@@ -1,0 +1,24 @@
+VANDAG / SIGN IN
+────────────────────────────────────────────────────────────────────────────────
+ Sign in with your browser. vandag never asks for a password here.
+
+┌─ SERVER ─────────────────────────────────────────────────────────────────────┐
+│  https://vandag.example.com                                                  │
+│  the address of your vandag server                                           │
+│  context name  optional                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌─ CONTEXTS ───────────────────────────────────────────────────────────────────┐
+│   home  server  https://vandag.example.com                                   │
+│   solo  local                                                                │
+│   + New local context                                                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+enter continue  tab contexts  ctrl+c quit

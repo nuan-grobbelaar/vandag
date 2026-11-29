@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-const a = vi.hoisted(() => ({ auth: {} as Record<string, unknown> }));
+const a = vi.hoisted(() => ({ auth: {} as Record<string, unknown>, members: [] as { id: string; name: string }[] }));
 
 vi.mock('./auth/AuthContext', () => ({ useAuth: () => a.auth }));
-vi.mock('./data/useMembers', () => ({ useMembers: () => ({ members: [], loading: false, offline: false }) }));
+vi.mock('./data/useMembers', () => ({ useMembers: () => ({ members: a.members, loading: false, offline: false }) }));
 vi.mock('./data/useTasks', () => ({ useTasks: () => ({ tasks: [], loading: false, offline: false }) }));
 vi.mock('./data/UpdatesContext', () => ({ useUpdates: () => ({ newTasks: [], markSeen: () => {} }) }));
 vi.mock('./kiosk/KioskCycler', () => ({ KioskCycler: () => <p>kiosk cycler</p> }));
@@ -21,6 +21,8 @@ function renderAt(path: string) {
         <Route path="/" element={<App />}>
           <Route path="inbox" element={<p>inbox page</p>} />
           <Route path="account" element={<p>account page</p>} />
+          <Route path="day/:memberId" element={<p>day page</p>} />
+          <Route path="day/:memberId/all" element={<p>all page</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -34,7 +36,12 @@ beforeEach(() => {
     isKiosk: false,
     needsSpaceChoice: false,
     space: { id: 'h1', name: 'Home' },
+    me: { id: 'm1', name: 'Alex' },
   };
+  a.members = [
+    { id: 'm1', name: 'Alex' },
+    { id: 'm2', name: 'Sam' },
+  ];
 });
 afterEach(cleanup);
 
@@ -71,5 +78,24 @@ describe('App shell', () => {
     expect(screen.queryByText(/you are in several/i)).toBeNull();
     expect(screen.getByText('kiosk cycler')).toBeTruthy();
     expect(screen.getByText('inbox page')).toBeTruthy();
+  });
+
+  it('your own day and tasks are MY DAY and MY TASKS', () => {
+    renderAt('/day/m1');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MY DAY');
+    cleanup();
+    renderAt('/day/m1/all');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MY TASKS');
+  });
+
+  it("someone else's day uses their name", () => {
+    renderAt('/day/m2');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe("SAM'S DAY");
+  });
+
+  it('kiosk: names even for the signed-in member, since the screen is shared', () => {
+    a.auth = { ...a.auth, isKiosk: true };
+    renderAt('/day/m1');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe("ALEX'S DAY");
   });
 });

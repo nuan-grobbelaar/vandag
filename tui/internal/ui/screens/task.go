@@ -224,7 +224,7 @@ func (t TaskScreen) View() string {
 	if l.headerH > 0 {
 		crumb := "INBOX /"
 		if p.Viewing != "" {
-			crumb = strings.ToUpper(t.memberName(p.Viewing)) + "'S DAY /"
+			crumb = Whose(t.memberName(p.Viewing), p.Viewing == p.Me) + " DAY /"
 		}
 		date := strings.ToUpper(p.Now.In(t.loc).Format("Mon 2 Jan"))
 		out = append(out, pageHeader(th, w, crumb, "TASK", date, "[esc]", "← BACK"))

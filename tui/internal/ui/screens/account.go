@@ -26,6 +26,9 @@ import (
 // ContextRow is one context of the file, as the picker lists it.
 type ContextRow struct {
 	Name, Kind, Server string
+	// Space is the context's space id ("" = none chosen); the New screen uses
+	// it to tell which spaces already have a context (§11.12).
+	Space string
 }
 
 // AccountProps is the shared state the root hands to the screen.
@@ -35,6 +38,8 @@ type AccountProps struct {
 	// session; Contexts is the file's list (the picker's rows).
 	Context  string
 	Contexts []ContextRow
+	// CanNew adds the picker's last row, "+ New…" (§11.12).
+	CanNew bool
 	// Who is the signed-in email (or the member's name when it is unknown).
 	Who     string
 	Server  string
@@ -59,6 +64,7 @@ type AccountProps struct {
 type AccountIntent struct {
 	Back    bool
 	Pick    string // the context chosen in the picker
+	New     bool   // "+ New…" was chosen in the picker
 	SignOut bool   // y on the sign-out question
 }
 
@@ -157,6 +163,9 @@ func (a Account) updatePick(msg tea.KeyMsg, km keymap.Map) (Account, AccountInte
 	case key.Matches(msg, km.Down):
 		a.cur++
 	case key.Matches(msg, km.AcctChoose):
+		if a.p.CanNew && a.cur == len(a.p.Contexts) {
+			return a, AccountIntent{New: true}
+		}
 		if a.cur < 0 || a.cur >= len(a.p.Contexts) {
 			return a, AccountIntent{}
 		}
@@ -171,11 +180,14 @@ func (a Account) updatePick(msg tea.KeyMsg, km keymap.Map) (Account, AccountInte
 	return a.clamp(), AccountIntent{}
 }
 
+// pickLen is the number of picker rows: the contexts, and "+ New…" when offered.
+func (a Account) pickLen() int { return len(a.p.Contexts) + boolInt(a.p.CanNew) }
+
 // pickRows is how many picker rows fit.
 func (a Account) pickRows() int { return max(a.boxHeight()-2, 1) }
 
 func (a Account) clamp() Account {
-	a.cur = min(max(a.cur, 0), max(len(a.p.Contexts)-1, 0))
+	a.cur = min(max(a.cur, 0), max(a.pickLen()-1, 0))
 	vis := a.pickRows()
 	if a.cur < a.off {
 		a.off = a.cur
@@ -183,7 +195,7 @@ func (a Account) clamp() Account {
 	if a.cur >= a.off+vis {
 		a.off = a.cur - vis + 1
 	}
-	a.off = min(max(a.off, 0), max(len(a.p.Contexts)-vis, 0))
+	a.off = min(max(a.off, 0), max(a.pickLen()-vis, 0))
 	return a
 }
 
@@ -278,20 +290,23 @@ func (a Account) rows() []string {
 
 func (a Account) pickLines(w int) []string {
 	th := a.p.Theme
-	if len(a.p.Contexts) == 0 {
+	if a.pickLen() == 0 {
 		return []string{"", " " + th.Muted.Render("no contexts yet: vandag-tui context add NAME --server URL")}
 	}
 	var out []string
-	end := min(a.off+a.pickRows(), len(a.p.Contexts))
+	end := min(a.off+a.pickRows(), a.pickLen())
 	for i := a.off; i < end; i++ {
-		c := a.p.Contexts[i]
-		mark := " "
-		if c.Name == a.p.Context {
-			mark = "*"
-		}
-		text := fmt.Sprintf("%s %s  %s", mark, clean(c.Name), clean(c.Kind))
-		if c.Kind == "server" {
-			text += "  " + clean(c.Server)
+		text := "  + New…" // under the marks, in line with the names
+		if i < len(a.p.Contexts) {
+			c := a.p.Contexts[i]
+			mark := " "
+			if c.Name == a.p.Context {
+				mark = "*"
+			}
+			text = fmt.Sprintf("%s %s  %s", mark, clean(c.Name), clean(c.Kind))
+			if c.Kind == "server" {
+				text += "  " + clean(c.Server)
+			}
 		}
 		switch {
 		case i == a.cur:

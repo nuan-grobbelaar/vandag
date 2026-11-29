@@ -791,9 +791,10 @@ func (t Today) header(w int) string {
 	th := t.p.Theme
 	title := "INBOX"
 	if t.p.Viewing != "" {
-		title = strings.ToUpper(t.memberName(t.p.Viewing)) + "'S DAY"
+		whose := Whose(t.memberName(t.p.Viewing), t.p.Viewing == t.p.Me)
+		title = whose + " DAY"
 		if t.p.All {
-			title = strings.ToUpper(t.memberName(t.p.Viewing)) + "'S TASKS"
+			title = whose + " TASKS"
 		}
 	}
 	left := th.Title.Render(title)

@@ -902,7 +902,7 @@ func TestSignOutThatCannotDeleteTheTokenReportsAnError(t *testing.T) {
 	a := newAccount(t)
 	d := a.d
 	d.store = failingDelete{a.store}
-	cc := d.contextConfig(target{Name: "home"}, &switchRequest{})
+	cc := d.contextConfig(target{Name: "home"}, &switchRequest{}, nil)
 	if err := cc.SignOut(a.base); err == nil || !strings.Contains(err.Error(), "could not remove the saved sign-in") {
 		t.Fatalf("err = %v", err)
 	}
@@ -1054,7 +1054,7 @@ func TestSigningInToAnotherServerMovesTheNamedContext(t *testing.T) {
 		t.Fatal("a derived default created the file")
 	}
 	// the picker reads the file as it is now
-	cc := d.contextConfig(target{Name: "home"}, &switchRequest{})
+	cc := d.contextConfig(target{Name: "home"}, &switchRequest{}, nil)
 	if cc.Rows == nil {
 		t.Fatal("no Rows")
 	}

@@ -346,7 +346,7 @@ func TestSignInThroughTheRealConnector(t *testing.T) {
 	// pending twice, then approved: the stored token, the member and Today
 	v := d.text()
 	views = append(views, v)
-	if !strings.Contains(v, "ALEX'S DAY") {
+	if !strings.Contains(v, "MY DAY") {
 		t.Fatalf("not on Today:\n%s", v)
 	}
 	if got, err := store.Load(base); err != nil || got.Token != testToken {
@@ -451,7 +451,7 @@ func TestSignInDeniedAndNoLinkedMemberAreMessages(t *testing.T) {
 	t.Run("no linked member", func(t *testing.T) {
 		d, _, _ := run(t, func(a *e2eAPI) { a.user = "u9"; a.pending = 0 })
 		v := d.text()
-		if !strings.Contains(v, "u9@example.com") || !strings.Contains(v, "not linked to a space member") || strings.Contains(v, "ALEX'S DAY") {
+		if !strings.Contains(v, "u9@example.com") || !strings.Contains(v, "not linked to a space member") || strings.Contains(v, "MY DAY") {
 			t.Fatalf("\n%s", v)
 		}
 		if strings.Contains(v, testToken) {

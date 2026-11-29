@@ -196,13 +196,33 @@ func (f File) FirstOnServer(server string) (string, bool) {
 
 // FreeName is base, or base-2, base-3, ... whichever is not taken.
 func (f File) FreeName(base string) string {
+	return FreeIn(base, func(n string) bool { _, taken := f.Contexts[n]; return taken })
+}
+
+// FreeIn is base, or base-2, base-3, ... whichever taken reports free.
+func FreeIn(base string, taken func(name string) bool) string {
 	name := base
-	for i := 2; ; i++ {
-		if _, taken := f.Contexts[name]; !taken {
-			return name
-		}
+	for i := 2; taken(name); i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
+	return name
+}
+
+// SlugMax is the longest Slug: 28 characters, so that a "-2" ... "-999"
+// suffix still fits the 32 a name may have.
+const SlugMax = 28
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug turns text (a space name, a host) into the base of a context name:
+// lower-case, every run of anything but a-z and 0-9 one hyphen, hyphens
+// trimmed from both ends, cut to SlugMax. It is empty when nothing is left.
+func Slug(s string) string {
+	s = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > SlugMax {
+		s = strings.Trim(s[:SlugMax], "-")
+	}
+	return s
 }
 
 // Set creates or updates a server context. server must already be

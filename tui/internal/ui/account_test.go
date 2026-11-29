@@ -461,11 +461,11 @@ func TestAccountActionsAreOffWithoutContexts(t *testing.T) {
 func TestHeaderShowsTheContextNameOnlyWithSeveralContexts(t *testing.T) {
 	fc := &fakeContexts{}
 	many := newAcct(t, 100, 24, fc.config("home", twoRows...), nil)
-	if first := strings.Split(view(many), "\n")[0]; !strings.Contains(first, "home · ALEX'S DAY") {
+	if first := strings.Split(view(many), "\n")[0]; !strings.Contains(first, "home · MY DAY") {
 		t.Errorf("several contexts: %q", first)
 	}
 	one := newAcct(t, 100, 24, fc.config("home", twoRows[0]), nil)
-	if first := strings.Split(view(one), "\n")[0]; strings.Contains(first, "home") || !strings.Contains(first, "ALEX'S DAY") {
+	if first := strings.Split(view(one), "\n")[0]; strings.Contains(first, "home") || !strings.Contains(first, "MY DAY") {
 		t.Errorf("one context: %q", first)
 	}
 	adhoc := newAcct(t, 100, 24, fc.config("", twoRows...), nil)
@@ -473,8 +473,8 @@ func TestHeaderShowsTheContextNameOnlyWithSeveralContexts(t *testing.T) {
 		t.Errorf("ad hoc: %q", first)
 	}
 	// on a tight line the name goes first, the title stays
-	tight := newAcct(t, 42, 24, fc.config("home", twoRows...), nil)
-	if first := strings.Split(view(tight), "\n")[0]; strings.Contains(first, "home ·") || !strings.Contains(first, "ALEX'S DAY") {
+	tight := newAcct(t, 38, 24, fc.config("home", twoRows...), nil)
+	if first := strings.Split(view(tight), "\n")[0]; strings.Contains(first, "home ·") || !strings.Contains(first, "MY DAY") {
 		t.Errorf("tight: %q", first)
 	}
 	// and a hostile name cannot carry an escape into it

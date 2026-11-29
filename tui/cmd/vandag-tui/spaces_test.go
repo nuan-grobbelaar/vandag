@@ -45,6 +45,7 @@ type hhAPI struct {
 	newHousehold []map[string]any
 	createStatus int
 	filters      []string
+	onMembers    func() // called when the members are listed
 }
 
 func newHHAPI(t *testing.T) *hhAPI {
@@ -83,6 +84,9 @@ func newHHAPI(t *testing.T) *hhAPI {
 		reply(w, 200, map[string]any{"token": fakeJWT("u1"), "record": map[string]any{"id": "u1", "email": "alex@example.com"}})
 	})
 	mux.HandleFunc("GET /api/collections/vandag_members/records", func(w http.ResponseWriter, r *http.Request) {
+		if a.onMembers != nil {
+			a.onMembers()
+		}
 		hh := want(r)
 		items := []domain.Member{}
 		for _, m := range a.members {

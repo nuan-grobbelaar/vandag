@@ -28,6 +28,7 @@ import (
 	"vandag/tui/internal/cache"
 	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/localstore"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/serverstate"
@@ -454,6 +455,7 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 // switchRequest is what the Account screen asked for when the program ended.
 type switchRequest struct {
 	set    bool
+	signIn bool   // the next run asks for a sign-in code at once if it lands on Connect (§11.12.6)
 	name   string // the context to open; "" = the same one again
 	notice string // what a sign-out could not clean up, for the screen that follows
 }
@@ -473,24 +475,32 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 		return exitCode(err), nil
 	}
 	var cfg ui.Config
+	var cn *connector
 	if t.Local != nil {
 		if cfg, err = d.localConfig(t); err != nil {
 			fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
 			return 1, nil
 		}
 	} else {
-		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name, space: t.Space, server: t.Base}
+		cn = &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name, space: t.Space, server: t.Base}
 		var ok bool
 		if cfg, ok = d.startConfig(ctx, cn, t.Prefill, t.Base); !ok {
 			return 1, nil
 		}
 	}
 	cfg = withNotice(cfg, req.Notice)
+	if req.AutoSignIn && cfg.ConnectFirst && cfg.Connect != nil {
+		cfg.Connect.AutoStart = true // a server context was picked on Connect: ask for the code at once
+	}
+	if cn != nil && cfg.Connect != nil {
+		cfg.Connect.Target = cn.target
+		cfg.Connect.Begin = cn.begin
+	}
 	if d.now != nil {
 		cfg.Now = d.now
 	}
 	sw := &switchRequest{}
-	cfg.Contexts = d.contextConfig(t, sw)
+	cfg.Contexts = d.contextConfig(t, sw, cn)
 	if t.Local != nil {
 		cfg.Contexts.LocalFile = t.Local.Path
 	}
@@ -502,14 +512,27 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 		return 0, nil
 	}
 	next := ctxRequest{Context: sw.name, ContextSrc: "--context"}
+	ran := t.Name // the context the run ended on: a sign-in on Connect may have made another
+	if cn != nil {
+		// The connector's name is only a candidate: it counts when the file has
+		// it (a sign-in that never wrote its context must not be reopened).
+		if n := cn.name(); n != "" && n != ran {
+			if f, err := d.contextStore().Load(); err == nil {
+				if _, ok := f.Get(n); ok {
+					ran = n
+				}
+			}
+		}
+	}
 	switch {
 	case sw.name != "":
-	case t.Name != "":
-		next.Context = t.Name
+	case ran != "":
+		next.Context = ran
 	default:
 		next = ctxRequest{Server: t.Base, ServerSrc: "--server"}
 	}
 	next.Notice = sw.notice
+	next.AutoSignIn = sw.signIn
 	return 0, &next
 }
 
@@ -517,7 +540,7 @@ func contextRows(f contexts.File) []screens.ContextRow {
 	var rows []screens.ContextRow
 	for _, n := range f.Names() {
 		c := f.Contexts[n]
-		rows = append(rows, screens.ContextRow{Name: n, Kind: c.Kind, Server: c.Server})
+		rows = append(rows, screens.ContextRow{Name: n, Kind: c.Kind, Server: c.Server, Space: c.Space})
 	}
 	return rows
 }
@@ -542,7 +565,7 @@ func withNotice(cfg ui.Config, notice string) ui.Config {
 
 // contextConfig is the Account screen's view of the contexts and its side
 // effects (switching writes `current`; signing out is `logout --force`).
-func (d tuiDeps) contextConfig(t target, sw *switchRequest) *ui.ContextConfig {
+func (d tuiDeps) contextConfig(t target, sw *switchRequest, cn *connector) *ui.ContextConfig {
 	store := d.contextStore()
 	cc := &ui.ContextConfig{Name: t.Name, All: contextRows(t.File)}
 	cc.Shared = func(server string) []string {
@@ -571,7 +594,57 @@ func (d tuiDeps) contextConfig(t target, sw *switchRequest) *ui.ContextConfig {
 		return contextRows(f)
 	}
 	cc.Switch = func(name string) { sw.set, sw.name = true, name }
+	cc.SwitchSignIn = func(name string) { sw.set, sw.name, sw.signIn = true, name, true }
+	cc.New = d.newContextConfig(store, cn)
 	return cc
+}
+
+// newContextConfig is the New screen's side effects (§11.12.7). The two
+// writers are single contexts-file updates (so: the file lock, the derived
+// `default` kept, and a name taken since the form was checked is refused) that
+// also make the new context current. cn is nil for a local run: it has no
+// signed-in client, so the server kinds are not offered.
+func (d tuiDeps) newContextConfig(store contexts.Store, cn *connector) *ui.NewContextConfig {
+	nc := &ui.NewContextConfig{Zone: localstore.LocalZone()}
+	nc.AddLocal = func(name, member, zone string) error {
+		return store.Update(func(f *contexts.File) error {
+			if err := f.AddLocal(name, member, zone); err != nil {
+				return err
+			}
+			return f.Use(name)
+		})
+	}
+	nc.AddServer = func(name, server, space string) error {
+		return store.Update(func(f *contexts.File) error {
+			if err := f.Add(name, server); err != nil {
+				return err
+			}
+			if err := f.SetSpace(name, space); err != nil {
+				return err
+			}
+			return f.Use(name)
+		})
+	}
+	if cn == nil {
+		nc.AddServer = nil
+		return nc
+	}
+	nc.ListSpaces = func(ctx context.Context, server string) ([]ui.SpaceOption, error) {
+		client := cn.sessionClient(server)
+		user := jwtUserID(client.CurrentToken())
+		if user == "" {
+			return nil, errors.New("not signed in")
+		}
+		return spaceOptions(ctx, client, user)
+	}
+	nc.CreateSpace = func(ctx context.Context, server string, in pbapi.NewSpace) (ui.SpaceOption, error) {
+		res, err := cn.sessionClient(server).CreateSpace(ctx, in)
+		if err != nil {
+			return ui.SpaceOption{}, spaceCreateError(err)
+		}
+		return ui.SpaceOption{ID: res.Space.ID, Name: domain.SanitizeText(res.Space.Name), Member: res.Member}, nil
+	}
+	return nc
 }
 
 // startConfig decides how the program starts (§5.1): on Today when the stored

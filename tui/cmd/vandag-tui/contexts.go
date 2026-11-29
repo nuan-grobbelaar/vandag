@@ -52,6 +52,9 @@ type ctxRequest struct {
 	// Notice is shown on the screen the program opens on: what a sign-out in
 	// the run before could not clean up. Not part of resolution.
 	Notice string
+	// AutoSignIn: if the program opens on the Connect screen it asks for the
+	// sign-in code at once (a server context was picked there, §11.12.6).
+	AutoSignIn bool
 }
 
 // requestFrom reads --server and --context off fs (their defaults are the

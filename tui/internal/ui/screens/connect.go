@@ -8,6 +8,7 @@ package screens
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,12 @@ type ConnectIntent struct {
 	Retry  bool   // enter on a failure: a new code
 	Picked bool   // enter on the picker: row Pick was chosen
 	Pick   int
+	// Name is the context-name field's text with Submit (§11.12.6; "" = none).
+	Name string
+	// Open is the context whose row enter was pressed on; NewLocal is enter on
+	// "+ New local context".
+	Open     string
+	NewLocal bool
 }
 
 // Connect is the screen's state. Use NewConnect.
@@ -70,6 +77,16 @@ type Connect struct {
 
 	w, h   int
 	footer string
+
+	// The contexts mode (§11.12.6): a name field and the file's contexts, shown
+	// on the URL step when the screen is big enough (richActive).
+	rich    bool
+	rows    []ContextRow
+	canNew  bool // "+ New local context" is offered
+	name    textinput.Model
+	touched bool   // the name field was typed in: it no longer follows the server
+	initial string // the server the field started with
+	focus   int    // 0 the server, 1 the name, then the rows, then "+ New local context"
 }
 
 // NewConnect builds the screen on the URL step with server prefilled and an
@@ -99,7 +116,144 @@ func (c Connect) Value() string { return c.input.Value() }
 func (c Connect) SetLayout(w, h int, footer string) Connect {
 	c.w, c.h, c.footer = w, h, footer
 	c.input.Width = max(w-8, 1)
+	c.name.Width = max(w-8-richLabelW, 1)
 	return c
+}
+
+// richLabelW is the width of "context name " in front of the name field.
+const richLabelW = 14
+
+// Minimum size of the contexts mode: below it the screen is the plain one.
+const (
+	richMinH = 14
+	richMinW = 30
+)
+
+// WithContexts turns the contexts mode on: rows are the file's contexts, and
+// canNewLocal offers "+ New local context". The server the field holds now is
+// the one it started with: signing back in to it makes no new context.
+func (c Connect) WithContexts(rows []ContextRow, canNewLocal bool) Connect {
+	c.rich, c.rows, c.canNew = true, append([]ContextRow(nil), rows...), canNewLocal
+	in := textinput.New()
+	in.Prompt = ""
+	in.Placeholder = "optional"
+	in.CharLimit = 32
+	in.Cursor.SetMode(cursor.CursorStatic)
+	in.PlaceholderStyle = c.th.Muted
+	in.TextStyle = c.th.Title
+	c.name, c.touched, c.focus = in, false, 0
+	c.initial = strings.TrimSpace(c.input.Value())
+	return c
+}
+
+// RichActive says the contexts mode is on and showing (the URL step, big enough).
+func (c Connect) RichActive() bool {
+	return c.rich && c.stage == StageURL && c.h >= richMinH && c.w >= richMinW
+}
+
+// OnList says the focus is on the contexts list rather than a field.
+func (c Connect) OnList() bool { return c.RichActive() && c.focus >= 2 }
+
+// Focus is the focused item: 0 the server, 1 the name, 2 and up the list.
+func (c Connect) Focus() int { return c.focus }
+
+// NameValue is the text of the context-name field.
+func (c Connect) NameValue() string { return c.name.Value() }
+
+func (c Connect) listLen() int { return len(c.rows) + boolInt(c.canNew) }
+
+func (c Connect) taken(name string) bool {
+	for _, r := range c.rows {
+		if r.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// hostText is the host (and port) of what was typed into the server field.
+func hostText(v string) string {
+	if !strings.Contains(v, "://") {
+		v = "https://" + v
+	}
+	if u, err := url.Parse(v); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
+// followServer sets the name field to the default for the server typed, until
+// the name field has been edited. The default is the host's slug, made free;
+// it is empty while the server is the one the field started with.
+func (c Connect) followServer() Connect {
+	if !c.rich || c.touched {
+		return c
+	}
+	v := strings.TrimSpace(c.input.Value())
+	name := ""
+	if v != "" && v != c.initial {
+		name = DefaultName(hostText(v), c.taken)
+	}
+	c.name.SetValue(name)
+	c.name.CursorEnd()
+	return c
+}
+
+func (c Connect) setFocus(i int) Connect {
+	c.focus = i
+	if i == 0 {
+		c.input.Focus()
+	} else {
+		c.input.Blur()
+	}
+	if i == 1 {
+		c.name.Focus()
+	} else {
+		c.name.Blur()
+	}
+	return c
+}
+
+// updateRich is a key on the URL step in the contexts mode.
+func (c Connect) updateRich(msg tea.KeyMsg) (Connect, tea.Cmd, ConnectIntent) {
+	total := 2 + c.listLen()
+	switch msg.String() {
+	case "tab":
+		return c.setFocus((c.focus + 1) % total), nil, ConnectIntent{}
+	case "shift+tab":
+		return c.setFocus((c.focus + total - 1) % total), nil, ConnectIntent{}
+	case "down":
+		return c.setFocus(min(c.focus+1, total-1)), nil, ConnectIntent{}
+	case "up":
+		return c.setFocus(max(c.focus-1, 0)), nil, ConnectIntent{}
+	case "enter":
+		switch r := c.focus - 2; {
+		case c.focus <= 1:
+			return c, nil, ConnectIntent{Submit: true, Server: c.input.Value(), Name: strings.TrimSpace(c.name.Value())}
+		case r < len(c.rows):
+			return c, nil, ConnectIntent{Open: c.rows[r].Name}
+		default:
+			return c, nil, ConnectIntent{NewLocal: true}
+		}
+	}
+	var cmd tea.Cmd
+	switch c.focus {
+	case 0:
+		c.input, cmd = c.input.Update(msg)
+		c.urlErr = ""
+		c = c.followServer()
+	case 1:
+		if !c.touched && typesText(msg) {
+			c.name.SetValue("") // typing replaces the suggested name
+		}
+		before := c.name.Value()
+		c.name, cmd = c.name.Update(msg)
+		c.urlErr = ""
+		if c.name.Value() != before {
+			c.touched = true
+		}
+	}
+	return c, cmd, ConnectIntent{}
 }
 
 // SetNow updates the clock the countdown reads.
@@ -120,6 +274,9 @@ func (c Connect) Update(msg tea.Msg) (Connect, tea.Cmd, ConnectIntent) {
 	case tea.KeyMsg:
 		switch c.stage {
 		case StageURL:
+			if c.RichActive() {
+				return c.updateRich(msg)
+			}
 			if msg.String() == "enter" {
 				return c, nil, ConnectIntent{Submit: true, Server: c.input.Value()}
 			}
@@ -193,7 +350,7 @@ func (c Connect) Fail(msg string) Connect { c.stage, c.fail = StageFailed, msg; 
 func (c Connect) BackToURL(urlErr string) Connect {
 	c.stage, c.urlErr, c.fail = StageURL, urlErr, ""
 	c.userCode, c.uri, c.complete = "", "", ""
-	c.input.Focus()
+	c = c.setFocus(0)
 	return c
 }
 
@@ -311,6 +468,9 @@ func (c Connect) View() string {
 		return ls
 	}
 	blank := cline{text: "", pri: 9}
+	if c.RichActive() {
+		return c.viewRich(lines, rows)
+	}
 
 	var label string
 	var body []cline
@@ -321,22 +481,7 @@ func (c Connect) View() string {
 		label, focused = "SERVER", true
 		body = []cline{{text: "  " + c.input.View(), pri: 0}, {text: "", pri: 8}, {text: "  " + th.Muted.Render("the address of your vandag server"), pri: 5}}
 		intro = wrapped("Sign in with your browser. vandag never asks for a password here.", w-2, th.Muted, 6)
-		if c.urlErr != "" {
-			below = append(below, wrapped(c.urlErr, w-2, th.LateBadge, 0)...)
-		}
-		if c.notice != "" {
-			full := wrapped(c.notice, w-2, th.Accented, 1)
-			// On a short screen keep the part that matters most (what is kept
-			// for the person) rather than the first words of the notice.
-			if room := rows - 3 - len(below); len(full) > room {
-				if i := strings.LastIndex(c.notice, "; "); i >= 0 {
-					if short := wrapped(c.notice[i+2:], w-2, th.Accented, 1); len(short) <= max(room, 1) || len(short) < len(full) {
-						full = short
-					}
-				}
-			}
-			below = append(below, full...)
-		}
+		below = c.urlBelow(rows)
 	case StageStarting:
 		label = "SIGN IN"
 		body = pad(wrapped(c.spin.View()+"contacting "+c.host+"…", tw, lipgloss.NewStyle(), 0))
@@ -424,6 +569,119 @@ func (c Connect) View() string {
 		lines = append(lines, " "+l)
 	}
 
+	for len(lines) < h-1 {
+		lines = append(lines, "")
+	}
+	lines = lines[:min(len(lines), h-1)]
+	lines = append(lines, c.footer)
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "…")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// urlBelow is what stands under the URL step's boxes: the inline error and the
+// notice. rows is the height available to the screen's body.
+func (c Connect) urlBelow(rows int) []cline {
+	th, w := c.th, c.w
+	var below []cline
+	if c.urlErr != "" {
+		below = append(below, wrapped(c.urlErr, w-2, th.LateBadge, 0)...)
+	}
+	if c.notice != "" {
+		full := wrapped(c.notice, w-2, th.Accented, 1)
+		// On a short screen keep the part that matters most (what is kept
+		// for the person) rather than the first words of the notice.
+		if room := rows - 3 - len(below); len(full) > room {
+			if i := strings.LastIndex(c.notice, "; "); i >= 0 {
+				if short := wrapped(c.notice[i+2:], w-2, th.Accented, 1); len(short) <= max(room, 1) || len(short) < len(full) {
+					full = short
+				}
+			}
+		}
+		below = append(below, full...)
+	}
+	return below
+}
+
+// listTexts are the rows of the CONTEXTS box, without the cursor.
+func (c Connect) listTexts() []string {
+	out := make([]string, 0, c.listLen())
+	for _, r := range c.rows {
+		t := domain.SanitizeText(r.Name) + "  " + domain.SanitizeText(r.Kind)
+		if r.Kind == "server" {
+			t += "  " + domain.SanitizeText(r.Server)
+		}
+		out = append(out, t)
+	}
+	if c.canNew {
+		out = append(out, "+ New local context")
+	}
+	return out
+}
+
+// viewRich is the URL step in the contexts mode (§11.12.6): the SERVER box with
+// the context-name field in it, and the CONTEXTS box under it. lines holds the
+// header; rows is the room left for the body (the footer is not in it).
+func (c Connect) viewRich(lines []string, rows int) string {
+	th, w, h := c.th, c.w, c.h
+	tw := max(w-4, 1)
+	below := c.urlBelow(rows)
+	intro := wrapped("Sign in with your browser. vandag never asks for a password here.", w-2, th.Muted, 6)
+	texts := c.listTexts()
+
+	// Space, in the order it is given out: both boxes at their least, what is
+	// under them, the list at full height, the server hint, then the intro.
+	const aMin, bMin = 4, 3
+	belowN := min(len(below), max(rows-aMin-bMin, 0))
+	rem := rows - belowN - aMin - bMin
+	aH, bH := aMin, bMin
+	grow := min(max(len(texts)+2-bMin, 0), max(rem, 0))
+	bH += grow
+	rem -= grow
+	hint := rem >= 1
+	if hint {
+		aH++
+		rem--
+	}
+	introN := 0
+	if n := len(intro); rem >= n+1 {
+		introN = n + 1
+	}
+
+	a := []string{"  " + c.input.View()}
+	if hint {
+		a = append(a, "  "+th.Muted.Render("the address of your vandag server"))
+	}
+	a = append(a, "  "+th.Muted.Render(fmt.Sprintf("%-*s", richLabelW, "context name"))+c.name.View())
+
+	vis := max(bH-2, 1)
+	off := 0
+	if f := c.focus - 2; f >= 0 {
+		off = min(max(f-vis+1, 0), max(len(texts)-vis, 0))
+	}
+	var b []string
+	for i := off; i < min(off+vis, len(texts)); i++ {
+		switch {
+		case c.focus-2 == i:
+			b = append(b, " "+th.Accented.Render("▸ ")+ansi.Truncate(th.Title.Render(texts[i]), max(tw-1, 1), "…"))
+		default:
+			b = append(b, "   "+ansi.Truncate(texts[i], max(tw-1, 1), "…"))
+		}
+	}
+	if introN > 0 {
+		for _, l := range fitLines(intro, introN-1) {
+			lines = append(lines, " "+l)
+		}
+		lines = append(lines, "")
+	}
+	boxA := widgets.Box{Label: "SERVER", Focused: c.focus <= 1, Width: w, Height: aH, Body: strings.Join(a, "\n")}
+	boxB := widgets.Box{Label: "CONTEXTS", Focused: c.focus >= 2, Width: w, Height: bH, Body: strings.Join(b, "\n")}
+	lines = append(lines, strings.Split(boxA.Render(th), "\n")...)
+	lines = append(lines, strings.Split(boxB.Render(th), "\n")...)
+	for _, l := range fitLines(below, belowN) {
+		lines = append(lines, " "+l)
+	}
 	for len(lines) < h-1 {
 		lines = append(lines, "")
 	}

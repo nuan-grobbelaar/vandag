@@ -161,7 +161,9 @@ ALEX'S DAY                               ● 2 NEW u   WED 25 NOV   [A] ALL TASK
 j/k move  space done  e edit  1-3 person  a add  A all tasks  w/t drawers  ? help  q quit
 ```
 
-- **Header**: screen title left (`ALEX'S DAY`, `ALEX'S TASKS`, `INBOX`).
+- **Header**: screen title left (`MY DAY` / `MY TASKS` for your own, `ALEX'S DAY`
+  / `ALEX'S TASKS` for another member, `INBOX`). The web app does the same,
+  except in kiosk mode, which is shared and always uses names.
   Right: `● N NEW u` in accent when `len(newSince) > 0` (the web app's
   shaking "New" link), the space-local date, and the `A` toggle between
   Today and All tasks. Pushed screens (Updates, Task, Edit) swap the tabs
@@ -783,6 +785,8 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
   with its server prefilled. Ad-hoc `--server` sessions can sign out too.
 - **Header**: when the file has more than one context, the header shows the
   context name next to the app name.
+- **`+ New…`**, the picker's last row, makes a space or a context from inside
+  the TUI (§11.12).
 
 ### 11.5 Later steps (shape only)
 
@@ -1613,3 +1617,317 @@ writes `space` and drops `household`.
   strand queued changes.
 - `docs/family-day-planner-design.md` is the original design and is untouched
   apart from a one-line note at its top.
+
+## 11.12 Creating spaces and contexts in the TUI
+
+Until now a space or a context could only be made with the command line
+(`context add`, `context add --local`, `space create --add-context`). From
+v0.4 the TUI makes them too: from the account screen's context picker, and from
+the Connect screen. This section fixes the screens, the rows, the keys, the
+validation, the order of the writes and what an error does. It adds no server
+route and no file format: it uses `POST /api/vandag/spaces` (§11.9.3), the
+contexts file (§11.1) and the local kind (§11.8) as they are.
+
+### 11.12.1 Entry points
+
+1. **The account screen's picker** (`,` then `s`, §11.4). After the file's
+   contexts the picker has one more row, `+ New…`, always last. It is there
+   whenever the running session can write the file (the real program always;
+   a test or `--demo` that gives no `Contexts.New` has no row, and the picker is
+   as before). `enter` on it opens the New screen; the picker stays as it was
+   underneath, so `esc` on the New screen's first step comes back to it. With no
+   contexts at all the picker is just that row (the old "no contexts yet: run
+   `vandag-tui context add`" line is shown only where there is no `New`).
+2. **The Connect screen at start** (first run, or signed out, §5.1): the screen
+   gets a contexts list and a context-name field, §11.12.6. The mid-session
+   sign-in that is pushed over a running session (§5.1, "Mid-session expiry")
+   stays as it was: it is about getting back to the same account, not about
+   choosing a place.
+
+The New screen is a pushed screen (`ScreenNewContext`) like Help; over Connect
+it is a mode of Connect (the same view model, local form only, `esc` back to the
+field) because Connect has no screen under it to pop to.
+
+### 11.12.2 The New screen (`screens/newcontext.go`)
+
+Header `VANDAG / NEW CONTEXT` with `[esc] ← BACK`, one titled box, an error line
+under it (wrapped, at most three lines, sanitised) and the footer from the
+keymap. It lays out down to 20×6 like the other screens.
+
+**Step 1, kind** (box `NEW CONTEXT`), arrow keys / `j` `k`, `enter`, `esc`.
+Rows, in this order, each only when it applies:
+
+| row | offered when |
+| --- | --- |
+| `Local (this computer only)` | always |
+| `Space on <server>` | the session is signed in to a server (`account.Server` is set: a server context or an ad-hoc `--server` session; not a local one, not signed out) and `New.CreateSpace` is wired |
+| `Existing space on <server>` | the same, and the account has at least one space with no context on this server yet (below) |
+
+`<server>` is the normalised URL, cut with an ellipsis to the width. The
+account's spaces are listed when the screen opens, in the background
+(`New.ListSpaces`, the `spaceOptions` of the CLI: the spaces the account has a
+member in, with the account's member in each). Until the answer comes the box
+says `checking your spaces…` under the rows; if the listing fails it says
+`could not list your spaces: <sanitised error>` and the third row is simply not
+offered (the first two work without it). The cursor stays where it was when the
+list arrives.
+
+*No context on this server yet*: a space is **covered** when a server context on
+this server has that `space`, or has none while the account is in exactly one
+space (such a context resolves to that space, §11.9.6). The third row lists
+the spaces that are not covered. This only avoids offering the same thing twice;
+nothing stops `context add` from making two contexts on one space.
+
+`enter` on a row goes to step 2 for that kind; `esc` leaves the screen (back to
+the picker, or, over Connect, to the field).
+
+**Step 1b, which space** (kind *existing* only; box `EXISTING SPACE`): the
+uncovered spaces by name (sanitised), same keys. `enter` goes to the form,
+`esc` to step 1.
+
+**Step 2, form** (box `LOCAL CONTEXT`, `NEW SPACE` or `NEW CONTEXT`). Single-line
+text inputs, one per field, in this order:
+
+| kind | fields |
+| --- | --- |
+| local | `Context name`, `Your name` (optional), `Time zone` (optional) |
+| new space | `Space name`, `Your name`, `Time zone`, `Context name` |
+| existing | `Context name`, under a read-only `Space  <name>` line |
+
+Keys: `tab` / `down` next field (`tab` wraps), `shift+tab` / `up` previous
+(`shift+tab` wraps), `enter` creates from any field, `esc` goes back one level
+(to step 1b for an existing space, else step 1; from step 1 it leaves the
+screen), and every other key is typed into the focused field (so `s`, `o`, `q`
+and `,` are letters here; only `ctrl+c` quits). The footer is
+`tab next field  enter create  esc back`, the list steps' is
+`j/k move  enter choose  esc back`. Labels sit left of the input from 44
+columns up, above it below that; when the box is shorter than the form it
+scrolls to keep the focused field in view. `Time zone` of a local context shows
+the machine's zone as its placeholder (`blank = Europe/London`).
+
+**Working.** `enter` with a valid form shows `creating…` (a space) or `saving…`
+in the box and ignores every key but `ctrl+c`, until the answer comes. The only
+call that can wait is `CreateSpace`, which has a 30 s timeout. There is no
+`esc` here on purpose: once the request is out, going back would leave a space
+the form no longer knows about.
+
+### 11.12.3 Defaults and validation
+
+All of it is checked on `enter` before any call, and the first problem found
+(in field order) is shown under the box with the field focused; typing clears
+it. The form keeps every value.
+
+- **Context name** is the contexts rule (§11.1: `^[a-z0-9][a-z0-9-]{0,31}$`,
+  `contexts.ValidName`, its message quoted and sanitised), and must not be taken:
+  `context "work" already exists` (checked against the file as it is now, and
+  again by the write itself under the file lock, so another process cannot make
+  it a race).
+- **Default context name**: `contexts.Slug` of the space name (existing: the
+  chosen space's name; new space: what is typed, live): lower-case, every run of
+  anything but `a-z0-9` becomes one hyphen, hyphens trimmed from both ends, cut
+  to 28 characters (so that `-2` ... `-999` still fit in 32), `space` if nothing
+  is left; then made free with `-2`, `-3`, ... (`contexts.FreeIn`, which
+  `File.FreeName` and `space create`'s suggestion now share). A local context's
+  default is `local`, uniqued the same way. The default follows the space name
+  while the context field has not been edited; the first key typed in the context
+  field stops that.
+- **Space name** and **Your name**: after trimming, 1 to 64 characters, printable
+  (`SanitizeText` leaves it unchanged, no newline or tab), the rule of
+  `space create`. For a local context `Your name` may be empty (the context then
+  has no `name`; it opens as `Me`); if not empty it has the same rule. The default
+  `Your name` of a new space is the running member's name (blank when there is
+  none, e.g. the server list is not loaded, and then it is required).
+- **Time zone**: an IANA name that `localstore.ValidZone` accepts (so not
+  `Local`, not a path), the rule of `--timezone`. New space: blank means the
+  machine's zone (`localstore.LocalZone()`, injected as `New.Zone`), which is
+  also what the field starts with; when there is no machine zone either, a zone
+  is required (`enter a time zone ...`). Local: blank stays blank in the file
+  (defaults apply when it is opened, as for `context add --local`).
+
+### 11.12.4 What `enter` does, and in which order
+
+Nothing is written before the last step succeeds; an error shows under the box
+and the form keeps its values and focus.
+
+- **Local.** `New.AddLocal(name, member, zone)`: one `contexts.Store.Update` that
+  does `File.AddLocal` then `File.Use` (the new context becomes current, in the
+  same write). The tasks file is **not** created: it appears with the first
+  task (§11.8.2). On success the screen asks main to start over on the new context
+  (`switchContextMsg`, the path `s` uses), which opens straight on Today.
+- **New space.** `New.CreateSpace(ctx, server, {name, timezone, member_name})`
+  (`pbapi.CreateSpace`), then `New.AddServer(name, server, space.ID)`: one
+  `Store.Update` doing `File.Add`, `File.SetSpace`, `File.Use`. Then the same
+  restart. If `CreateSpace` fails, nothing at all is written (no context is left
+  behind); the error is the CLI's: `the server refused it: <message>` for a 400
+  or 403 with a message (a full account says `too_many_spaces`'s text), else `could
+  not create the space: <error>`. If the space was made but the context could not
+  be written (name taken meanwhile, disk), the screen says `space "Home" was
+  created but its context was not saved: <error>; enter tries again` and
+  remembers the space: `enter` then skips `CreateSpace` and only writes the
+  context (the space fields are not used again; the context name may be
+  changed first). The root keeps the made space per server for the rest of the
+  session, so leaving the screen and choosing "Space on <server>" again resumes
+  it (the form says `space "Home" was already created: enter saves its
+  context`, with the context name defaulted from it) instead of making a second
+  space for one intent; another server forgets it. "Existing space" lists it as
+  well, since the server has it. This is the one place a space can exist without a context, and
+  the CLI has the same one (`space create` then `context add`).
+- **Existing space.** `New.AddServer(name, server, space.ID)` as above, then
+  the restart.
+
+The restart is `Contexts.Switch(name)`; `runTUIWith` loops back through
+start-up on `--context name`, so a server context finds its stored sign-in (the
+sign-in is per server, §11.1) and lands on Today, with no new sign-in. A write
+that fails never reaches the restart.
+
+### 11.12.5 Sessions that this works in
+
+- **No contexts file** (contexts derived, `default` from `serverstate`, or none):
+  the picker lists the derived `default` as before and `+ New…` works. The
+  first write keeps the derived `default` in the file (§11.7, `Store.Update`),
+  then the new context is added and made current.
+- **Ad-hoc `--server URL`** (no context name): the server kinds use that
+  server, and saving writes a named context on it, made current; the restart is
+  on that context (the ad-hoc run is over).
+- **Local session**: only `Local` is offered (there is no server to be signed in
+  to).
+- **Signed out / Connect**: see below.
+
+### 11.12.6 Connect: contexts, new local context, context name
+
+Start-up Connect (`ConnectFirst`, with `Config.Contexts` set) shows, besides the
+`SERVER` box, a field `context name` inside that box (one line under the
+address) and a box `CONTEXTS`: the file's contexts as rows (`name  kind
+server`, from `Contexts.Rows`, else `All`), then `+ New local context`. The
+screen needs 14 rows and 30 columns for this; on a smaller terminal it is the
+screen of §5.1 as before (a server field only), so nothing is unreachable by
+keys, only by a very small window.
+
+**Focus.** One order: server field, name field, each context row,
+`+ New local context`. `tab` / `down` move on (`tab` wraps from the last row to
+the server field), `shift+tab` / `up` move back (`shift+tab` wraps; `up` stops at
+the server field), and `enter` acts on the focused item. Only the two fields
+take text (letters type there); on a row, letters do nothing. The footer is
+`enter continue  tab contexts  ctrl+c quit` on a field and
+`enter open  tab next  ctrl+c quit` on a row. Everything else of §5.1
+(`enter` starts the code, `esc` cancels a running sign-in, the failure screen,
+the space picker) is unchanged.
+
+**`enter` on a field** is the sign-in of §5.1 for the typed server, plus the
+context:
+
+- *Name field.* Prefilled live while it has not been edited, from the host of
+  what is typed: `contexts.Slug` of the host (`https://pb.example.com` gives
+  `pb-example-com`, `http://localhost:8090` gives `localhost-8090`), made free in
+  the file. It is **empty** while the typed server is the one the field started
+  with (the remembered or the running context's server): signing back in to the
+  same place must not make a second context. The person may type any name or
+  clear it. A suggested name is replaced by the first character typed into it
+  (backspace and arrows edit it instead); the New screen's context name field
+  behaves the same.
+- *Empty name*: exactly today's behaviour (the running named context follows
+  the server, §11.7; an ad-hoc session and a derived `default` write nothing).
+- *Name given*: checked as in §11.12.3 (the rule), and against the file: a local
+  context of that name is refused (`context "solo" is local`), and so is a server
+  context that points at another server than the one typed (`context "work"
+  points at <server>: choose another name, or leave the name empty`): a sign-in
+  never moves a context behind the person's back. The name of a server context
+  on the typed server is allowed and only makes it current. Otherwise a new
+  server context is made. Nothing is written before the sign-in has worked, and
+  for an account in several spaces, not before the space has been chosen (the
+  choice is then part of the same write, §11.9.6). A sign-in that fails, or is
+  cancelled with `esc`, writes nothing: the token is saved only after the member
+  has been resolved, and `ctx` is checked before the token is saved, before the
+  session is built and before the file is written. The file write is one
+  `Store.Update` (add or set, space, current), so a failing part leaves no
+  half-made (space-less) context.
+- *How the connector knows.* `Connector.Target(name)` is called on **every**
+  `enter` on the server or name field (an empty name when the field is not shown
+  or empty, which restores the run's own context) and on every `esc` that
+  cancels (so a hidden or stale name is never reused). `Connector.Begin(ctx)` is
+  called as an attempt starts and returns `ctx` carrying a snapshot of that
+  state (name, explicit, space, server); `Finish`, `Restore` and `Pick` read the
+  snapshot from their `ctx`, never the live fields, so an attempt that was
+  cancelled cannot write under the name chosen for the next one.
+- After the sign-in the running context is the named one: the session carries
+  its name (`Session.Context`), so the account screen and the header show it
+  and a later sign-out comes back to it.
+
+**`enter` on a context row** opens that context: it is `Contexts.Use(name)` and
+a restart on it, the same as the picker's choice.
+
+- a *local* context opens directly, no sign-in;
+- a *server* context: the restart goes through start-up, which uses the stored
+  sign-in of its server if there is one (so it opens on Today, no code asked) and
+  otherwise lands on Connect with the server filled in **and the code requested at
+  once** (`Config.Connect.AutoStart`, set by `Contexts.SwitchSignIn(name)` for the
+  next run only). Its server address is checked first (`Normalize`); an unusable
+  one is shown under the field and nothing is written.
+
+**`enter` on `+ New local context`** opens the form of §11.12.2 at step 2 for the
+local kind (no step 1); `esc` goes back to Connect with the focus where it was.
+On success it writes as *Local* in §11.12.4 and the restart opens it. It is
+offered when `New.AddLocal` is wired.
+
+### 11.12.7 Wiring (`ui.Config`)
+
+Every side effect is injected, like `Contexts.Use` and `SignOut`, so tests use
+fakes:
+
+```go
+type ContextConfig struct {
+    ...
+    SwitchSignIn func(name string)  // Switch, and the next run starts its sign-in at once if it lands on Connect
+    New *NewContextConfig            // nil: no "+ New…" row, no Connect list actions beyond picking
+}
+type NewContextConfig struct {
+    Zone        string // the machine's zone
+    ListSpaces  func(ctx context.Context, server string) ([]SpaceOption, error)
+    CreateSpace func(ctx context.Context, server string, in pbapi.NewSpace) (SpaceOption, error)
+    AddLocal    func(name, member, zone string) error   // add + make current, one write
+    AddServer   func(name, server, space string) error  // add + SetSpace + make current, one write
+}
+type Connector struct {
+    ...
+    Target    func(name string)  // see 11.12.6
+    AutoStart bool
+}
+```
+
+`screens.ContextRow` gains `Space` (so "covered" can be computed) and
+`ui.Session` gains `Context`. In `cmd/vandag-tui` the two writers are
+`contexts.Store.Update` closures (so they share the file lock and the derived
+`default` rule), `CreateSpace` and `ListSpaces` use the connector's signed-in
+client for the server (`sessionClient`), and `session` takes the context a
+sign-in on Connect made (`connector.name()`) as the context the next run is on
+after a sign-out only if the contexts file has it (a sign-in that never wrote
+its context is not reopened).
+
+### 11.12.8 Keys, Help, tests
+
+- Keymap: contexts `CtxNewKind`, `CtxNewForm`, `CtxNewWorking`; `ConnMove`
+  (`tab`, `shift+tab`, `up`, `down`) is Connect-only and listed in `helpOnly`.
+  The Help screen's `,` row now reads `account/context` (it is as wide as the
+  VIEW column may get before Help stops fitting three columns at 80 columns),
+  which is where the keys of this section start. The Connect and New screens own
+  every key, so Help cannot be opened there; their footers carry the hints.
+- Goldens: `newcontext_{picker,kind,form}_{60x24,80x24}`,
+  `connect_contexts_{,list_}{60x24,80x24}`; `help_*.golden` change by the renamed row. Existing Connect goldens do not
+  change (no `Contexts` in those tests means the plain screen).
+
+### 11.12.9 Deviations from the brief, and doubts
+
+- **Picking a server context on Connect restarts rather than filling the field in
+  place.** The brief says it fills the server and starts the sign-in. Doing that
+  in the running Connect would ignore a stored sign-in the other context's server
+  already has (it would ask for a new code for nothing) and would have to retarget
+  the running connector; a restart reuses start-up, and `AutoStart` gives the
+  same visible result when a code really is needed.
+- **No `esc` while `CreateSpace` is out** (§11.12.2).
+- **Connect's name field and list are absent below 14 rows or 30 columns.**
+- **A space that was created but whose context failed to save is remembered** by
+  the screen for a retry (§11.12.4); the brief only said no context is left
+  behind when `CreateSpace` fails.
+- **A Connect name naming a server context on another server is refused**, not
+  moved (the review's simpler option). The run's own context still follows its
+  server as in §11.7; only a name typed in the field is held to this.

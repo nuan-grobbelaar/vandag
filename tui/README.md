@@ -210,6 +210,36 @@ and any unsent changes that would be lost; `y` is `logout --force`, then
 Connect for the same context. `esc` goes back. With more than one context the
 header shows the context's name before the title.
 
+### Creating spaces and contexts from the TUI
+
+You do not need the command line to add a place for your tasks.
+
+- **From the account screen:** `,` then `s`, then the last row, **`+ New…`**.
+  Choose a kind: **Local (this computer only)**; **Space on <your server>**
+  (makes a new space on the server you are signed in to, with you as its first
+  member, and a context for it); or **Existing space on <your server>** (only
+  shown when your account has a space that has no context here yet). Then fill
+  in the form: a context name (suggested from the space name, `-2` added if it
+  is taken), and for a new space its name, your name in it and its time zone
+  (an IANA name such as `Europe/London`, this computer's by default). In the
+  form `tab`/`shift+tab` or the arrow keys move between fields, `enter`
+  creates, `esc` goes back one step; the keys are letters in the form.
+  Errors show under the form and nothing is kept until it works: if the server
+  refuses a new space, no context is added. When it is made, the app restarts
+  on the new context.
+- **From the Connect screen** (first run, or after signing out): below the server
+  field you get a **context name** field and the list of your contexts.
+  `tab`/`shift+tab` or `up`/`down` move between the fields and the list. `enter` on
+  a context opens it (a local one straight away; a server one uses its server's
+  saved sign-in, or asks for a code at once). **`+ New local context`** makes a
+  context that lives in a file on this computer, with no server. Typing a server
+  address suggests a context name from its host (`pb-example-com`); after the
+  sign-in works it is saved as a context and becomes the current one. Leave the
+  name empty and nothing but the old behaviour happens. The extra fields need a
+  terminal of at least 30 columns by 14 rows.
+- The command line still works, and so do all of these without a contexts file
+  (the first one is written for you) and with a one-off `--server`.
+
 ## MCP server and skills
 
 `vandag-tui mcp` serves [MCP](https://modelcontextprotocol.io) over stdio, so
