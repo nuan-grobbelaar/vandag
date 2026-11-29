@@ -4,7 +4,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -32,7 +34,7 @@ type EditProps struct {
 // EditIntent is what a key press asks the root to do.
 type EditIntent struct {
 	Cancel bool
-	// Save is set when enter passed validation. Patch holds only the fields
+	// Save is set when enter (or ctrl+s) passed validation. Patch holds only the fields
 	// that differ from the task (see EditScreen.Patch); it is empty when
 	// nothing changed.
 	Save  bool
@@ -53,7 +55,13 @@ type EditScreen struct {
 	loc  *time.Location
 	now  time.Time
 
-	notes     string
+	// ta holds the notes, always: it is the editor while the notes stop is
+	// focused and the preview's text otherwise. Its tabs are already four
+	// spaces (the textarea's own sanitiser), like previewLines expands them.
+	// Copies of an EditScreen share its text and scroll state, like the
+	// textinputs' backing arrays do: one screen is live at a time.
+	ta        textarea.Model
+	notesInit string // the notes as the form first showed them, trimmed: Patch sends notes only when they differ
 	origDate  string // the task's due as the form shows it: yyyy-MM-dd in the space zone, "" = none
 	origClock string // HH:MM, "" = all day
 	forInit   []int  // the `for` chips' click order as loaded; assignee is sent only when it differs
@@ -77,7 +85,7 @@ func NewEditScreen(p EditProps) EditScreen {
 		loc = time.UTC
 	}
 	tk := p.Task
-	e := EditScreen{th: p.Theme, task: tk, tz: tz, loc: loc, now: p.Now, notes: tk.Notes,
+	e := EditScreen{th: p.Theme, task: tk, tz: tz, loc: loc, now: p.Now, ta: newNotesArea(p.Theme),
 		recurring: tk.Recurrence != "", crumb: p.Crumb}
 
 	q := NewQuickAdd(QuickAddProps{Theme: p.Theme, Members: p.Members, Timezone: tz, Now: p.Now})
@@ -131,8 +139,38 @@ func NewEditScreen(p EditProps) EditScreen {
 		q.whenRow = q.whenRow.SetLabel(whenDate, dateLabel(q.date)).SetCursor(whenDate)
 	}
 	q.at.SetValue(e.origClock)
+	e.ta.SetValue(cleanNotes(tk.Notes))
+	e.notesInit = strings.TrimSpace(cleanNotes(e.ta.Value()))
 	e.qa = q.focus(QAFieldTitle)
 	return e.SetLayout(80, 24, "", "", "")
+}
+
+// cleanNotes is text as the notes hold it: CRLF and a lone CR are line breaks
+// (as editorNotes treats them), then control and escape sequences are removed.
+func cleanNotes(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return domain.SanitizeText(s)
+}
+
+// newNotesArea is the notes editor: no prompt, no line numbers, no limits of
+// its own, a static cursor (no blink timer), plain text in the theme's colour,
+// and no clipboard read on ctrl+v (a terminal paste arrives as keys and goes
+// through Update's sanitising instead). It starts blurred.
+func newNotesArea(th *style.Theme) textarea.Model {
+	ta := textarea.New()
+	ta.Prompt = ""
+	ta.ShowLineNumbers = false
+	ta.CharLimit = 0
+	ta.MaxHeight = 0
+	ta.MaxWidth = 0
+	ta.KeyMap.Paste.SetEnabled(false)
+	text := lipgloss.NewStyle().Foreground(th.FG)
+	st := textarea.Style{Text: text, CursorLine: text}
+	ta.FocusedStyle, ta.BlurredStyle = st, st
+	ta.Cursor.SetMode(cursor.CursorStatic)
+	ta.Blur()
+	return ta
 }
 
 // dueParts is the task's due as the form's date and time inputs hold it: the
@@ -164,7 +202,7 @@ func (e EditScreen) Field() QAField { return e.qa.field }
 
 // Title, Notes, For, When, Date and Clock are what the form holds.
 func (e EditScreen) Title() string          { return e.qa.Title() }
-func (e EditScreen) Notes() string          { return e.notes }
+func (e EditScreen) Notes() string          { return cleanNotes(e.ta.Value()) }
 func (e EditScreen) For() []domain.MemberID { return e.qa.For() }
 func (e EditScreen) When() domain.When      { return e.qa.When() }
 func (e EditScreen) Date() string           { return e.qa.Date() }
@@ -177,19 +215,71 @@ func (e EditScreen) SetMessage(s string) EditScreen {
 	return e
 }
 
-// SetNotes replaces the notes (after $EDITOR returned).
-func (e EditScreen) SetNotes(s string) EditScreen { e.notes = s; return e }
+// SetNotes replaces the notes (after $EDITOR returned); the cursor goes to the
+// end.
+func (e EditScreen) SetNotes(s string) EditScreen {
+	e.ta.SetValue(cleanNotes(s))
+	e.ta = e.sized()
+	return e
+}
+
+// focusNotes gives the editor the keys while the notes stop is focused.
+func (e EditScreen) focusNotes() EditScreen {
+	if e.qa.field == QAFieldNotes {
+		_ = e.ta.Focus()
+	} else {
+		e.ta.Blur()
+	}
+	e.ta = e.sized()
+	return e
+}
 
 // Update handles one key. km must be the keymap for keymap.CtxEdit. Whatever
 // the keymap does not claim is typed into the focused text field, so q, 1, ?
-// and friends are just letters here.
+// and friends are just letters here. On the notes stop the keys are the
+// editor's: enter is a newline, up/down move between lines, tab and shift+tab
+// still leave, esc cancels, ctrl+s saves and ctrl+e opens $EDITOR.
 func (e EditScreen) Update(msg tea.KeyMsg, km keymap.Map) (EditScreen, EditIntent) {
 	if key.Matches(msg, km.EditNotes) {
 		e.qa = e.qa.SetMessage("")
 		return e, EditIntent{EditNotes: true}
 	}
+	if key.Matches(msg, km.EditSave) { // from any field
+		var in QAIntent
+		e.qa, in = e.qa.SetMessage("").submit()
+		e = e.focusNotes() // a failed check moves focus to the field at fault
+		if in.Submit != nil {
+			return e, EditIntent{Save: true, Patch: e.Patch()}
+		}
+		return e, EditIntent{}
+	}
+	if e.qa.field == QAFieldNotes {
+		e.qa = e.qa.SetMessage("")
+		switch {
+		case key.Matches(msg, km.QACancel):
+			return e, EditIntent{Cancel: true}
+		case msg.Type == tea.KeyTab:
+			e.qa = e.qa.moveField(1)
+			return e.focusNotes(), EditIntent{}
+		case msg.Type == tea.KeyShiftTab:
+			e.qa = e.qa.moveField(-1)
+			return e.focusNotes(), EditIntent{}
+		}
+		if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
+			// A paste is one message: control and escape sequences never get in.
+			msg.Runes = []rune(cleanNotes(string(msg.Runes)))
+			if len(msg.Runes) == 0 {
+				return e, EditIntent{}
+			}
+		}
+		e.ta = e.sized()
+		e.ta, _ = e.ta.Update(msg)
+		e.ta = e.sized()
+		return e, EditIntent{}
+	}
 	var in QAIntent
 	e.qa, in = e.qa.Update(msg, km)
+	e = e.focusNotes()
 	switch {
 	case in.Cancel:
 		return e, EditIntent{Cancel: true}
@@ -204,7 +294,8 @@ func (e EditScreen) Update(msg tea.KeyMsg, km keymap.Map) (EditScreen, EditInten
 //
 //	title:  title.trim()
 //	notes:  notes.trim()                (the web leaves it out when empty; here
-//	                                     clearing the notes sends "")
+//	                                     clearing the notes sends ""; the
+//	                                     editor's text is sanitised first)
 //	assignee: the chips in click order
 //	due:    date ? fromZonedTime(`${date}T${time || '00:00'}`, tz).toISOString() : null
 //	all_day: date ? !time : undefined
@@ -220,7 +311,7 @@ func (e EditScreen) Patch() map[string]any {
 	if title := strings.TrimSpace(in.Title); title != strings.TrimSpace(e.task.Title) {
 		ed.Title = &title
 	}
-	if notes := strings.TrimSpace(e.notes); notes != strings.TrimSpace(e.task.Notes) {
+	if notes := strings.TrimSpace(e.Notes()); notes != e.notesInit {
 		ed.Notes = &notes
 	}
 	if !sameInts(e.qa.forRow.Order(), e.forInit) { // only when the chips were changed
@@ -367,22 +458,62 @@ func (e EditScreen) fieldLines(wd int) []string {
 
 // previewLines is the raw notes, one string per line, tabs expanded.
 func previewLines(notes string) []string {
-	notes = domain.SanitizeText(notes)
-	notes = strings.ReplaceAll(strings.TrimRight(strings.ReplaceAll(notes, "\r\n", "\n"), "\n"), "\t", "    ")
+	notes = strings.ReplaceAll(strings.TrimRight(cleanNotes(notes), "\n"), "\t", "    ")
 	if strings.TrimSpace(notes) == "" {
 		return nil
 	}
 	return strings.Split(notes, "\n")
 }
 
-// notesLines is the `notes` row: the raw markdown in a read-only box (k >= 3
-// rows), or as plain lines when there is less room.
+// notesGeom is where the notes go in the plan: the editor's width and rows
+// (the box's inside, or the inline line).
+func (e EditScreen) notesGeom() (width, rows int) {
+	pick, _ := e.plan()
+	wd := e.w
+	if pick.boxed {
+		wd -= 2
+	}
+	if pick.notes >= 3 {
+		return max(wd-editLeadW-editLabelW-1, 4) - 3, pick.notes - 2
+	}
+	return max(wd-editLeadW-editLabelW, 1), 1
+}
+
+// sized is the notes editor sized for the current layout, scrolled so the
+// cursor shows. The scroll state lives behind a pointer the copies share.
+func (e EditScreen) sized() textarea.Model {
+	ta := e.ta
+	w, h := e.notesGeom()
+	ta.SetWidth(max(w, 1))
+	ta.SetHeight(h)
+	if ta.Focused() {
+		// The textarea scrolls against the content its last View gave the
+		// viewport, so render first, then let an empty update move the view
+		// onto the cursor (after typing, after a resize).
+		_ = ta.View()
+		ta, _ = ta.Update(nil)
+	}
+	return ta
+}
+
+// editorLines is the editor's rows, each cut to w cells.
+func (e EditScreen) editorLines(w int) []string {
+	ls := strings.Split(strings.TrimRight(e.sized().View(), "\n"), "\n")
+	for i, l := range ls {
+		ls[i] = ansi.Truncate(l, w, "")
+	}
+	return ls
+}
+
+// notesLines is the `notes` row: while focused the editor, else the raw
+// markdown in a read-only box (k >= 3 rows), or as plain lines when there is
+// less room.
 func (e EditScreen) notesLines(wd, k int) []string {
 	th := e.th
 	focused := e.qa.field == QAFieldNotes
 	label := e.lead(QAFieldNotes) + e.qa.rowLabel(QAFieldNotes, "notes")
 	pad := strings.Repeat(" ", editLeadW+editLabelW)
-	raw := previewLines(e.notes)
+	raw := previewLines(e.Notes())
 	if k >= 3 { // the box has room for the whole width: wrap long lines instead of cutting them
 		boxW := max(wd-editLeadW-editLabelW-1, 4)
 		var wrapped []string
@@ -409,8 +540,14 @@ func (e EditScreen) notesLines(wd, k int) []string {
 	if k >= 3 {
 		b := widgets.Box{Width: max(wd-editLeadW-editLabelW-1, 4), Height: k, Focused: focused}
 		var body []string
-		for _, l := range show(k - 2) {
-			body = append(body, " "+l)
+		if focused {
+			for _, l := range e.editorLines(b.Width - 3) {
+				body = append(body, " "+l)
+			}
+		} else {
+			for _, l := range show(k - 2) {
+				body = append(body, " "+l)
+			}
 		}
 		b.Body = strings.Join(body, "\n")
 		if focused {
@@ -427,6 +564,9 @@ func (e EditScreen) notesLines(wd, k int) []string {
 		return out
 	}
 	lines := show(k)
+	if focused {
+		lines = e.editorLines(max(wd-editLeadW-editLabelW, 1))
+	}
 	out := make([]string, 0, len(lines))
 	for i, l := range lines {
 		if i == 0 {
@@ -438,24 +578,26 @@ func (e EditScreen) notesLines(wd, k int) []string {
 	return out
 }
 
-// View renders exactly w x h cells. Tiers, first that fits: the boxed panel
-// with the notes in a box, the boxed panel with one notes line, the panel
-// without its box, the same without the header, and last without notes.
-func (e EditScreen) View() string {
-	th, w, h := e.th, e.w, e.h
+type editTier struct {
+	header, boxed bool
+	notes         int
+}
+
+// plan picks the tier and says how many rows the body has: the first tier
+// that fits, the boxed panel with the notes in a box, the boxed panel with one
+// notes line, the panel without its box, the same without the header, and
+// last without notes.
+func (e EditScreen) plan() (pick editTier, avail int) {
+	w, h := e.w, e.h
 	footerH := max(lipgloss.Height(e.footer), 1)
 	statusH := 0
 	if e.status != "" {
 		statusH = 1
 	}
-	avail := max(h-footerH-statusH, 0)
+	avail = max(h-footerH-statusH, 0)
 
-	type tier struct {
-		header, boxed bool
-		notes         int
-	}
-	tiers := []tier{{true, true, 3}, {true, true, 1}, {true, false, 1}, {false, false, 1}, {false, false, 0}}
-	pick := tiers[len(tiers)-1]
+	tiers := []editTier{{true, true, 3}, {true, true, 1}, {true, false, 1}, {false, false, 1}, {false, false, 0}}
+	pick = tiers[len(tiers)-1]
 	for _, tr := range tiers {
 		wd, frame, hh := w, 0, 0
 		if tr.boxed {
@@ -471,6 +613,17 @@ func (e EditScreen) View() string {
 			}
 			break
 		}
+	}
+	return pick, avail
+}
+
+// View renders exactly w x h cells (see plan for the tiers).
+func (e EditScreen) View() string {
+	th, w, h := e.th, e.w, e.h
+	pick, avail := e.plan()
+	statusH := 0
+	if e.status != "" {
+		statusH = 1
 	}
 
 	var out []string
@@ -488,6 +641,9 @@ func (e EditScreen) View() string {
 	msg := e.qa.msg
 	if pick.boxed {
 		hint := "enter save"
+		if e.qa.field == QAFieldNotes { // enter is a newline there
+			hint = "ctrl+s save"
+		}
 		if msg != "" {
 			hint = th.LateBadge.Render(ansi.Truncate(msg, max(wd-8, 1), "…"))
 		}
@@ -511,3 +667,6 @@ func (e EditScreen) View() string {
 	}
 	return strings.Join(clipLines(body, h), "\n")
 }
+
+// PreviewLinesForTest exposes previewLines to the package's black-box tests.
+func PreviewLinesForTest(s string) []string { return previewLines(s) }

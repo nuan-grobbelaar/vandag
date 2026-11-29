@@ -72,6 +72,7 @@ type Map struct {
 
 	// Edit screen (CtxEdit only; it also uses the QA* bindings above).
 	EditNotes key.Binding // ctrl+e: edit the notes in $EDITOR
+	EditSave  key.Binding // ctrl+s: save from any field (enter is a newline inside the notes)
 
 	// Typing in the All tasks filter (CtxFilter only). Whatever is not
 	// listed here is typed into the filter.
@@ -100,7 +101,8 @@ type Map struct {
 	// help-only combined entries (j/k shown as one item in the footer).
 	moveHelp, topBotHelp, drawersHelp, qaChangeHelp, scrollHelp, openFooter key.Binding
 
-	ctx Context
+	ctx       Context
+	editNotes bool // CtxEdit with the notes stop focused (see WithEditNotes)
 }
 
 // Default builds the map for the Today context. tabs is the number of person
@@ -157,6 +159,7 @@ func Default(tabs int) Map {
 		Yes:          key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "delete")),
 		No:           key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n", "cancel")),
 		EditNotes:    key.NewBinding(key.WithKeys("ctrl+e"), key.WithHelp("ctrl+e", "notes in $EDITOR")),
+		EditSave:     key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "save")),
 		scrollHelp:   key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "scroll notes")),
 		QANext:       key.NewBinding(key.WithKeys("tab", "down"), key.WithHelp("tab", "next field")),
 		QAPrev:       key.NewBinding(key.WithKeys("shift+tab", "up"), key.WithHelp("shift+tab", "previous field")),
@@ -184,7 +187,7 @@ func (m Map) For(ctx Context) Map {
 		&m.Claim, &m.Watching, &m.Tomorrow, &m.Back, &m.Add, &m.Open, &m.Edit, &m.Delete, &m.Yes, &m.No,
 		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
-		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
+		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes, &m.EditSave,
 		&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.ConnMove,
 		&m.Account, &m.AcctSwitch, &m.AcctSignOut, &m.AcctChoose, &m.AcctYes, &m.AcctNo,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
@@ -205,7 +208,9 @@ func (m Map) For(ctx Context) Map {
 		return m
 	case CtxEdit: // same: the screen owns every key
 		on(panel...)
-		on(&m.EditNotes)
+		on(&m.EditNotes, &m.EditSave)
+		// ctrl+s works on every field but is in the footer only on the notes stop
+		// (entries), where enter does not save.
 		m.QASave.SetHelp("enter", "save")
 		return m
 	case CtxTask:
@@ -335,6 +340,24 @@ func (m Map) WithRepeat(on bool) Map {
 	return m
 }
 
+// WithEditNotes returns the Edit map for the notes stop being focused (or not).
+// There `enter` is a newline, `ctrl+s` saves (shown in the footer), `ctrl+e`
+// opens $EDITOR and `tab` moves on; the chip keys do not apply. The footer's
+// order there is its own (see entries). The bindings still match the same
+// keys whatever the flag says: the screen decides what a key does.
+func (m Map) WithEditNotes(on bool) Map {
+	if m.ctx != CtxEdit || !on {
+		return m
+	}
+	m.editNotes = true
+	m.QASave.SetHelp("enter", "newline")
+	m.EditNotes.SetHelp("ctrl+e", "$EDITOR")
+	m.QANext.SetHelp("tab", "next")
+	m.qaChangeHelp.SetEnabled(false)
+	m.QAToggle.SetEnabled(false)
+	return m
+}
+
 // WithClaim returns the map with `c claim` turned on or off (the Task screen
 // shows it for an unclaimed task only).
 func (m Map) WithClaim(on bool) Map { m.Claim.SetEnabled(on); return m }
@@ -359,6 +382,11 @@ type entry struct {
 }
 
 func (m Map) entries() []entry {
+	if m.ctx == CtxEdit && m.editNotes {
+		return filterEnabled([]entry{
+			{m.QASave, 7}, {m.EditSave, 10}, {m.EditNotes, 5}, {m.QANext, 4}, {m.QACancel, 9},
+		})
+	}
 	if m.ctx == CtxAll {
 		// AllTasks.dc.html's order: j/k, space, enter, e, g/G, /, A, q. Person,
 		// help and add go first when the line is tight, then g/G and e.
@@ -538,7 +566,7 @@ var helpOnly = map[string]string{
 	"Yes": "part of delete (y to confirm)", "No": "part of delete (y to confirm)",
 	"QANext": "panel keys: ? is text there", "QAPrev": "panel keys", "QALeft": "panel keys", "QARight": "panel keys",
 	"QAToggle": "panel keys", "QASave": "panel keys", "QACancel": "panel keys", "QADayUp": "panel keys",
-	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
+	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only", "EditSave": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
 	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only", "ConnMove": "Connect screen only",
 	"AcctSwitch": "Account screen only", "AcctSignOut": "Account screen only", "AcctChoose": "Account screen only",

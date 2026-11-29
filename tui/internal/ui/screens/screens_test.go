@@ -85,3 +85,17 @@ func TestRenderMarkdownIsPlainAndSafe(t *testing.T) {
 		}
 	}
 }
+
+func TestEditLoadsBareCRNotesAsLines(t *testing.T) {
+	tk := domain.Task{ID: "t", Title: "G", Notes: "one\rtwo\r\nthree", Status: domain.StatusOpen}
+	e := newEdit(tk)
+	if e.Notes() != "one\ntwo\nthree" {
+		t.Errorf("loaded %q", e.Notes())
+	}
+	if p := e.Patch(); len(p) != 0 {
+		t.Errorf("untouched notes patched: %v", p)
+	}
+	if got := e.SetNotes("a\rb").Notes(); got != "a\nb" {
+		t.Errorf("SetNotes %q", got)
+	}
+}

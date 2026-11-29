@@ -1,0 +1,24 @@
+MY DAY / TASK / EDIT                                    WED 26 NOV  [esc] CANCEL
+┌─ EDIT TASK ──────────────────────────────────────────────────────────────────┐
+│   title   Fix light switch                                                   │
+│   for      ALEX  KIMBERLY  INBOX    several = each does their part           │
+│   when     NONE  TODAY  TOMORROW  THU 25 SEP    at --:--                     │
+│ > notes   ┌─────────────────────────────────────────────────────── ctrl+e ─┐ │
+│           │ Upstairs landing — the **left** one flickers, the right is     │ │
+│           │ fine.                                                          │ │
+│           │                                                                │ │
+│           │ - breaker is `#7`                                              │ │
+│           │ - spare switch in the hall cupboard Typed                      │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           │                                                                │ │
+│           └────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────── ctrl+s save ─┘
+enter newline  ctrl+s save  ctrl+e $EDITOR  tab next  esc cancel

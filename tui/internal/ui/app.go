@@ -902,7 +902,7 @@ func (m Model) keysNow() keymap.Map {
 	case m.quickAddOpen:
 		return m.keys.For(keymap.CtxQuickAdd).WithRepeat(m.qa.Repeating())
 	case m.screen == ScreenEdit:
-		return m.keys.For(keymap.CtxEdit)
+		return m.keys.For(keymap.CtxEdit).WithEditNotes(m.edit.Field() == screens.QAFieldNotes)
 	case m.screen == ScreenUpdates:
 		return m.keys.For(keymap.CtxUpdates)
 	case m.screen == ScreenHelp:

@@ -350,11 +350,22 @@ with `>`:
 - `for` — multi chip row (several people = each does their own part). For
   a recurring task it becomes single-select, matching the web.
 - `when` — `NONE / TODAY / TOMORROW / <date>` chip row, plus `at --:--`.
-- `notes` — shown as raw markdown; `ctrl+e` opens it in `$EDITOR` via
-  `tea.ExecProcess` instead of an in-terminal textarea.
+- `notes` — an in-app multi-line editor (`bubbles/textarea`: no prompt, no
+  line numbers, soft wrap at the box width) that fills the notes box and
+  scrolls with the cursor; when the box shrinks to one line it is a one-line
+  editor. Inside it `enter` is a newline, the arrows (up/down between lines),
+  `home`/`end`, backspace and bracketed paste work as usual, and `tab` /
+  `shift+tab` still move to the next / previous field. `ctrl+e` still opens
+  the current text in `$EDITOR` via `tea.ExecProcess` and puts the result
+  back (cursor at the end). Unfocused, the row is the read-only raw-markdown
+  preview of the current (possibly edited) text. Text is sanitised
+  (`SanitizeText`) when rendered and before saving; tabs become four spaces.
 
-`tab` next field, `←/→` change, `space` toggle, `esc` cancel (fields reload
-from the live record, like `loadFieldsFromTask`). Recurring occurrences get
+`tab` next field, `←/→` change, `space` toggle, `enter` save (a newline
+inside `notes`), `ctrl+s` save from any field, `esc` cancel (fields reload
+from the live record, like `loadFieldsFromTask`). While `notes` is focused the
+footer is `enter newline  ctrl+s save  ctrl+e $EDITOR  tab next  esc cancel`
+and the panel's corner hint reads `ctrl+s save`. Recurring occurrences get
 a one-line note: edits apply to this occurrence only.
 
 ### 5.7 Quick add (`screens/quickadd.go`)

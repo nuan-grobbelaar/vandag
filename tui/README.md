@@ -207,6 +207,10 @@ memory. A queue file that cannot be read is treated like one with changes in it
 `e` edit, `a` quick add (`ctrl+r` for repeating), `c` claim, `w`/`t` drawers,
 `A` all tasks, `u` updates, `1-9` switch person, `,` account, `q` quit.
 
+In Edit, `tab` moves between fields, `enter` saves (a newline inside `notes`,
+which is an in-app editor), `ctrl+s` saves from any field, `ctrl+e` opens the
+notes in `$EDITOR`, `esc` cancels.
+
 **Account (`,`).** Context, who is signed in, server, space, live/offline
 status, queued changes and the last sync. `s` opens a picker of your contexts
 (`j/k`, `enter`; local ones too): the choice becomes
