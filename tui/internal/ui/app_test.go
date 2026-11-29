@@ -177,34 +177,40 @@ func TestQuit(t *testing.T) {
 	}
 }
 
-func TestNextUpBarPicksNextUndoneTimedTaskAfterNow(t *testing.T) {
+func TestNextUpIsAnInlineRowBelowTheNowLine(t *testing.T) {
 	m := newModel(t, noon, 80, 24)
 	if nu := m.today.NextUp(); nu == nil || nu.ID != "t1" {
 		t.Fatalf("next up = %+v, want t1", nu)
 	}
-	lines := strings.Split(view(m), "\n")
+	// there is no pinned bar: 23:19 Test is a normal row of the list, in the
+	// box, and the cursor starts on it
+	rows := m.today.Rows()
+	if rows[m.today.Cursor()].ID != "t1" {
+		t.Fatalf("cursor starts on %q, want the next-up task", rows[m.today.Cursor()].ID)
+	}
+	var test string
+	for _, l := range strings.Split(view(m), "\n") {
+		if strings.Contains(l, "23:19  Test") {
+			test = l
+		}
+	}
+	if !strings.HasPrefix(test, "│┃ 23:19  Test") || !strings.HasSuffix(strings.TrimRight(test, " │"), "[ ]") {
+		t.Fatalf("next-up row not found in the box: %q", test)
+	}
+	// with the cursor elsewhere the row carries the accent next-up bar
+	m = press(m, "j")
 	var bar string
-	for _, l := range lines {
-		if strings.HasPrefix(l, " 23:19  Test") {
+	for _, l := range strings.Split(view(m), "\n") {
+		if strings.Contains(l, "23:19  Test") {
 			bar = l
 		}
 	}
-	if bar == "" || !strings.HasSuffix(strings.TrimRight(bar, " "), "[ ]") {
-		t.Fatalf("next-up bar not found in:\n%s", strings.Join(lines, "\n"))
+	if !strings.HasPrefix(bar, "│▌ 23:19  Test") {
+		t.Fatalf("next-up bar glyph missing: %q", bar)
 	}
-	// the next-up task is pinned, not a list row
-	for _, r := range m.today.Rows() {
-		if r.ID == "t1" {
-			t.Fatal("next-up task must not also be a list row")
-		}
-	}
-	// the past undone 09:30 task is a normal row, not next up
-	found := false
-	for _, r := range m.today.Rows() {
-		found = found || r.ID == "t0"
-	}
-	if !found {
-		t.Fatal("past undone timed task should stay in the list")
+	// the past undone 09:30 task is a plain row above the now line, not next up
+	if rows[0].ID != "t0" || m.today.NowIndex() != 1 {
+		t.Fatalf("rows[0]=%q now line before row %d", rows[0].ID, m.today.NowIndex())
 	}
 
 	// with a clock past 23:19 there is no next-up task
@@ -212,6 +218,9 @@ func TestNextUpBarPicksNextUndoneTimedTaskAfterNow(t *testing.T) {
 	m2 := newModel(t, late, 80, 24)
 	if m2.today.NextUp() != nil {
 		t.Fatalf("want no next-up after 23:19, got %+v", m2.today.NextUp())
+	}
+	if strings.Contains(m2.View(), "▌") {
+		t.Fatal("no next-up task, so no next-up bar")
 	}
 }
 
@@ -235,7 +244,7 @@ func TestTickRefreshesClock(t *testing.T) {
 	var cur tea.Model = m
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(fixture()))
-	if v := plain(cur.View()); !strings.Contains(v, "WED 26 NOV") || !strings.Contains(v, "\n 23:19  Test") {
+	if v := plain(cur.View()); !strings.Contains(v, "WED 26 NOV") || !strings.Contains(v, "┃ 23:19  Test") || !strings.Contains(v, "── 11:00 ─") {
 		t.Fatalf("unexpected initial view:\n%s", v)
 	}
 	// time passes: 23:30 local on the 26th
@@ -244,8 +253,14 @@ func TestTickRefreshesClock(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("tick must re-arm itself")
 	}
-	if v := plain(cur.View()); strings.Contains(v, "\n 23:19  Test") {
-		t.Fatalf("next-up bar should be gone after 23:19:\n%s", v)
+	// the now line crossed 23:19: it moved below Test and shows the new time
+	v := plain(cur.View())
+	i, j := strings.Index(v, "23:19  Test"), strings.Index(v, "── 23:30 ─")
+	if i < 0 || j < i {
+		t.Fatalf("now line should sit below 23:19 Test at 23:30:\n%s", v)
+	}
+	if strings.Contains(v, "── 11:00") || strings.Contains(v, "▌") {
+		t.Fatalf("stale now line or next-up bar:\n%s", v)
 	}
 	if cur.(Model).today.NextUp() != nil {
 		t.Fatal("next-up should be nil once 23:19 has passed")
@@ -264,14 +279,14 @@ func TestCursorMovesAndClamps(t *testing.T) {
 	if n < 4 {
 		t.Fatalf("fixture should have several rows, got %d", n)
 	}
-	if m.today.Cursor() != 0 {
+	if m.today.Cursor() != 1 { // the next-up task (23:19 Test)
 		t.Fatalf("cursor starts at %d", m.today.Cursor())
 	}
-	m = press(m, "j", "k", "k") // top row, then the bar, then clamped there
-	if m.today.Cursor() != -1 {
-		t.Fatalf("cursor should rest on the next-up bar above row 0: %d", m.today.Cursor())
+	m = press(m, "g", "k") // clamped at the first task: there is nothing above it
+	if m.today.Cursor() != 0 {
+		t.Fatalf("cursor should rest on the first task: %d", m.today.Cursor())
 	}
-	m = press(m, "j", "j")
+	m = press(m, "j")
 	if m.today.Cursor() != 1 {
 		t.Fatalf("j: cursor = %d", m.today.Cursor())
 	}
@@ -445,10 +460,10 @@ func TestShortTerminalsKeepFooterAndQuickAdd(t *testing.T) {
 			t.Errorf("%dx%d: quick-add bar missing or cut:\n%s", c.w, c.h, out)
 		}
 	}
-	// priority: at 80x14 the list shrinks, drawers go before the bar and rule.
+	// priority: at 80x14 the list shrinks, drawers go before the rule.
 	out := view(newModel(t, noon, 80, 14))
-	if !strings.Contains(out, "ANYTIME") || !strings.Contains(out, "23:19  Test") || !strings.Contains(out, "───") {
-		t.Errorf("80x14 should keep list, next-up bar and rule:\n%s", out)
+	if !strings.Contains(out, "TODAY") || !strings.Contains(out, "23:19  Test") || !strings.Contains(out, "───") {
+		t.Errorf("80x14 should keep the list, the next-up task and the rule:\n%s", out)
 	}
 	if strings.Contains(out, "WATCHING") {
 		t.Errorf("80x14 should have dropped the drawers:\n%s", out)
@@ -490,51 +505,44 @@ func TestTinyTerminalsNeverOverflow(t *testing.T) {
 	}
 }
 
-func TestNextUpBarIsACursorStop(t *testing.T) {
+func TestCursorOnNextUpRowStaysLegibleAndNeverLeavesTasks(t *testing.T) {
 	m := newModel(t, noon, 80, 24)
-	if m.today.OnBar() {
-		t.Fatal("cursor starts on the first list row")
+	// cursor on the next-up row: the thick cursor edge, the accent text, and
+	// exactly one cursor mark
+	if strings.Count(view(m), "┃") != 1 || strings.Contains(view(m), "▌") {
+		t.Fatalf("one cursor edge and no separate next-up bar expected:\n%s", view(m))
+	}
+	if !strings.Contains(m.View(), "243;220;127") { // accent still drawn
+		t.Fatal("next-up row lost its accent")
+	}
+	// k walks up over the now line to the 09:30 task, and stops there
+	m = press(m, "k")
+	if m.today.Cursor() != 0 || !strings.Contains(line(m, "Standup"), "┃") {
+		t.Fatalf("k: cursor = %d", m.today.Cursor())
 	}
 	m = press(m, "k")
-	if !m.today.OnBar() {
-		t.Fatal("k from row 0 should move onto the bar")
+	if m.today.Cursor() != 0 {
+		t.Fatal("cannot go above the first task")
 	}
-	lines := strings.Split(view(m), "\n")
-	if !strings.HasPrefix(lines[3], "┃23:19  Test") && !strings.HasPrefix(lines[3], "┃ 23:19  Test") {
-		t.Fatalf("bar should show the cursor edge: %q", lines[3])
-	}
-	if strings.Count(view(m), "┃") != 1 {
-		t.Fatalf("exactly one cursor mark expected (on the bar):\n%s", view(m))
-	}
-	if !strings.Contains(m.View(), "243;220;127") { // accent bar still drawn
-		t.Fatal("bar lost its accent background")
-	}
-	m = press(m, "k")
-	if !m.today.OnBar() {
-		t.Fatal("cannot go above the bar")
-	}
-	m = press(m, "j")
-	if m.today.OnBar() || m.today.Cursor() != 0 {
-		t.Fatalf("j should return to row 0, cursor=%d", m.today.Cursor())
-	}
-	if strings.HasPrefix(strings.Split(view(m), "\n")[3], "┃") {
-		t.Fatal("bar still marked after leaving it")
+	// the next-up row is marked with ▌ while the cursor is elsewhere
+	if !strings.Contains(line(m, "Test"), "▌") {
+		t.Fatalf("next-up bar missing:\n%s", view(m))
 	}
 
-	// no next-up task: the cursor cannot go above row 0
+	// no next-up task: the cursor starts on the first task
 	late := newModel(t, time.Date(2025, 11, 26, 22, 30, 0, 0, time.UTC), 80, 24)
-	late = press(late, "k", "k")
-	if late.today.OnBar() || late.today.Cursor() != 0 {
-		t.Fatalf("no bar, cursor = %d", late.today.Cursor())
+	if late.today.Cursor() != 0 {
+		t.Fatalf("no next-up, cursor = %d", late.today.Cursor())
 	}
-	// if the clock passes the task while the cursor is on the bar, it falls back to row 0
-	m = press(newModel(t, noon, 80, 24), "k")
+	// a tick that moves the now line past the cursor's task leaves the cursor on that task
+	m = press(newModel(t, noon, 80, 24), "j", "j")
+	id := m.today.Rows()[m.today.Cursor()].ID
 	clock := time.Date(2025, 11, 26, 22, 30, 0, 0, time.UTC)
 	m.cfg.Now = func() time.Time { return clock }
 	var cur tea.Model = m
 	cur, _ = cur.Update(tickMsg(clock))
-	if cur.(Model).today.OnBar() {
-		t.Fatal("cursor must leave the bar when it disappears")
+	if mm := cur.(Model); mm.today.Rows()[mm.today.Cursor()].ID != id {
+		t.Fatal("the cursor must stay on its task when the line moves")
 	}
 }
 
@@ -672,4 +680,8 @@ func TestGolden(t *testing.T) {
 	golden(t, "today_60x24.golden", view(newModel(t, noon, 60, 24)))
 	evening := time.Date(2025, 11, 26, 17, 30, 0, 0, time.UTC)
 	golden(t, "today_80x24_evening.golden", view(newModel(t, evening, 80, 24)))
+	// the cursor on a row above the now line: the next-up row shows its accent bar
+	golden(t, "today_80x24_nextup_bar.golden", view(press(newModel(t, noon, 80, 24), "k")))
+	// a long day opens scrolled to the now line
+	golden(t, "today_60x24_long.golden", view(dayModel(t, "11:00", 60, 24, longDay(15, "m1")...)))
 }

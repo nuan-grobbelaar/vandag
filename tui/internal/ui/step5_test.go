@@ -111,9 +111,10 @@ func newW5(t *testing.T, w, h int, fw *fakeWriter, edit func(*Data)) Model {
 	return newWModel(t, noon, w, h, fw, edit)
 }
 
-// cursorTo moves the cursor (j) to the task with id.
+// cursorTo moves the cursor to the task with id: to the top (g), then down (j).
 func cursorTo(t *testing.T, m Model, id string) Model {
 	t.Helper()
+	m = go5(m, "g")
 	for i := 0; i < 30 && m.today.CursorID() != id; i++ {
 		m = go5(m, "j")
 	}
@@ -205,19 +206,15 @@ func TestEnterOpensFromAListRowAndEscReturnsToTheSameCursor(t *testing.T) {
 	}
 }
 
-func TestEnterOpensTheNextUpBar(t *testing.T) {
-	m := newW5(t, 80, 24, &fakeWriter{}, nil)
-	m, _ = do(m, "k")
-	if !m.today.OnBar() {
-		t.Fatal("setup: cursor should be on the bar")
-	}
+func TestEnterOpensTheNextUpRow(t *testing.T) {
+	m := cursorTo(t, newW5(t, 80, 24, &fakeWriter{}, nil), "t1") // the next-up task
 	m, _ = do(m, "enter")
 	if m.screen != ScreenTask || m.taskID != "t1" || !strings.Contains(view(m), "Test") {
-		t.Fatalf("bar did not open t1: %v %q", m.screen, m.taskID)
+		t.Fatalf("enter did not open t1: %v %q", m.screen, m.taskID)
 	}
 	m, _ = do(m, "esc")
-	if !m.today.OnBar() {
-		t.Error("esc should put the cursor back on the bar")
+	if m.today.Rows()[m.today.Cursor()].ID != "t1" {
+		t.Error("esc should put the cursor back on the next-up row")
 	}
 }
 

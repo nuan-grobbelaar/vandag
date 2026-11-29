@@ -137,3 +137,25 @@ func TestRowTitleTruncatedWithEllipsis(t *testing.T) {
 		t.Fatalf("narrow width %d", w)
 	}
 }
+
+func TestNextUpRowHasAccentBarAndKeepsItsWidth(t *testing.T) {
+	r := Row{Time: "16:00", Title: "Dentist", NextUp: true}
+	plain := rowText(r, 40, TimeWidth, false)
+	if !strings.HasPrefix(plain, "▌ 16:00  Dentist") {
+		t.Fatalf("next-up row: %q", plain)
+	}
+	if raw := RenderRow(th, r, 40, TimeWidth, false); !strings.Contains(raw, "243;220;127") {
+		t.Fatalf("not accent: %q", raw)
+	}
+	for _, w := range []int{6, 20, 40} {
+		for _, cursor := range []bool{false, true} {
+			if got := lipgloss.Width(RenderRow(th, r, w, TimeWidth, cursor)); got != w {
+				t.Errorf("w=%d cursor=%v: width %d", w, cursor, got)
+			}
+		}
+	}
+	// under the cursor the thick edge replaces the bar, the accent text stays
+	if cur := rowText(r, 40, TimeWidth, true); !strings.HasPrefix(cur, "┃ 16:00  Dentist") || strings.Contains(cur, "▌") {
+		t.Fatalf("cursor on next up: %q", cur)
+	}
+}

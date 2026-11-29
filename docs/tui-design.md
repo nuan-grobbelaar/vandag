@@ -25,14 +25,14 @@ device use case (multiple people, same PocketBase) needs them.
   Cmd)`. One root model, nested sub-models per screen, same pattern as the
   React `App.tsx` shell + `<Outlet/>`.
 - **lipgloss** — box model + colour for the titled boxes, the yellow
-  next-up bar, the cursor bar and the chip rows. No border radius, no
+  next-up bar and now line, the cursor bar and the chip rows. No border radius, no
   shadows — the terminal version of the web app's neo-brutalist look.
 - **bubbles** — `viewport.Model` for scrolling task notes; `textinput` for
   the quick-add title and time; `help.Model` + `key.Binding` for the footer
   and the Help screen, so the footer is generated from the same keymap that
   handles input and can't drift out of sync. Row lists are a small custom
   renderer (`widgets/taskrow.go`) rather than `list.Model`: Today needs no
-  filtering, and the cursor has to step onto the next-up bar and into the
+  filtering, and the cursor has to step over the now line and divider and into the
   drawers, which `list.Model` doesn't model.
 - **Chip rows are custom, not huh.** `huh.NewSelect().Inline(true)` only
   works inside a huh Form/Group, which takes over enter/tab with its own
@@ -242,26 +242,70 @@ signing in again:
 ### 5.2 Today (`screens/today.go`)
 Port of `DayView.tsx`, top to bottom:
 
-1. **Next-up bar** — the next undone timed task for this member, as a
-   full-width accent bar: `23:19  Test  [ ]`. It's pinned above the list,
-   not a list row, so it stays visible however far you scroll. The cursor can still sit on it: `k` from the top list row moves up onto the bar (shown with a thick left edge), so `space`/`enter`/`e` act on it like on any row; with no next-up task the cursor stops at row 0.
-2. **ANYTIME box** — titled box holding a `list.Model` of the rest of the
-   day's tasks (timed ones show their time on the left, untimed don't).
-   Rows: title, then right-aligned badges — `62d` in coral for days late,
-   `2/3` for shared-task progress, `SYNC` for a queued write — then `[ ]` /
-   `[x]`. The **cursor** is an accent bar on the row's left edge plus a
-   slightly lighter background; it's separate from the next-up highlight on
-   purpose.
-3. **Drawers** — two titled boxes side by side, `▾ WATCHING` (key `w`) and
+1. **TODAY box** — one titled box holding the whole day for this member,
+   top to bottom (the web `DayView` still has the old ANYTIME layout, on
+   purpose):
+
+   ```
+   ┌─ TODAY ───────────────────────────────────────────────────────────────┐
+   │  08:45  Leave for the zoo                                        [x]  │
+   │  10:30  Pick up parcel                                           [ ]  │
+   │  ── 14:02 ──────────────────────────────────────────────────────────  │
+   │▌ 16:00  Dentist                                                  [ ]  │
+   │  19:30  Book club                                                [ ]  │
+   │  ───────────────────────────────────────────────────────────────────  │
+   │         Buy milk                                                 [ ]  │
+   │         Call plumber                                             [ ]  │
+   └───────────────────────────────────────────────────────────────────────┘
+   ```
+
+   - **Timed tasks first**: the same members as the timed bucket of
+     `BucketTasksForDay` for the viewed member (past, late, done and shared
+     tasks included), then a plain dim divider rule, then the untimed tasks in
+     the anytime bucket's order. The timed rows are ordered by their
+     scheduled due, which is what the time column shows (never the
+     completion time, which the bucket sorts done tasks by), so it is a
+     timeline: ticking a task never moves it. Tasks due on an earlier day
+     (late, or finished late today) come first, still showing their own time
+     of day, so the column reads in order from the first of today's tasks on.
+     Untimed rows have a blank time column.
+   - Rows: title, then right-aligned badges — `62d` in coral for days late,
+     `2/3` for shared-task progress, `SYNC` for a queued write — then `[ ]` /
+     `[x]`; done rows are struck through and dim.
+   - **Now line**: an accent rule `── HH:MM ───` between the timed tasks
+     before now and those at or after it (by scheduled due, space timezone, also when
+     viewing another member). It is the first line before the first timed task and
+     sits just above the divider after the last one. It moves on the minute
+     tick. No timed tasks: no now line. No untimed tasks: no divider. No
+     timed tasks: no divider either (nothing to separate). An empty day shows
+     `Nothing planned for today.`
+   - **Next up** is the first undone task below the now line. It is a normal
+     row, drawn with an accent `▌` on its left edge and accent time and
+     title (there is no separate pinned bar). The **cursor** is a thick
+     accent left edge `┃` plus a slightly lighter background; on the next-up
+     row the cursor edge replaces the `▌` and the accent text stays, so both
+     are legible.
+   - **Cursor and scrolling**: `j/k` and `g/G` visit task rows only, never the
+     now line or divider. The cursor opens on the next-up task (else the
+     first). When the list is taller than the box it opens scrolled so the
+     now line is near the top (the first line, or one task below it if there
+     is room), and the same on first load and when switching member or back
+     from All tasks; after that the window follows the cursor. At tiny
+     heights the now line and divider are scrolled out before task rows are.
+     `↑ N more` / `↓ N more` count tasks, not rules.
+   The layout priority is header, tabs, list, rule, drawers (which are only
+   drawn while the list keeps a line more than its minimum), then every spare
+   line goes to the list.
+2. **Drawers** — two titled boxes side by side, `▾ WATCHING` (key `w`) and
    `▾ TOMORROW` (key `t`), shown in the box's top-right corner. Watching =
    tasks this member created that are assigned elsewhere, with the assignee
    (or `INBOX`) where the checkbox would be — read-only, as in the web app.
    Tomorrow lists tomorrow's tasks from 18:00 space-local time (before
    that it shows `after 18:00`). `w`/`t` move the cursor into that drawer;
    `esc` goes back to the main list.
-4. Quick-add bar + footer (§4).
+3. Quick-add bar + footer (§4).
 
-Keys: `j/k` move, `space` toggles done (`toggleTaskDoneFor`; a no-op with a
+Keys: `j/k` move over tasks, `space` toggles done (`toggleTaskDoneFor`; a no-op with a
 status message on read-only rows), `enter` opens the task, `e` edits it,
 `A` goes to All tasks.
 
@@ -353,11 +397,10 @@ var (
     fg      = lipgloss.Color("#e8e6e1")
     dim     = lipgloss.Color("#8a8a8a") // labels, secondary text, help descriptions
     line    = lipgloss.Color("#3a3a3a") // box borders
-    accent  = lipgloss.Color("#f3dc7f") // next-up bar, cursor bar, focused panels, selected chips
+    accent  = lipgloss.Color("#f3dc7f") // next-up bar, now line, cursor bar, focused panels, selected chips
     late    = lipgloss.Color("#e0785a") // days-late badge, delete confirm
     cursorBg = lipgloss.Color("#1e1d19")
 
-    NextUp    = lipgloss.NewStyle().Background(accent).Foreground(bg).Bold(true).Padding(0, 1)
     CursorRow = lipgloss.NewStyle().Background(cursorBg).
                     Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(accent)
     ActiveTab = lipgloss.NewStyle().Background(fg).Foreground(bg).Bold(true).Padding(0, 1)
@@ -376,8 +419,8 @@ var (
 - **Labels** (box titles, day headings, field labels) are uppercase, dim,
   one size step down in spirit — in a terminal that just means dim + caps.
 - **Layout** fills the terminal: boxes stretch to `width`, the main list
-  takes whatever height is left after the fixed rows (header, tabs, next-up
-  bar, drawers, quick-add bar, footer). Below ~70 columns the drawers stack
+  takes whatever height is left after the fixed rows (header, tabs, drawers,
+  quick-add bar, footer). Below ~70 columns the drawers stack
   instead of sitting side by side.
 - Checkboxes stay ASCII `[ ]` / `[x]`; no Nerd Font glyphs.
 - Light terminals: swap the palette via `lipgloss.HasDarkBackground()`
@@ -402,7 +445,7 @@ var (
    against the same cases as `dayBucketing.ts` (shared-task done-for-member,
    effectiveDue grouping, floating-date recurrence).
 2. Root model + chrome (header, tabs, footer from keymap) + `widgets/box.go`
-   + Today read-only (next-up bar, anytime list with cursor).
+   + Today read-only (the day's list with cursor).
 3. Toggle done, drawers, Inbox + claim.
 4. Quick add (non-repeating) + chip-row field.
 5. Task detail + Edit (incl. `$EDITOR` notes).

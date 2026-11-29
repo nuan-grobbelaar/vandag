@@ -250,9 +250,9 @@ func TestRealtimeMemberUpdateResortsTheTabs(t *testing.T) {
 		t.Fatalf("tabs not re-sorted:\n%s", view(m))
 	}
 	// Equal sort keeps the existing order (stable), like Array.sort.
-	mick := m.members[0]
-	mick.Sort = 9
-	m = feed(m, rtMemberEv("update", mick))
+	kim := m.members[0]
+	kim.Sort = 9
+	m = feed(m, rtMemberEv("update", kim))
 	if m.members[0].ID != "m2" {
 		t.Fatalf("not stable: %+v", m.members)
 	}
@@ -337,7 +337,7 @@ func TestRealtimeRecordsAreSanitised(t *testing.T) {
 	up.Title = "Stand\x1b]52;c;AAAA\x07up"
 	m = feed(m, rtTaskEv("update", up))
 	mb := m.members[1]
-	mb.Name = "Mick\x1b[2Jaela"
+	mb.Name = "Kim\x1b[2Jberly"
 	m = feed(m, rtMemberEv("update", mb))
 	for _, f := range []func(Model) Model{func(m Model) Model { return m }, func(m Model) Model { return press(m, "u") }} {
 		v := f(m).View()
@@ -677,7 +677,7 @@ func TestWriteResponseBeatsAnOlderOrEqualEvent(t *testing.T) {
 		Load: func(context.Context) (Data, error) { return d, nil }})
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
-	m := keys(cur.(Model), "space") // Standup done; the response is stamped 09:10
+	m := keys(cur.(Model), "g", "space") // Standup done; the response is stamped 09:10
 	if taskByID(m, "t0").Status != domain.StatusDone {
 		t.Fatal("not done")
 	}
@@ -737,16 +737,16 @@ func TestMemberUpdatesAreOrderedByUpdated(t *testing.T) {
 	d.Members[1].Updated = "2025-11-26 09:00:00.000Z"
 	m = feed(m, tasksLoadedMsg(d))
 	mb := m.members[1]
-	mb.Name, mb.Updated = "Mick", "2025-11-26 09:05:00.000Z"
+	mb.Name, mb.Updated = "Kim", "2025-11-26 09:05:00.000Z"
 	m = feed(m, rtMemberEv("update", mb))
 	d.Members[1].Name = "Old name" // a snapshot from before the event
 	m = feed(m, tasksLoadedMsg(d))
-	if m.members[1].Name != "Mick" {
+	if m.members[1].Name != "Kim" {
 		t.Fatalf("a stale load reverted a member: %q", m.members[1].Name)
 	}
 	mb.Name, mb.Updated = "Stale event", "2025-11-26 09:01:00.000Z"
 	m = feed(m, rtMemberEv("update", mb))
-	if m.members[1].Name != "Mick" {
+	if m.members[1].Name != "Kim" {
 		t.Fatalf("an older member event applied: %q", m.members[1].Name)
 	}
 }

@@ -116,6 +116,9 @@ func newWModel(t *testing.T, now time.Time, w, h int, fw *fakeWriter, edit func(
 	var cur tea.Model = New(cfg)
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
+	// The Today cursor opens on the next-up task; most tests were written for
+	// a cursor on the first row, so start there (app_test.go covers the opening).
+	cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	return cur.(Model)
 }
 
@@ -246,29 +249,22 @@ func TestSpaceOnListRowIsOptimisticThenReplacedByServerRecord(t *testing.T) {
 	}
 }
 
-func TestSpaceOnNextUpBarToggles(t *testing.T) {
+func TestSpaceOnNextUpRowToggles(t *testing.T) {
 	fw := &fakeWriter{}
-	m := newWModel(t, noon, 80, 24, fw, nil)
-	m = keys(m, "k")
-	if !m.today.OnBar() {
-		t.Fatal("setup: cursor should be on the bar")
-	}
+	m := cursorTo(t, newWModel(t, noon, 80, 24, fw, nil), "t1") // the next-up task
 	m, cmd := tap(m, "space")
 	if cmd == nil {
-		t.Fatal("space on the bar must write")
+		t.Fatal("space on the next-up row must write")
 	}
-	// Optimistic: the task is done, so the bar gives way to the next undone
-	// task (none left) and the toggled task sits in the list as [x].
+	// Optimistic: the task is done, so next up gives way to the next undone
+	// task below the line (none left) and the row shows [x].
 	if m.today.NextUp() != nil {
-		t.Fatalf("bar should be empty after finishing the only next-up task: %+v", m.today.NextUp())
+		t.Fatalf("no next-up task should be left after finishing the only one: %+v", m.today.NextUp())
 	}
 	if got := line(m, "23:19  Test"); !strings.Contains(got, "[x]") {
 		t.Fatalf("toggled task should show [x]: %q", got)
 	}
-	// the cursor followed the task from the bar into the list
-	if m.today.OnBar() {
-		t.Fatal("cursor cannot stay on a bar that is gone")
-	}
+	// the cursor stayed on the task
 	if tk := m.today.Rows()[m.today.Cursor()]; tk.ID != "t1" {
 		t.Fatalf("cursor on %q, want t1", tk.ID)
 	}

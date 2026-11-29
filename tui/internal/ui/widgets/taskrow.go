@@ -31,6 +31,7 @@ type Row struct {
 	Meta     string // dim text before the badges (the Inbox's due date)
 	Chip     string // accent action chip after the badges ("c CLAIM"), cursor rows only
 	NoCheck  bool   // draw no checkbox (Inbox rows: you claim first)
+	NextUp   bool   // the day's next undone task: accent bar on the left edge, accent time and title
 }
 
 const (
@@ -106,7 +107,11 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 	timeCol := ""
 	timeUsed := 0
 	if timeW > 0 {
-		timeCol = seg(th.Muted).Render(padRight(r.Time, timeW)) + gap
+		timeStyle := th.Muted
+		if r.NextUp {
+			timeStyle = th.Accented
+		}
+		timeCol = seg(timeStyle).Render(padRight(r.Time, timeW)) + gap
 		timeUsed = timeW + 2
 	}
 	titleW := cw - timeUsed - rightW - 2 // 2 = gap before right block
@@ -120,6 +125,8 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 	titleStyle := lipgloss.NewStyle().Foreground(th.FG)
 	if r.Done {
 		titleStyle = th.Done
+	} else if r.NextUp {
+		titleStyle = th.Accented
 	}
 	titleR := seg(titleStyle).Render(title)
 	fill := cw - timeUsed - lipgloss.Width(title) - rightW
@@ -136,7 +143,11 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 	if cursor {
 		return th.CursorRow.Render(pad + content + pad)
 	}
-	return " " + " " + content + " "
+	lead := " "
+	if r.NextUp { // the cursor row keeps its own (thick) edge
+		lead = lipgloss.NewStyle().Foreground(th.Accent).Render("▌")
+	}
+	return lead + " " + content + " "
 }
 
 func padRight(s string, w int) string {

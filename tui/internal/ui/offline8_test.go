@@ -124,6 +124,9 @@ func newOff8(t *testing.T, edit func(*Data)) (*off8, Model) {
 	var cur tea.Model = New(o.config())
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(tasksLoadedMsg(d))
+	// The Today cursor opens on the next-up task; most tests were written for
+	// a cursor on the first row, so start there (app_test.go covers the opening).
+	cur, _ = cur.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	return o, cur.(Model)
 }
 
@@ -879,13 +882,13 @@ func TestOfflineHeaderFitsAtEverySize(t *testing.T) {
 	}
 }
 
-func TestNextUpBarShowsSyncForAQueuedWrite(t *testing.T) {
+func TestNextUpRowShowsSyncForAQueuedWrite(t *testing.T) {
 	o, m := newOff8(t, nil)
 	if _, err := o.queue.Enqueue(writequeue.Entry{Action: writequeue.Update, RecordID: "t1", Data: map[string]any{"notes": "x"}}); err != nil {
 		t.Fatal(err)
 	}
 	m = m.refreshQueue().sync()
 	if got := line(m, "Test"); !strings.Contains(got, "SYNC") {
-		t.Fatalf("next-up bar: %q", got)
+		t.Fatalf("next-up row: %q", got)
 	}
 }

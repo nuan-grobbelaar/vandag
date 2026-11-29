@@ -242,7 +242,7 @@ func TestRealtimeSubscribesAndDecodesEvents(t *testing.T) {
 		connectThen("client-1", ""+
 			": keepalive\n\n"+
 			"event: vandag_tasks/*\ndata: {\"action\":\"create\",\"record\":{\"id\":\"t9\",\"title\":\"New\"}}\n\n"+
-			"event: vandag_members/*\ndata: {\"action\":\"update\",\"record\":{\"id\":\"m2\",\"name\":\"Mick\"}}\n\n"+
+			"event: vandag_members/*\ndata: {\"action\":\"update\",\"record\":{\"id\":\"m2\",\"name\":\"Kim\"}}\n\n"+
 			"event: vandag_tasks/*\ndata: not json\n\n"+
 			"event: vandag_tasks/*\ndata: {\"action\":\"delete\",\"record\":{\"id\":\"t1\"}}\n\n", w, r, true)
 	}

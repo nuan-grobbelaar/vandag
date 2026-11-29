@@ -15,7 +15,7 @@ import (
 type Context int
 
 const (
-	CtxToday          Context = iota // Today, cursor on the next-up bar or a list row
+	CtxToday          Context = iota // Today, cursor on a list row
 	CtxWatching                      // cursor inside the WATCHING drawer
 	CtxTomorrow                      // cursor inside the TOMORROW drawer
 	CtxInbox                         // the INBOX tab

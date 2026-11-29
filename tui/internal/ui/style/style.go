@@ -13,7 +13,6 @@ type Theme struct {
 
 	BG, FG, Dim, Line, Accent, Late, CursorBG, DoneFG lipgloss.Color
 
-	NextUp    lipgloss.Style // full-width accent bar for the next undone timed task
 	CursorRow lipgloss.Style // accent thick left border + lighter background
 	ActiveTab lipgloss.Style
 	TabOff    lipgloss.Style
@@ -53,7 +52,6 @@ func Light() *Theme {
 
 func build(dark bool, bg, fg, dim, line, accent, late, cursorBg, doneFg lipgloss.Color) *Theme {
 	t := &Theme{Dark: dark, BG: bg, FG: fg, Dim: dim, Line: line, Accent: accent, Late: late, CursorBG: cursorBg, DoneFG: doneFg}
-	t.NextUp = lipgloss.NewStyle().Background(accent).Foreground(lipgloss.Color("#121212")).Bold(true).Padding(0, 1)
 	t.CursorRow = lipgloss.NewStyle().Background(cursorBg).
 		Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(accent).BorderBackground(cursorBg)
 	t.ActiveTab = lipgloss.NewStyle().Background(fg).Foreground(bg).Bold(true).Padding(0, 1)

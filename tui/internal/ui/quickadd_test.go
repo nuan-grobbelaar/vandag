@@ -261,7 +261,7 @@ func TestAOpensPanelAndEscClosesWithoutWriting(t *testing.T) {
 	if strings.Contains(v, "WATCHING") || strings.Contains(v, "TOMORROW ─") {
 		t.Errorf("the panel replaces the drawers:\n%s", v)
 	}
-	if !strings.Contains(v, "ANYTIME") || !strings.Contains(v, "Fix light switch") {
+	if !strings.Contains(v, "TODAY") || !strings.Contains(v, "Fix light switch") {
 		t.Errorf("the list stays visible above the panel:\n%s", v)
 	}
 
@@ -893,7 +893,7 @@ func TestCursorLandsOnTheNewTask(t *testing.T) {
 	m = typ(m, "Buy milk")
 	m, cmd := qtap(m, "enter")
 	rows := m.today.Rows()
-	if m.today.OnBar() || rows[m.today.Cursor()].Title != "Buy milk" {
+	if rows[m.today.Cursor()].Title != "Buy milk" {
 		t.Fatalf("cursor should be on the new task, got %+v (cursor %d)", rows, m.today.Cursor())
 	}
 	if got := line(m, "Buy milk"); !strings.Contains(got, "┃") {
@@ -908,14 +908,14 @@ func TestCursorLandsOnTheNewTask(t *testing.T) {
 		t.Fatalf("cursor lost after the swap: %q", got)
 	}
 
-	// a timed task later today shows on the next-up bar if it is the next one
+	// a timed task later today is the next-up row if it is the next one, and the cursor lands on it
 	m = open(t, noon, 80, 24, &fakeWriter{})
 	m = typ(m, "Early call")
 	m, _ = qtap(m, "tab", "tab", "tab")
 	m = typ(m, "11:30") // 11:00 now, earlier than 23:19
 	m, _ = qtap(m, "enter")
-	if !m.today.OnBar() || m.today.NextUp().Title != "Early call" {
-		t.Fatalf("the new next-up task should hold the cursor on the bar (onbar=%v)", m.today.OnBar())
+	if m.today.NextUp().Title != "Early call" || m.today.Rows()[m.today.Cursor()].Title != "Early call" {
+		t.Fatalf("the new next-up task should hold the cursor (cursor on %q)", m.today.Rows()[m.today.Cursor()].Title)
 	}
 
 	// not visible on this view: the cursor stays put
@@ -1062,7 +1062,7 @@ func TestPanelFitsShortTerminals(t *testing.T) {
 	// 80x24: boxed panel, list shrinks, nothing else lost
 	m := open(t, noon, 80, 24, &fakeWriter{})
 	v := view(m)
-	for _, s := range []string{"MY DAY", "INBOX·2", "23:19  Test", "ANYTIME", "┌─ QUICK ADD ─", "for ", "when ", "at ", "[ + QUICK ADD ]", "esc cancel"} {
+	for _, s := range []string{"MY DAY", "INBOX·2", "23:19  Test", "TODAY", "┌─ QUICK ADD ─", "for ", "when ", "at ", "[ + QUICK ADD ]", "esc cancel"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("80x24 lacks %q:\n%s", s, v)
 		}

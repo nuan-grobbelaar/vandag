@@ -5,6 +5,7 @@ package screens
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ const (
 type Focus int
 
 const (
-	FocusList     Focus = iota // the next-up bar and the ANYTIME list
+	FocusList     Focus = iota // the TODAY list
 	FocusWatching              // inside the WATCHING drawer
 	FocusTomorrow              // inside the TOMORROW drawer
 )
@@ -104,6 +105,12 @@ type Today struct {
 	cursor int
 	offset int
 
+	// placed: the list has been put at its opening position (cursor on the
+	// next-up task, now line near the top) for this view. anchor holds that
+	// scroll position for the rest of the sync that placed it, so it survives
+	// the layout settling (footer height) before the first key press.
+	placed, anchor bool
+
 	focus      Focus
 	wCur, wOff int // WATCHING drawer cursor and scroll
 	tCur, tOff int // TOMORROW drawer cursor and scroll
@@ -115,7 +122,10 @@ type Today struct {
 
 	// derived by SetProps
 	nextUp       *domain.Task
-	rows         []domain.Task // the ANYTIME list (excludes the next-up task)
+	nextIdx      int           // index of the next-up task in rows (-1 = none)
+	rows         []domain.Task // the TODAY list: timed tasks in time order, then untimed ones
+	nTimed       int           // rows[:nTimed] are timed; the rest are untimed
+	nowAt        int           // the now line sits before rows[nowAt] (0..nTimed); meaningful when nTimed > 0
 	watching     []domain.Task
 	tomorrow     []domain.Task
 	showTomorrow bool
@@ -132,12 +142,15 @@ func InboxCount(tasks []domain.Task) int { return len(domain.InboxTasks(tasks)) 
 func (t Today) SetProps(p Props) Today {
 	prev, hadPrev := t.cursorTask()
 	switchedMode := p.All != t.p.All
+	t.anchor = false
 	if switchedMode {
+		t.placed = false    // coming back from All tasks opens the day afresh
 		t.focus = FocusList // the drawers do not exist in All tasks
 		hadPrev = false     // the old mode's cursor task says nothing about this one's
 	}
 	if p.Viewing != t.p.Viewing {
 		t.cursor, t.offset, t.focus = 0, 0, FocusList
+		t.placed = false
 		t.wCur, t.wOff, t.tCur, t.tOff, t.iCur, t.iOff = 0, 0, 0, 0, 0, 0
 		hadPrev = false
 	}
@@ -148,7 +161,8 @@ func (t Today) SetProps(p Props) Today {
 	if t.loc == nil {
 		t.loc = time.UTC
 	}
-	t.nextUp, t.rows, t.watching, t.tomorrow, t.showTomorrow = nil, nil, nil, nil, false
+	t.nextUp, t.nextIdx, t.rows, t.nTimed, t.nowAt = nil, -1, nil, 0, 0
+	t.watching, t.tomorrow, t.showTomorrow = nil, nil, false
 	t.inbox = domain.InboxTasks(p.Tasks)
 
 	if p.Viewing != "" {
@@ -177,26 +191,33 @@ func (t Today) SetProps(p Props) Today {
 				t.watching = append(t.watching, tk)
 			}
 		}
-		// Next up: first undone timed task at or after now (list is sorted).
-		nextIdx := -1
+		// A timeline keeps a task at its scheduled place, so the timed rows
+		// are ordered by the due shown in their time column, not by when
+		// they were finished (the bucket sorts by that). Tasks from earlier
+		// days (late, or done late today) sort first.
+		sort.SliceStable(timed, func(i, j int) bool {
+			a, _ := domain.ParsePBTime(timed[i].Due)
+			b, _ := domain.ParsePBTime(timed[j].Due)
+			return a.Before(b)
+		})
+		// The now line goes before the first timed task due at or after now;
+		// next up is the first undone one from there.
+		t.nowAt = len(timed)
 		for i, tk := range timed {
-			if domain.IsTaskDoneFor(tk, p.Viewing) {
-				continue
-			}
 			if due, ok := domain.ParsePBTime(tk.Due); ok && !due.Before(p.Now) {
-				nextIdx = i
+				t.nowAt = i
 				break
 			}
 		}
-		for i, tk := range timed {
-			if i == nextIdx {
-				c := tk
-				t.nextUp = &c
-				continue
+		t.rows = append(append(t.rows, timed...), anytime...)
+		t.nTimed = len(timed)
+		for i := t.nowAt; i < len(timed); i++ {
+			if !domain.IsTaskDoneFor(timed[i], p.Viewing) {
+				c := timed[i]
+				t.nextUp, t.nextIdx = &c, i
+				break
 			}
-			t.rows = append(t.rows, tk)
 		}
-		t.rows = append(t.rows, anytime...)
 
 		t.showTomorrow = p.Now.In(t.loc).Hour() >= TomorrowHour
 		if t.showTomorrow {
@@ -206,6 +227,10 @@ func (t Today) SetProps(p Props) Today {
 	}
 	if hadPrev && !p.All {
 		t = t.relocate(prev)
+	}
+	if p.Viewing != "" && !p.All && !t.placed && len(t.rows) > 0 {
+		t.placed, t.anchor = true, true
+		t.cursor = max(t.nextIdx, 0) // the focus is left alone: a drawer may hold it
 	}
 	t = t.setAll(p)
 	t.help = t.help.SetProps(p.Theme, p.HelpCols, p.HelpOpen)
@@ -289,9 +314,6 @@ func (t Today) cursorTask() (domain.Task, bool) {
 			return t.tomorrow[t.tCur], true
 		}
 	default:
-		if t.cursor < 0 && t.nextUp != nil {
-			return *t.nextUp, true
-		}
 		if t.cursor >= 0 && t.cursor < len(t.rows) {
 			return t.rows[t.cursor], true
 		}
@@ -300,7 +322,7 @@ func (t Today) cursorTask() (domain.Task, bool) {
 }
 
 // relocate keeps the cursor on the same task after the data changed (a task
-// that was toggled can move: out of the bar into the list, or down the day).
+// that was toggled can move down the day).
 // When the task is gone the old index stays and clamp pulls it into range.
 func (t Today) relocate(prev domain.Task) Today {
 	if t.p.Viewing == "" {
@@ -329,9 +351,7 @@ func (t Today) relocate(prev domain.Task) Today {
 			t.tCur = i
 		}
 	default:
-		if t.nextUp != nil && t.nextUp.ID == prev.ID {
-			t.cursor = -1
-		} else if i, ok := find(t.rows); ok {
+		if i, ok := find(t.rows); ok {
 			t.cursor = i
 		}
 	}
@@ -341,23 +361,33 @@ func (t Today) relocate(prev domain.Task) Today {
 // Footer is the footer currently in use.
 func (t Today) Footer() string { return t.p.Footer }
 
-// Cursor is the index of the highlighted row in the ANYTIME list, or -1
-// when the cursor is on the next-up bar (see OnBar).
+// Cursor is the index of the highlighted task in Rows.
 func (t Today) Cursor() int { return t.cursor }
 
-// OnBar reports whether the cursor is on the next-up bar, the row above
-// index 0 of the list.
-func (t Today) OnBar() bool { return t.cursor < 0 }
-
-// Rows is the ANYTIME list's tasks (without the next-up task).
+// Rows is the TODAY list's tasks: timed ones in time order, then untimed
+// ones. The now line and the divider are not rows.
 func (t Today) Rows() []domain.Task { return t.rows }
 
-// NextUp is the task in the next-up bar, or nil.
+// NextUp is the first undone task below the now line, or nil. It is a row
+// of Rows, drawn with the next-up highlight.
 func (t Today) NextUp() *domain.Task { return t.nextUp }
 
+// NowIndex is the number of Rows above the now line (it is drawn just above
+// Rows[NowIndex]), or -1 when the day has no timed task and so no line.
+func (t Today) NowIndex() int {
+	if t.nTimed == 0 {
+		return -1
+	}
+	return t.nowAt
+}
+
+// Offset is the first visible line of the list (the now line and divider
+// count as lines).
+func (t Today) Offset() int { return t.offset }
+
 // Update handles a key for this screen and says what, if anything, the root
-// should write. j/k/↑/↓ and g/G move the cursor in whichever region has it; k
-// from the first list row moves onto the next-up bar (when there is one).
+// should write. j/k/↑/↓ and g/G move the cursor in whichever region has it;
+// in the list they step over task rows only, never the now line or divider.
 // km must be the keymap for t.Context(); bindings it has disabled never match.
 func (t Today) Update(msg tea.KeyMsg, km keymap.Map) (Today, Intent) {
 	var in Intent
@@ -510,50 +540,105 @@ func (t Today) clamp() Today {
 	}
 	t.help = t.help.SetBox(t.helpBox())
 
-	lo := 0
-	if t.layout().nextUp {
-		lo = -1 // the bar is a cursor stop only while it is visible
-	}
 	if t.cursor >= len(t.rows) {
 		t.cursor = len(t.rows) - 1
 	}
-	if t.cursor < lo {
-		t.cursor = lo
+	if t.cursor < 0 {
+		t.cursor = 0
 	}
-	vis := t.layout().listH - 2
-	if vis < 1 {
-		vis = 1
+	vis := max(t.layout().listH-2, 1)
+	lines := t.listLines()
+	if t.anchor {
+		t.offset = anchorOffset(lines, vis)
 	}
-	if t.cursor >= 0 {
-		if t.cursor < t.offset {
-			t.offset = t.cursor
+	if len(t.rows) > 0 {
+		cl := lineOfRow(lines, t.cursor)
+		if cl < t.offset {
+			t.offset = cl
+			if t.offset > 0 && vis >= 2 && lines[t.offset-1].row < 0 {
+				t.offset-- // show the now line or divider just above the first row
+			}
 		}
-		if t.cursor >= t.offset+vis {
-			t.offset = t.cursor - vis + 1
+		if cl >= t.offset+vis {
+			t.offset = cl - vis + 1
 		}
 	}
-	if maxOff := len(t.rows) - vis; t.offset > maxOff {
-		t.offset = max(maxOff, 0)
-	}
-	if t.offset < 0 {
-		t.offset = 0
-	}
+	t.offset = min(max(t.offset, 0), max(len(lines)-vis, 0))
 	return t
+}
+
+// listLine is one line of the TODAY list: a task row (row >= 0, an index
+// into rows), the now line or the divider (row < 0, told apart by kind).
+type listLine struct {
+	row  int
+	kind lineKind
+}
+
+type lineKind int
+
+const (
+	lineTask lineKind = iota
+	lineNow
+	lineDivider
+)
+
+// listLines is the list top to bottom: the timed tasks with the now line
+// among them, the divider, then the untimed tasks.
+func (t Today) listLines() []listLine {
+	var ls []listLine
+	for i := range t.rows {
+		if t.nTimed > 0 && i == t.nowAt {
+			ls = append(ls, listLine{-1, lineNow})
+		}
+		if t.nTimed > 0 && i == t.nTimed && t.nTimed < len(t.rows) {
+			ls = append(ls, listLine{-1, lineDivider})
+		}
+		ls = append(ls, listLine{i, lineTask})
+	}
+	if t.nTimed > 0 && t.nowAt == len(t.rows) { // after the last timed task, no untimed ones
+		ls = append(ls, listLine{-1, lineNow})
+	}
+	return ls
+}
+
+func lineOfRow(ls []listLine, row int) int {
+	for i, l := range ls {
+		if l.kind == lineTask && l.row == row {
+			return i
+		}
+	}
+	return 0
+}
+
+// anchorOffset is the opening scroll: the now line at the top, with one task
+// above it when there is room. A list that fits has nothing to scroll.
+func anchorOffset(ls []listLine, vis int) int {
+	if len(ls) <= vis {
+		return 0
+	}
+	for i, l := range ls {
+		if l.kind == lineNow {
+			if i > 0 && vis >= 3 {
+				return i - 1
+			}
+			return i
+		}
+	}
+	return 0
 }
 
 func (t Today) tooSmall() bool { return t.p.Width < MinWidth || t.p.Height < MinHeight }
 
 // layoutInfo says which regions are drawn and how tall. Regions are granted
 // space in priority order; footer, status and the quick-add bar always keep
-// theirs. Priority: header, tabs, list (min 1 row), tabs rule, next-up bar,
-// drawers, then every spare line goes to the list.
+// theirs. Priority: header, tabs, list (min 1 row), tabs rule, drawers, then
+// every spare line goes to the list.
 type layoutInfo struct {
 	stacked  bool
 	header   bool
 	tabs     bool
 	list     bool
 	rule     bool
-	nextUp   bool
 	drawers  bool
 	drawersH int
 	listH    int
@@ -616,17 +701,14 @@ func (t Today) layout() layoutInfo {
 	l.list = take(minListHeight)
 	l.rule = take(1)
 	if t.p.Viewing != "" && !t.p.All {
-		l.nextUp = t.nextUp != nil && take(1)
 		dh := drawerHeightSide
 		if l.stacked {
 			dh = 2 * drawerHeightStacked
 		}
 		if l.panelH > 0 { // the panel replaces the drawers while it is open
 			dh = 0
-		} else if t.nextUp == nil || l.nextUp { // keep trying only if the bar didn't block
-			if take(dh) {
-				l.drawers, l.drawersH = true, dh
-			}
+		} else if budget > dh && take(dh) { // the list keeps at least one more line than its minimum
+			l.drawers, l.drawersH = true, dh
 		}
 	}
 	if l.list {
@@ -683,9 +765,6 @@ func (t Today) View() string {
 			parts = append(parts, dim(t.all.Box(w, l.listH)))
 		}
 	} else if p.Viewing != "" {
-		if l.nextUp {
-			parts = append(parts, t.nextUpBar(w))
-		}
 		if l.list {
 			parts = append(parts, dim(t.listBox(w, l.listH)))
 		}
@@ -746,7 +825,7 @@ func (t Today) CursorID() domain.TaskID {
 }
 
 // Reveal puts the cursor on task id when it is a row of the main list (or
-// the next-up bar, or the inbox list) on the current view, and reports
+// the inbox list) on the current view, and reports
 // whether it did. A task that is not visible there (assigned to someone
 // else, another day) leaves the cursor alone.
 func (t Today) Reveal(id domain.TaskID) (Today, bool) {
@@ -763,10 +842,6 @@ func (t Today) Reveal(id domain.TaskID) (Today, bool) {
 			}
 		}
 		return t, false
-	}
-	if t.nextUp != nil && t.nextUp.ID == id && t.layout().nextUp {
-		t.cursor, t.focus = -1, FocusList
-		return t.clamp(), true
 	}
 	for i, tk := range t.rows {
 		if tk.ID == id {
@@ -876,34 +951,6 @@ func (t Today) rule(w int) string {
 	return lipgloss.NewStyle().Foreground(t.p.Theme.Line).Render(strings.Repeat("─", w))
 }
 
-func (t Today) nextUpBar(w int) string {
-	tk := t.nextUp
-	inner := w - 2 // one cell of padding (or the cursor edge) each side
-	timeS := domain.FormatTaskTime(tk.Due, t.p.Timezone)
-	box := "[ ]"
-	title := tk.Title
-	if t.p.Pending[tk.ID] {
-		box = "SYNC  " + box // a queued write: the same badge as on a row
-	}
-	avail := inner - lipgloss.Width(timeS) - 2 - lipgloss.Width(box) - 2
-	if avail < 1 {
-		avail = 1
-	}
-	if lipgloss.Width(title) > avail {
-		title = ansi.Truncate(title, avail, "…")
-	}
-	left := timeS + "  " + title
-	gap := max(inner-lipgloss.Width(left)-lipgloss.Width(box), 1)
-	text := left + strings.Repeat(" ", gap) + box
-	if !t.OnBar() || t.focus != FocusList {
-		return t.p.Theme.NextUp.Width(w).Render(text)
-	}
-	// Cursor on the bar: a thick ink-coloured left edge replaces the left
-	// padding cell (an accent edge would vanish against the accent bar).
-	edge := lipgloss.NewStyle().Background(t.p.Theme.Accent).Foreground(lipgloss.Color("#121212")).Bold(true).Render("┃")
-	return edge + t.p.Theme.NextUp.PaddingLeft(0).Width(w-1).Render(text)
-}
-
 // rowFor builds the widget row for a task, from the viewed member's side.
 func rowFor(p Props, tk domain.Task, observer bool) widgets.Row {
 	done := domain.IsTaskDoneFor(tk, p.Viewing)
@@ -939,7 +986,7 @@ func anyTimed(ts []domain.Task) bool {
 
 func (t Today) listBox(w, h int) string {
 	th := t.p.Theme
-	b := widgets.Box{Label: "ANYTIME", Width: w, Height: h}
+	b := widgets.Box{Label: "TODAY", Width: w, Height: h}
 	inner := b.InnerWidth()
 	vis := max(h-2, 1)
 	timeW := 0
@@ -947,26 +994,49 @@ func (t Today) listBox(w, h int) string {
 		timeW = widgets.TimeWidth
 	}
 	if len(t.rows) == 0 {
-		msg := "Nothing else today."
-		if t.nextUp == nil {
-			msg = "Nothing planned for today."
-		}
-		b.Body = "  " + th.Muted.Render(msg)
+		b.Body = "  " + th.Muted.Render("Nothing planned for today.")
 		return b.Render(th)
 	}
-	end := min(t.offset+vis, len(t.rows))
+	all := t.listLines()
+	end := min(t.offset+vis, len(all))
 	var lines []string
-	for i := t.offset; i < end; i++ {
-		lines = append(lines, widgets.RenderRow(th, t.rowFor(t.rows[i], false), inner, timeW, i == t.cursor && t.focus == FocusList))
+	for _, l := range all[t.offset:end] {
+		switch l.kind {
+		case lineNow:
+			lines = append(lines, t.nowLine(inner))
+		case lineDivider:
+			lines = append(lines, "  "+lipgloss.NewStyle().Foreground(th.Line).Render(strings.Repeat("─", max(inner-4, 0))))
+		default:
+			r := t.rowFor(t.rows[l.row], false)
+			r.NextUp = l.row == t.nextIdx
+			lines = append(lines, widgets.RenderRow(th, r, inner, timeW, l.row == t.cursor && t.focus == FocusList))
+		}
 	}
 	b.Body = strings.Join(lines, "\n")
-	if t.offset > 0 {
-		b.Hint = fmt.Sprintf("↑ %d more", t.offset)
+	// the hints count the tasks that are out of view, not the rules
+	above, below := 0, 0
+	for i, l := range all {
+		if l.kind != lineTask {
+			continue
+		}
+		if i < t.offset {
+			above++
+		} else if i >= end {
+			below++
+		}
 	}
-	if more := len(t.rows) - end; more > 0 {
-		b.BottomHint = fmt.Sprintf("↓ %d more", more)
-	}
+	b.Hint, b.BottomHint = moreHints(above, below)
 	return b.Render(th)
+}
+
+// nowLine is the accent rule `── 14:02 ────` at the current space-local time.
+func (t Today) nowLine(inner int) string {
+	text := "── " + t.p.Now.In(t.loc).Format("15:04") + " "
+	n := max(inner-4, 0)
+	if fill := n - lipgloss.Width(text); fill > 0 {
+		text += strings.Repeat("─", fill)
+	}
+	return "  " + lipgloss.NewStyle().Foreground(t.p.Theme.Accent).Render(ansi.Truncate(text, n, ""))
 }
 
 // inboxBox is the §5.4 body: UNCLAIMED · ANYONE CAN TAKE. Rows show the due
