@@ -57,7 +57,7 @@ func TestRowBadges(t *testing.T) {
 		{"sync", Row{Title: "x", Syncing: true}, []string{"SYNC  [ ]"}, nil},
 		{"all", Row{Title: "x", Late: 5, Progress: "1/2", Syncing: true}, []string{"5d  1/2  SYNC  [ ]"}, nil},
 		{"done checkbox", Row{Title: "x", Done: true}, []string{"[x]"}, []string{"[ ]"}},
-		{"done hides late", Row{Title: "x", Done: true, Late: 9}, []string{"[x]"}, []string{"9d"}},
+		{"done late shows by the title, not in the badges", Row{Title: "x", Done: true, Late: 9}, []string{"[x]", "x 9d"}, []string{"9d  [x]"}},
 		{"observer replaces checkbox", Row{Title: "Fix bike tyre", Observer: "Kimberly"}, []string{"KIMBERLY"}, []string{"[ ]", "[x]"}},
 		{"inbox observer", Row{Title: "x", Observer: "Inbox"}, []string{"INBOX"}, []string{"[ ]"}},
 	}
@@ -157,5 +157,33 @@ func TestNextUpRowHasAccentBarAndKeepsItsWidth(t *testing.T) {
 	// under the cursor the thick edge replaces the bar, the accent text stays
 	if cur := rowText(r, 40, TimeWidth, true); !strings.HasPrefix(cur, "┃ 16:00  Dentist") || strings.Contains(cur, "▌") {
 		t.Fatalf("cursor on next up: %q", cur)
+	}
+}
+
+// A task ticked late shows how late right after its struck-through title,
+// not in the badge block; an open late task keeps its badge on the right.
+func TestDoneLateBadgeSitsAfterTheTitle(t *testing.T) {
+	got := rowText(Row{Title: "Take Out Trash", Done: true, Late: 1}, 40, 0, false)
+	if !strings.Contains(got, "Take Out Trash 1d") || !strings.HasSuffix(strings.TrimRight(got, " "), "[x]") {
+		t.Fatalf("done late: %q", got)
+	}
+	if strings.Count(got, "1d") != 1 {
+		t.Fatalf("badge drawn twice: %q", got)
+	}
+	open := rowText(Row{Title: "Take Out Trash", Late: 1}, 40, 0, false)
+	if strings.Contains(open, "Trash 1d") || !strings.Contains(open, "1d  [ ]") {
+		t.Fatalf("open late: %q", open)
+	}
+	// a long title is cut so the badge still fits, and the row stays exact
+	long := Row{Time: "09:30", Title: strings.Repeat("Long title ", 10), Done: true, Late: 12}
+	for _, w := range []int{12, 20, 40, 80} {
+		for _, cursor := range []bool{false, true} {
+			if n := lipgloss.Width(RenderRow(th, long, w, TimeWidth, cursor)); n != w {
+				t.Errorf("w=%d cursor=%v: width %d", w, cursor, n)
+			}
+		}
+	}
+	if got := rowText(long, 40, TimeWidth, false); !strings.Contains(got, "… 12d") {
+		t.Fatalf("long: %q", got)
 	}
 }

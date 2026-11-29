@@ -163,6 +163,9 @@ type data struct {
 }
 
 func (d *data) setZone() {
+	// A space with no (or no valid) time zone uses this machine's, as the
+	// web app uses the device's; UTC would put every time off by the offset.
+	d.Household, _ = domain.WithZone(d.Household, domain.LocalZone())
 	d.tz = d.Household.Timezone
 	loc, err := domain.LoadHouseholdLocation(d.tz)
 	if err != nil || loc == nil {

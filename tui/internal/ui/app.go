@@ -126,7 +126,10 @@ type Config struct {
 	Load  Loader
 	Write Writer           // nil = read-only: changes are refused with a message
 	Now   func() time.Time // default time.Now
-	Theme *style.Theme     // default style.Dark()
+	// Zone is the machine's IANA zone, used when the space has none set.
+	// "" means domain.LocalZone().
+	Zone  string
+	Theme *style.Theme // default style.Dark()
 	// Seen persists lastSeen across runs. nil keeps it in memory only (the
 	// --demo mode, and tests that do not care).
 	Seen SeenStore
@@ -284,8 +287,13 @@ type Model struct {
 	members   []domain.Member
 	tasks     []domain.Task
 	household domain.Household
-	me        domain.MemberID
-	viewing   domain.MemberID // "" = inbox tab
+	// zoneFallback is true when the space record had no usable time zone and
+	// the machine's (Config.Zone) stands in for it.
+	zoneFallback bool
+	// zoneInvalid: the space's time zone was set but not a valid name.
+	zoneInvalid bool
+	me          domain.MemberID
+	viewing     domain.MemberID // "" = inbox tab
 
 	loaded bool
 	err    error // a failed load/refresh (shown as "could not refresh")
@@ -1237,25 +1245,26 @@ func (m Model) sync() Model {
 		qa = &q
 	}
 	m.today = m.today.SetProps(screens.Props{
-		Theme:    m.cfg.Theme,
-		Members:  m.members,
-		Tasks:    m.tasks,
-		Timezone: m.household.Timezone,
-		Me:       m.me,
-		Viewing:  m.viewing,
-		Now:      m.now,
-		Width:    m.width,
-		Height:   m.height,
-		Footer:   m.today.Footer(),
-		Status:   m.status(),
-		QuickAdd: qa,
-		All:      m.listScreen() == ScreenAllTasks && m.viewing != "",
-		NewCount: len(m.newSince),
-		HelpOpen: m.screen == ScreenHelp,
-		HelpCols: screens.HelpColumnsFrom(m.keys),
-		Pending:  m.pendingWrites,
-		Offline:  m.offline,
-		Context:  m.headerContext(),
+		Theme:       m.cfg.Theme,
+		Members:     m.members,
+		Tasks:       m.tasks,
+		Timezone:    m.household.Timezone,
+		ZoneInvalid: m.zoneInvalid,
+		Me:          m.me,
+		Viewing:     m.viewing,
+		Now:         m.now,
+		Width:       m.width,
+		Height:      m.height,
+		Footer:      m.today.Footer(),
+		Status:      m.status(),
+		QuickAdd:    qa,
+		All:         m.listScreen() == ScreenAllTasks && m.viewing != "",
+		NewCount:    len(m.newSince),
+		HelpOpen:    m.screen == ScreenHelp,
+		HelpCols:    screens.HelpColumnsFrom(m.keys),
+		Pending:     m.pendingWrites,
+		Offline:     m.offline,
+		Context:     m.headerContext(),
 	})
 	// The footer depends on the cursor's context, which SetProps may have
 	// just changed (a drawer that emptied gives the cursor back).
@@ -1642,4 +1651,12 @@ func (m Model) openEditor() (tea.Model, tea.Cmd) {
 	return m.sync(), tea.ExecProcess(cmd, func(err error) tea.Msg {
 		return editorFinishedMsg{path: path, err: err}
 	})
+}
+
+// machineZone is the zone that stands in for a space with none set.
+func (c Config) machineZone() string {
+	if c.Zone != "" {
+		return c.Zone
+	}
+	return domain.LocalZone()
 }

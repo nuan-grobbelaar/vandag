@@ -202,7 +202,11 @@ func (m Model) applyData(d Data) Model {
 			}
 		}
 	}
-	m.members, m.household = members, domain.SanitizeHousehold(d.Household)
+	// A space with no (or no valid) time zone uses this machine's, as the web
+	// app uses the device's; UTC would put every time off by the offset.
+	m.household, m.zoneFallback = domain.WithZone(domain.SanitizeHousehold(d.Household), m.cfg.machineZone())
+	m.zoneInvalid = m.zoneFallback && strings.TrimSpace(d.Household.Timezone) != ""
+	m.members = members
 	incoming := domain.SanitizeTasks(d.Tasks)
 	kept := incoming[:0:0]
 	for _, t := range incoming {

@@ -371,6 +371,16 @@ atomic.
 
 All files are `0600` in `0700` directories.
 
+## Time zone
+
+Times are shown and saved in the space's time zone (the `timezone` field of
+its record). When a space has none set, or an invalid one, vandag-tui and
+`mcp` use this computer's zone instead, as the web app uses the device's; the
+account screen (`,`) shows which zone is in use, and the header shows `tz?`
+when the space's value is set but not a valid name. Setting the zone on the
+space (in the PocketBase admin UI, e.g. `Europe/Amsterdam`) makes every device
+agree whatever its own clock says.
+
 ## Layout
 
 ```

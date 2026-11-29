@@ -694,7 +694,8 @@ func TestAllTasksSpaceTogglesLikeToday(t *testing.T) {
 	if m.today.CursorID() != "a1" {
 		t.Errorf("cursor left the toggled task: %q", m.today.CursorID())
 	}
-	if row := line(m, "Fix light switch"); !strings.Contains(row, "[x]") || strings.Contains(row, "62d") {
+	// ticked today, 62 days late: the lateness moves next to the struck title
+	if row := line(m, "Fix light switch"); !strings.Contains(row, "[x]") || !strings.Contains(row, "Fix light switch 62d") {
 		t.Errorf("row %q", row)
 	}
 	// and again to undo

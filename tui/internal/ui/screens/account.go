@@ -72,7 +72,11 @@ type AccountProps struct {
 	Server  string
 	Space   string
 	Members int
-	Status  string // Live, Offline, Reconnecting or Local
+	// Zone is the time zone in use; ZoneFallback says it is the machine's
+	// because the space has none set.
+	Zone         string
+	ZoneFallback bool
+	Status       string // Live, Offline, Reconnecting or Local
 	// File is the tasks file of a local context ("" for a server one): the
 	// screen then has no Signed in, Server, Space, Pending or Last synced
 	// rows (§11.8).
@@ -309,10 +313,23 @@ func (a Account) rows() []string {
 		row("Signed in as", or(p.Who, "—")),
 		row("Server", or(p.Server, "—")),
 		row("Space", space),
+		row("Time zone", a.zoneValue()),
 		row("Status", clean(p.Status)),
 		row("Pending", pending),
 		row("Last synced", or(p.Synced, "not yet")),
 	}
+}
+
+// zoneValue is the Time zone row: the zone, and when the space has none set,
+// that this computer's stands in for it.
+func (a Account) zoneValue() string {
+	if a.p.Zone == "" {
+		return a.p.Theme.Muted.Render("—")
+	}
+	if a.p.ZoneFallback {
+		return clean(a.p.Zone) + a.p.Theme.Muted.Render(" · this computer's (the space has none set)")
+	}
+	return clean(a.p.Zone)
 }
 
 func (a Account) pickLines(w int) []string {

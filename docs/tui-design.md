@@ -271,7 +271,9 @@ Port of `DayView.tsx`, top to bottom:
      Untimed rows have a blank time column.
    - Rows: title, then right-aligned badges — `62d` in coral for days late,
      `2/3` for shared-task progress, `SYNC` for a queued write — then `[ ]` /
-     `[x]`; done rows are struck through and dim.
+     `[x]`; done rows are struck through and dim. A task ticked today that was
+     late keeps how late it was, in coral right after its struck-through title
+     (`Take out bins 1d`), not in the badge block (also on All tasks).
    - **Now line**: an accent rule `── HH:MM ───` between the timed tasks
      before now and those at or after it (by scheduled due, space timezone, also when
      viewing another member). It is the first line before the first timed task and

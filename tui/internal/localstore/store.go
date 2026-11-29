@@ -24,7 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -429,29 +428,11 @@ func (s *Store) stampNow() (string, time.Time) {
 	return t.Format(pbLayout), t
 }
 
-// LocalZone is the machine's time zone as an IANA name: $TZ, else the zone
-// /etc/localtime points into, else "UTC".
-func LocalZone() string { return zoneName(os.Getenv("TZ"), "/etc/localtime") }
+// LocalZone is the machine's time zone as an IANA name (domain.LocalZone).
+func LocalZone() string { return domain.LocalZone() }
 
-// ValidZone says whether name is an IANA zone name a space may use:
-// LoadLocation accepts "" and "Local" (the machine's zone, which is not a name
-// that means the same thing anywhere else), so they are refused here.
-func ValidZone(name string) bool {
-	if name == "" || name == "Local" || strings.HasPrefix(name, "/") {
-		return false
-	}
-	_, err := time.LoadLocation(name)
-	return err == nil
-}
+// ValidZone says whether name is an IANA zone name a space may use
+// (domain.ValidZone).
+func ValidZone(name string) bool { return domain.ValidZone(name) }
 
-func zoneName(tz, localtime string) string {
-	if tz = strings.TrimPrefix(tz, ":"); ValidZone(tz) {
-		return tz
-	}
-	if target, err := filepath.EvalSymlinks(localtime); err == nil {
-		if i := strings.LastIndex(target, "zoneinfo/"); i >= 0 && ValidZone(target[i+len("zoneinfo/"):]) {
-			return target[i+len("zoneinfo/"):]
-		}
-	}
-	return "UTC"
-}
+func zoneName(tz, localtime string) string { return domain.ZoneName(tz, localtime) }

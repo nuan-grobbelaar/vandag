@@ -71,6 +71,9 @@ type Props struct {
 	// Offline shows the dim OFFLINE marker in the header: the last load or
 	// write found no server, so what is on screen is the cache and the queue.
 	Offline bool
+	// ZoneInvalid marks the date with tz?: the space's time zone is set but
+	// is not a valid name, so the machine's zone stands in.
+	ZoneInvalid bool
 }
 
 // MinWidth and MinHeight are the smallest terminal Today lays out; below
@@ -157,7 +160,7 @@ func (t Today) SetProps(p Props) Today {
 	t.p = p
 	var err error
 	t.loc, err = domain.LoadHouseholdLocation(p.Timezone)
-	t.tzBad = err != nil
+	t.tzBad = err != nil || p.ZoneInvalid
 	if t.loc == nil {
 		t.loc = time.UTC
 	}
@@ -879,7 +882,7 @@ func (t Today) header(w int) string {
 	}
 	dateText := strings.ToUpper(t.p.Now.In(t.loc).Format("Mon 2 Jan"))
 	if t.tzBad {
-		dateText += " tz?" // space timezone unusable: dates are UTC
+		dateText += " tz?" // the space's time zone is not a valid name: another zone stands in
 	}
 	date := th.Muted.Render(dateText)
 	// `● 2 NEW u` (the web's shaking New link) and `[A] ALL TASKS →`. When
@@ -965,6 +968,8 @@ func rowFor(p Props, tk domain.Task, observer bool) widgets.Row {
 	}
 	if !done {
 		r.Late = domain.DaysOverdueFor(tk, p.Timezone, p.Now)
+	} else {
+		r.Late = domain.DoneLateDaysFor(tk, p.Viewing, p.Timezone, p.Now)
 	}
 	if observer {
 		// A multi-assign row has no label (TaskRow.tsx); the progress badge

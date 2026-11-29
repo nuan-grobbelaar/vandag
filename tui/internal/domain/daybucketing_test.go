@@ -434,3 +434,51 @@ func TestUnknownTimezoneFallsBackToUTC(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestWithZone(t *testing.T) {
+	for in, want := range map[string]bool{"": true, "Local": true, "Not/AZone": true, "/etc/localtime": true, "Europe/Amsterdam": false} {
+		h, used := WithZone(Household{Timezone: in}, "Europe/London")
+		if used != want {
+			t.Errorf("%q: fallback %v, want %v", in, used, want)
+		}
+		if want && h.Timezone != "Europe/London" || !want && h.Timezone != in {
+			t.Errorf("%q: zone %q", in, h.Timezone)
+		}
+	}
+}
+
+func TestDoneLateDaysFor(t *testing.T) {
+	now := at(t, "2025-11-26 10:00:00.000Z") // Wed 26 Nov, 11:00 Amsterdam
+	task := func(due, doneAt string) Task {
+		tk := Task{ID: "x", Assignee: []string{"m1"}, Due: due, Status: StatusOpen}
+		if doneAt != "" {
+			tk.Status, tk.DoneAt = StatusDone, doneAt
+		}
+		return tk
+	}
+	for name, c := range map[string]struct {
+		tk   Task
+		want int
+	}{
+		"yesterday's, ticked today":        {task("2025-11-25 08:00:00.000Z", "2025-11-26 09:00:00.000Z"), 1},
+		"a week late, ticked today":        {task("2025-11-19 08:00:00.000Z", "2025-11-26 09:00:00.000Z"), 7},
+		"today's, ticked today":            {task("2025-11-26 08:00:00.000Z", "2025-11-26 09:00:00.000Z"), 0},
+		"late, but ticked yesterday":       {task("2025-11-20 08:00:00.000Z", "2025-11-25 09:00:00.000Z"), 0},
+		"not done":                         {task("2025-11-25 08:00:00.000Z", ""), 0},
+		"ticked just after midnight local": {task("2025-11-25 08:00:00.000Z", "2025-11-25 23:30:00.000Z"), 1},
+		"all-day yesterday, ticked today":  {Task{ID: "y", Assignee: []string{"m1"}, Due: "2025-11-25 00:00:00.000Z", AllDay: true, Status: StatusDone, DoneAt: "2025-11-26 09:00:00.000Z"}, 1},
+	} {
+		if got := DoneLateDaysFor(c.tk, "m1", ams, now); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+	// a shared task counts from the member's own completion
+	shared := Task{ID: "s", Assignee: []string{"m1", "m2"}, Due: "2025-11-24 08:00:00.000Z", Status: StatusOpen,
+		CompletedBy: []Completion{{Member: "m1", DoneAt: "2025-11-26 09:00:00.000Z"}, {Member: "m2", DoneAt: "2025-11-24 09:00:00.000Z"}}}
+	if got := DoneLateDaysFor(shared, "m1", ams, now); got != 2 {
+		t.Errorf("shared, mine today: %d", got)
+	}
+	if got := DoneLateDaysFor(shared, "m2", ams, now); got != 0 {
+		t.Errorf("shared, theirs on time: %d", got)
+	}
+}

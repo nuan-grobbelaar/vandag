@@ -310,6 +310,22 @@ func daysOverdue(task Task, spaceTimezone string, now time.Time) int {
 	return int((today.Sub(d).Hours() + 12) / 24) // exact multiples of 24h; Round()
 }
 
+// DoneLateDaysFor is, for a task memberID finished today, how many days
+// after its due day that was: 1 for yesterday's task ticked today. 0 when the
+// task is not done (for them), was finished on an earlier day, or was not
+// late. The Today and All tasks rows show it next to the struck-through title.
+func DoneLateDaysFor(task Task, memberID MemberID, spaceTimezone string, now time.Time) int {
+	if task.Due == "" || !IsTaskDoneFor(task, memberID) {
+		return 0
+	}
+	loc := mustLoc(spaceTimezone)
+	doneAt, ok := ParsePBTime(EffectiveDueFor(task, memberID))
+	if !ok || dayKey(doneAt, loc) != dayKey(now, loc) {
+		return 0
+	}
+	return daysOverdue(task, spaceTimezone, now)
+}
+
 // FormatTaskTime formats due as "HH:mm" in the space zone. "" if unparseable.
 func FormatTaskTime(due string, spaceTimezone string) string {
 	t, ok := ParsePBTime(due)

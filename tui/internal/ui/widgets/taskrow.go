@@ -24,7 +24,7 @@ type Row struct {
 	Time     string // "HH:mm"; "" for an anytime task
 	Title    string
 	Done     bool
-	Late     int    // days late; shown as "62d" when > 0 and not Done
+	Late     int    // days late: "62d" in the badges; on a Done row (ticked late, today) right after the title
 	Progress string // "2/3"
 	Syncing  bool   // queued write: "SYNC"
 	Observer string // watching-drawer label (assignee / INBOX) in place of the checkbox
@@ -114,7 +114,17 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 		timeCol = seg(timeStyle).Render(padRight(r.Time, timeW)) + gap
 		timeUsed = timeW + 2
 	}
-	titleW := cw - timeUsed - rightW - 2 // 2 = gap before right block
+	// A task ticked late keeps how late it was, right after its struck-through
+	// title (the badge block only shows lateness of open tasks).
+	doneLate := ""
+	if r.Done && r.Late > 0 {
+		doneLate = itoaD(r.Late)
+	}
+	suffixW := 0
+	if doneLate != "" {
+		suffixW = 1 + lipgloss.Width(doneLate)
+	}
+	titleW := cw - timeUsed - rightW - 2 - suffixW // 2 = gap before right block
 	if titleW < 1 {
 		titleW = 1
 	}
@@ -129,7 +139,10 @@ func RenderRow(th *style.Theme, r Row, width, timeW int, cursor bool) string {
 		titleStyle = th.Accented
 	}
 	titleR := seg(titleStyle).Render(title)
-	fill := cw - timeUsed - lipgloss.Width(title) - rightW
+	if doneLate != "" {
+		titleR += seg(lipgloss.NewStyle()).Render(" ") + seg(th.LateBadge).Render(doneLate)
+	}
+	fill := cw - timeUsed - lipgloss.Width(title) - suffixW - rightW
 	if fill < 0 {
 		fill = 0
 	}

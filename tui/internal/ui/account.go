@@ -70,7 +70,7 @@ func (m Model) accountProps() screens.AccountProps {
 		Theme: m.cfg.Theme, Server: m.account.Server, Space: m.household.Name, Members: len(m.members),
 		Status: m.accountStatus(), Pending: m.queue.Len(), Who: m.email,
 		Width: m.width, Height: m.height, Footer: m.footerFor(m.keysNow()),
-		File: m.localFile(),
+		File: m.localFile(), Zone: m.household.Timezone, ZoneFallback: m.zoneFallback,
 	}
 	if p.Who == "" {
 		for _, mb := range m.members {
