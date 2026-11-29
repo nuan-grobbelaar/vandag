@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"vandag/tui/internal/authstore"
+	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/seenstore"
@@ -25,8 +26,31 @@ type connector struct {
 	d   tuiDeps
 	ctx context.Context // the program's: sessions and their streams end with it
 
+	// ctxName is the running context ("" for an ad-hoc --server session): a
+	// sign-in to another server typed on the Connect screen moves it there.
+	ctxName string
+
 	mu      sync.Mutex
 	clients map[string]*pbapi.Client // one signed-in client per server
+}
+
+// followContext points the running named context at base after a sign-in
+// there, when it was on another server. With no contexts file (the derived
+// `default` follows serverstate, which Remember already updated) and for an
+// ad-hoc session nothing is written.
+func (c *connector) followContext(base string) error {
+	if c.ctxName == "" {
+		return nil
+	}
+	store := c.d.contextStore()
+	f, err := store.Load()
+	if err != nil || f.Derived {
+		return err
+	}
+	if cur, ok := f.Get(c.ctxName); !ok || cur.Server == base {
+		return nil
+	}
+	return store.Update(func(f *contexts.File) error { return f.Set(c.ctxName, base) })
 }
 
 // sessionClient is the authenticated client of base. Every session on that
@@ -95,11 +119,15 @@ func (c *connector) finish(ctx context.Context, base string, res *pbapi.AuthResu
 
 	fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	me, err := identify(fctx, client, res.Record)
+	me, email, err := identify(fctx, client, res.Record)
 	if err != nil {
 		return ui.Session{}, err
 	}
 	s := c.d.buildSession(c.ctx, base, client, me, cur)
+	s.Email = email
+	if err := c.followContext(base); err != nil && s.Notice == "" {
+		s.Notice = "could not update context " + c.ctxName + ": " + domain.SanitizeText(err.Error())
+	}
 	if saveErr != nil && s.Notice == "" {
 		s.Notice = "could not keep you signed in: " + domain.SanitizeText(saveErr.Error())
 	}
@@ -123,7 +151,8 @@ func (d tuiDeps) live(ctx context.Context, base string, client *pbapi.Client) li
 	rf := &refresher{base: base, client: client, store: d.store, now: d.clock()}
 	return liveParts{
 		realtime: func() <-chan pbapi.Event { return client.NewDataRealtime().WithRefresh(rf.force).Run(sctx) },
-		refresh:  rf.maybe, valid: rf.valid, renew: rf.force, stop: cancel,
+		refresh:  rf.maybe, valid: rf.valid, renew: rf.force,
+		stop: func() { cancel(); rf.halt() },
 	}
 }
 
@@ -151,12 +180,14 @@ func (d tuiDeps) buildSession(ctx context.Context, base string, client *pbapi.Cl
 // restore is Connector.Restore: the stored sign-in of base, refreshed and
 // resolved as at start. No usable token is ui.ErrSignedOut.
 func (c *connector) restore(ctx context.Context, base string, cur ui.Identity) (ui.Session, error) {
-	me, err := connect(ctx, base, c.d.store, c.sessionClient(base))
+	me, email, err := connect(ctx, base, c.d.store, c.sessionClient(base))
 	switch {
 	case errors.Is(err, errNoToken), errors.Is(err, errSignedOut):
 		return ui.Session{}, ui.ErrSignedOut
 	case err != nil:
 		return ui.Session{}, err
 	}
-	return c.d.buildSession(c.ctx, base, c.sessionClient(base), me, cur), nil
+	s := c.d.buildSession(c.ctx, base, c.sessionClient(base), me, cur)
+	s.Email = email
+	return s, nil
 }

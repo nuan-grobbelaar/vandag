@@ -144,3 +144,15 @@ func TestSymlinkedCacheKeepsItsLinkAndTargetDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClosedStoreNeverWritesTheFileAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c", "cache.json")
+	s := New(path)
+	s.Close()
+	if err := s.Save(Snapshot{Me: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("a closed store wrote its file: %v", err)
+	}
+}

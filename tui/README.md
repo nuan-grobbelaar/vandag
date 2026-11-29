@@ -40,7 +40,7 @@ go run ./cmd/vandag-tui --server https://pb.example.com
   PocketBase server URL, then approve the code it shows in your browser (on
   the web app's `/link` page). The TUI never asks for a password.
 - `--server` can also come from `VANDAG_SERVER`; the last server used is
-  remembered.
+  remembered. See [Contexts](#contexts) for the named alternative.
 - `vandag-tui login --server …` runs the same device-code sign-in as plain
   text, without the full-screen app.
 - Plain `http://` is only accepted for localhost.
@@ -49,11 +49,74 @@ The server needs the device-code hook deployed (`pb_hooks/device_auth.pb.js`,
 the `vandag_device_codes` collection, and `VANDAG_WEB_URL` set on
 PocketBase) — see `docs/tui-design.md` §9.7.
 
+## Contexts
+
+A **context** is a named place your tasks live: today, a household on a
+PocketBase server (`home`). The TUI, `mcp` and every subcommand work on exactly
+one at a time, so you can keep several servers side by side. (A `local` kind,
+tasks in a file on this machine, is parsed and listed but cannot be opened yet:
+it says *"local contexts are not supported in this version yet"*.)
+
+```bash
+vandag-tui context                                   # list; * marks the current one
+vandag-tui context add work --server https://pb.example.com
+vandag-tui context use work                          # make it current
+vandag-tui context rm work                           # refuses the current one; never signs out
+vandag-tui login --context work --server https://pb.example.com   # create/update, sign in, make current
+vandag-tui login --context work                      # sign in to that context's server
+vandag-tui --context work                            # open the TUI on it (also: mcp --context work)
+```
+
+Which context a command uses, first match wins:
+
+1. `--server URL` or `$VANDAG_SERVER`: a one-off server, never written to the
+   file. A flag beats the other one's variable (`--context` ignores
+   `$VANDAG_SERVER`); `--server` with `--context`, or the two variables with no
+   flag, is a usage error (exit 2).
+2. `--context NAME`, then `$VANDAG_CONTEXT`. An unknown name fails and lists the
+   known ones.
+3. The current context from the file. With no file, `default` is derived from
+   the last server you signed in to; reading never creates the file.
+4. Nothing: the TUI opens Connect with the last server in the field.
+
+Names are `^[a-z0-9][a-z0-9-]{0,31}$`. The file is `vandag/contexts.json` in the
+user config dir and holds names and URLs only, never a credential.
+
+**Sign-ins stay per server.** Two contexts on one server share one sign-in, one
+cache and one queue; `logout` and the account screen name the others.
+
+### Signing out
+
+```bash
+vandag-tui logout [--context NAME] [--force]
+```
+
+Deletes the server's saved token, then this machine's cache and last-seen stamp
+for that account. Changes you made offline that never reached the server sit in
+the write queue, so `logout` refuses while there are any, prints how many, and
+says to go online first or pass `--force` (which deletes them). It prints
+*"Signed out of … on this machine"* and the other contexts on that server that
+are signed out too. Nothing is revoked: the token stays valid on the server
+until it expires.
+
+Run `logout --force` with the TUI closed: a running TUI keeps its queue in
+memory. A queue file that cannot be read is treated like one with changes in it
+(refused unless `--force`).
+
 ## Keys
 
 `?` shows every key. The main ones: `j/k` move, `space` done, `enter` open,
 `e` edit, `a` quick add (`ctrl+r` for repeating), `c` claim, `w`/`t` drawers,
-`A` all tasks, `u` updates, `1-9` switch person, `q` quit.
+`A` all tasks, `u` updates, `1-9` switch person, `,` account, `q` quit.
+
+**Account (`,`).** Context, who is signed in, server, household, live/offline
+status, queued changes and the last sync. `s` opens a picker of your contexts
+(`j/k`, `enter`; a local one is shown but not selectable): the choice becomes
+the current context and the app restarts on it, through the normal start-up.
+`o` asks `y/n` before signing out, naming the contexts that share the server
+and any unsent changes that would be lost; `y` is `logout --force`, then
+Connect for the same context. `esc` goes back. With more than one context the
+header shows the context's name before the title.
 
 ## MCP server and skills
 
@@ -70,8 +133,9 @@ claude mcp add vandag -- vandag-tui mcp --read-only     # read tools only
 vandag-tui skills install                               # Claude Code skills, see below
 ```
 
-- The server comes from `--server`, `VANDAG_SERVER` or the last one used, like
-  the TUI. Plain `http://` is only accepted for localhost.
+- The server comes from `--context`, `--server`, `VANDAG_SERVER` or the
+  current context, like the TUI (see [Contexts](#contexts)). Plain `http://` is
+  only accepted for localhost.
 - It never starts a sign-in and never prints the token. With no valid
   sign-in it still starts, and every tool answers *"not signed in — run
   `vandag-tui login --server …` (or open vandag-tui)"*. Signing in later is
@@ -165,6 +229,7 @@ atomic.
 | What | Where |
 |---|---|
 | Sign-in token | OS keychain, or `0600` file under the user config dir if there is none |
+| Contexts | `vandag/contexts.json` in the user config dir |
 | Last server, last-seen updates | `vandag/state.json`, `vandag/seen.json` in the user config dir |
 | Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + user) |
 | Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir |
@@ -174,7 +239,8 @@ All files are `0600` in `0700` directories.
 ## Layout
 
 ```
-cmd/vandag-tui/      entry point; login, mcp and skills subcommands; startup + Connect wiring
+cmd/vandag-tui/      entry point; context, login, logout, mcp and skills subcommands; context resolution; startup + Connect wiring
+internal/contexts/   the contexts file (names, kinds, current; unknown fields kept)
 internal/domain/     ports of the web app's bucketing, mutations and RRULE logic
 internal/pbapi/      PocketBase REST, device auth and realtime (SSE) client
 internal/writequeue/ on-disk offline queue

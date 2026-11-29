@@ -43,6 +43,7 @@ const (
 	ScreenTask
 	ScreenEdit
 	ScreenHelp
+	ScreenAccount
 )
 
 // Data is one successful load.
@@ -172,6 +173,37 @@ type Config struct {
 	// Stop ends the first session's background work (its stream) when another
 	// account takes over. May be nil.
 	Stop func()
+	// Email is who is signed in, for the Account screen ("" when unknown, as
+	// after an offline start: it shows the member's name instead).
+	Email string
+	// Contexts is what the Account screen (§11.4) knows about contexts and
+	// signing out. nil = none (tests, --demo): the screen opens, with `s` and
+	// `o` off.
+	Contexts *ContextConfig
+}
+
+// ContextConfig is the Account screen's side effects and the contexts it
+// lists, injected by main so tests can fake them (like Cache and Seen).
+type ContextConfig struct {
+	// Name is the running context ("" for an ad-hoc --server session); All is
+	// the file's contexts, in name order. The header shows Name when there is
+	// more than one.
+	Name string
+	All  []screens.ContextRow
+	// Rows, when set, is the file's contexts as they are now (the picker reads
+	// it each time it opens; All is the snapshot from start-up).
+	Rows func() []screens.ContextRow
+	// Shared lists the other contexts on server: they share its sign-in.
+	Shared func(server string) []string
+	// Use makes name the current context (writes the contexts file).
+	Use func(name string) error
+	// SignOut is what `logout --force` does for server: its saved sign-in, and
+	// this account's cache, seen stamp and write queue, go.
+	SignOut func(server string) error
+	// Switch ends the program so that main starts over: on the named context,
+	// or on the same one when name is "" (after a sign-out, which then lands on
+	// Connect with the server filled in).
+	Switch func(name string)
 }
 
 // Messages (§3).
@@ -334,6 +366,14 @@ type Model struct {
 	account    Identity
 	stop       func()
 	minGen     int64
+
+	// The Account screen (account.go): acct is its state; syncedAt is the
+	// time of the last load that worked, rtDown says the live stream is
+	// lost and retrying, email is who is signed in (Config.Email).
+	acct     screens.Account
+	syncedAt time.Time
+	rtDown   bool
+	email    string
 }
 
 // New builds the model; it starts on Today in the loading state.
@@ -385,6 +425,7 @@ func New(cfg Config) Model {
 		rtEpoch:  new(atomic.Int64),
 		account:  cfg.Account,
 		stop:     cfg.Stop,
+		email:    cfg.Email,
 	}
 	if cfg.ConnectFirst && cfg.Connect != nil {
 		m.screen = ScreenConnect
@@ -422,6 +463,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m = m.applyData(Data(msg))
 		m.err, m.offline = nil, false
+		m.syncedAt = m.cfg.Now()
 		m.okGen = max(m.okGen, msg.Gen)
 		m, drain := m.startDrain() // the server answers: send what is queued
 		m, rt := m.startRealtime()
@@ -456,6 +498,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case connectStartedMsg, connectPolledMsg, connectDoneMsg, connectTickMsg:
 		return m.onConnect(msg)
+
+	case switchContextMsg, signedOutMsg:
+		return m.onAccount(msg)
 
 	case apiErrorMsg:
 		if msg.gen > 0 && msg.gen < m.minGen {
@@ -622,6 +667,8 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateUpdates(msg)
 	case ScreenHelp:
 		return m.updateHelp(msg)
+	case ScreenAccount:
+		return m.updateAccount(msg)
 	}
 	m.writeErr = "" // any key acknowledges the last write error
 	switch {
@@ -631,6 +678,10 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Updates):
 		m = m.push(ScreenUpdates, "")
 		m.updates = screens.NewUpdates()
+		return m.sync(), nil
+	case key.Matches(msg, m.keys.Account) && listScreen:
+		m = m.push(ScreenAccount, "")
+		m.acct = screens.NewAccount()
 		return m.sync(), nil
 	case key.Matches(msg, m.keys.All):
 		if m.viewing != "" { // the INBOX tab has no All tasks
@@ -783,6 +834,8 @@ func (m Model) keysNow() keymap.Map {
 		return m.keys.For(keymap.CtxUpdates)
 	case m.screen == ScreenHelp:
 		return m.keys.For(keymap.CtxHelp).WithScroll(m.today.HelpOverflows())
+	case m.screen == ScreenAccount:
+		return m.accountKeys()
 	case m.screen == ScreenTask:
 		ctx := keymap.CtxTask
 		if m.task.Confirming() {
@@ -1131,6 +1184,7 @@ func (m Model) sync() Model {
 		HelpCols: screens.HelpColumnsFrom(m.keys),
 		Pending:  m.pendingWrites,
 		Offline:  m.offline,
+		Context:  m.headerContext(),
 	})
 	// The footer depends on the cursor's context, which SetProps may have
 	// just changed (a drawer that emptied gives the cursor back).
@@ -1157,6 +1211,8 @@ func (m Model) sync() Model {
 				Footer: m.footerFor(m.keysNow()), Status: m.status(),
 			})
 		}
+	case ScreenAccount:
+		m.acct = m.acct.SetProps(m.accountProps())
 	case ScreenEdit:
 		date := strings.ToUpper(m.now.In(m.location()).Format("Mon 2 Jan"))
 		m.edit = m.edit.SetLayout(m.width, m.height, m.footerFor(m.keysNow()), m.status(), date)
@@ -1230,6 +1286,8 @@ func (m Model) View() string {
 		return m.edit.View()
 	case ScreenUpdates:
 		return m.updates.View()
+	case ScreenAccount:
+		return m.acct.View()
 	default:
 		return m.today.View()
 	}

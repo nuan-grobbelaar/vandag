@@ -15,19 +15,22 @@ import (
 type Context int
 
 const (
-	CtxToday    Context = iota // Today, cursor on the next-up bar or a list row
-	CtxWatching                // cursor inside the WATCHING drawer
-	CtxTomorrow                // cursor inside the TOMORROW drawer
-	CtxInbox                   // the INBOX tab
-	CtxQuickAdd                // the quick-add panel is open (§5.7): it owns every key
-	CtxTask                    // the Task screen (§5.6)
-	CtxConfirm                 // the Task screen asking "delete?": only y / n / esc
-	CtxEdit                    // the Edit screen (§5.6): like quick add, it owns every key
-	CtxAll                     // the All tasks mode of a member's tab (§5.3)
-	CtxFilter                  // typing in All tasks' `/` filter: it owns every key
-	CtxUpdates                 // the Updates screen (§5.5)
-	CtxHelp                    // the Help screen (§5.8)
-	CtxConnect                 // the Connect screen (§5.1): it owns every key but ctrl+c
+	CtxToday          Context = iota // Today, cursor on the next-up bar or a list row
+	CtxWatching                      // cursor inside the WATCHING drawer
+	CtxTomorrow                      // cursor inside the TOMORROW drawer
+	CtxInbox                         // the INBOX tab
+	CtxQuickAdd                      // the quick-add panel is open (§5.7): it owns every key
+	CtxTask                          // the Task screen (§5.6)
+	CtxConfirm                       // the Task screen asking "delete?": only y / n / esc
+	CtxEdit                          // the Edit screen (§5.6): like quick add, it owns every key
+	CtxAll                           // the All tasks mode of a member's tab (§5.3)
+	CtxFilter                        // typing in All tasks' `/` filter: it owns every key
+	CtxUpdates                       // the Updates screen (§5.5)
+	CtxHelp                          // the Help screen (§5.8)
+	CtxConnect                       // the Connect screen (§5.1): it owns every key but ctrl+c
+	CtxAccount                       // the Account screen (§11.4)
+	CtxAccountPick                   // its context picker
+	CtxAccountConfirm                // its "sign out?" question: only y / n / esc
 )
 
 // Map holds the bindings. Use For to get the set for one context: bindings
@@ -81,6 +84,15 @@ type Map struct {
 	// the server field.
 	ConnEnter, ConnBack, ConnQuit key.Binding
 
+	// Account screen (§11.4). Account (`,`) opens it from a list screen; the
+	// rest apply on the screen itself.
+	Account     key.Binding
+	AcctSwitch  key.Binding // s: pick another context
+	AcctSignOut key.Binding // o: sign out (asks first)
+	AcctChoose  key.Binding // enter: take the context under the cursor
+	AcctYes     key.Binding // y: yes, sign out
+	AcctNo      key.Binding // n, esc: do not
+
 	// help-only combined entries (j/k shown as one item in the footer).
 	moveHelp, topBotHelp, drawersHelp, qaChangeHelp, scrollHelp, openFooter key.Binding
 
@@ -130,6 +142,12 @@ func Default(tabs int) Map {
 		ConnEnter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "continue")),
 		ConnBack:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 		ConnQuit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
+		Account:      key.NewBinding(key.WithKeys(","), key.WithHelp(",", "account")),
+		AcctSwitch:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "switch context")),
+		AcctSignOut:  key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sign out")),
+		AcctChoose:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "choose")),
+		AcctYes:      key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "sign out")),
+		AcctNo:       key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n", "cancel")),
 		Delete:       key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "delete")),
 		Yes:          key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "delete")),
 		No:           key.NewBinding(key.WithKeys("n", "esc"), key.WithHelp("n", "cancel")),
@@ -163,6 +181,7 @@ func (m Map) For(ctx Context) Map {
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
 		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes,
 		&m.ConnEnter, &m.ConnBack, &m.ConnQuit,
+		&m.Account, &m.AcctSwitch, &m.AcctSignOut, &m.AcctChoose, &m.AcctYes, &m.AcctNo,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
 	for _, b := range all {
 		b.SetEnabled(false)
@@ -194,6 +213,16 @@ func (m Map) For(ctx Context) Map {
 	case CtxConnect:
 		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit)
 		return m
+	case CtxAccount:
+		on(&m.AcctSwitch, &m.AcctSignOut, &m.Back)
+		return m
+	case CtxAccountPick:
+		on(&m.Up, &m.Down, &m.moveHelp, &m.AcctChoose, &m.Back)
+		m.Back.SetHelp("esc", "cancel")
+		return m
+	case CtxAccountConfirm:
+		on(&m.AcctYes, &m.AcctNo)
+		return m
 	case CtxFilter: // typing: enter keeps, esc clears, arrows still move; everything else is text
 		on(&m.FilterKeep, &m.FilterClear)
 		m.Up = key.NewBinding(key.WithKeys("up"))
@@ -215,7 +244,7 @@ func (m Map) For(ctx Context) Map {
 	}
 	// A list context.
 	on(&m.Up, &m.Down, &m.Top, &m.Bot, &m.Person, &m.Help, &m.Quit, &m.moveHelp, &m.topBotHelp, &m.Add,
-		&m.Open, &m.Edit, &m.Updates)
+		&m.Open, &m.Edit, &m.Updates, &m.Account)
 	inboxTab := ctx == CtxInbox
 	m.All.SetEnabled(!inboxTab) // the INBOX tab has no All tasks
 	m.Filter.SetEnabled(ctx == CtxAll)
@@ -253,6 +282,15 @@ func (m Map) WithConnect(enter, esc string) Map {
 	} else {
 		m.ConnBack.SetHelp("esc", esc)
 	}
+	return m
+}
+
+// WithAccount returns the map with the Account screen's `s` and `o` turned on
+// or off (a demo or a test has no contexts to switch to, a session with no
+// server nothing to sign out of).
+func (m Map) WithAccount(canSwitch, canSignOut bool) Map {
+	m.AcctSwitch.SetEnabled(m.AcctSwitch.Enabled() && canSwitch)
+	m.AcctSignOut.SetEnabled(m.AcctSignOut.Enabled() && canSignOut)
 	return m
 }
 
@@ -311,7 +349,12 @@ func (m Map) entries() []entry {
 		{m.HelpScroll, 8},
 		{m.Delete, 8},
 		{m.scrollHelp, 9},
+		{m.AcctSwitch, 8},
+		{m.AcctSignOut, 9},
+		{m.AcctChoose, 10},
 		{m.Back, 9},
+		{m.AcctYes, 10},
+		{m.AcctNo, 9},
 		{m.Yes, 10},
 		{m.No, 9},
 		{m.Person, 2},
@@ -319,6 +362,7 @@ func (m Map) entries() []entry {
 		{m.All, 4},
 		{m.drawersHelp, 3},
 		{m.Help, 8},
+		{m.Account, -1}, // dropped first: it only shows where the line has room
 		{m.HelpEsc, 9},
 		{m.Quit, 10},
 		{m.ConnEnter, 10}, {m.ConnBack, 9}, {m.ConnQuit, 10},
@@ -419,6 +463,7 @@ func (m Map) helpRows() [][]HelpRow {
 			full(m.Watching, "w", "watching drawer", "Watching"),
 			full(m.Tomorrow, "t", "tomorrow drawer", "Tomorrow"),
 			full(m.Filter, "/", "filter", "Filter"),
+			full(m.Account, ",", "account", "Account"),
 			full(m.Help, "?", "close help", "Help"),
 			full(m.Quit, "q", "quit", "Quit"),
 		},
@@ -466,6 +511,8 @@ var helpOnly = map[string]string{
 	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
 	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only",
+	"AcctSwitch": "Account screen only", "AcctSignOut": "Account screen only", "AcctChoose": "Account screen only",
+	"AcctYes": "Account screen only", "AcctNo": "Account screen only",
 	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",
 }
 

@@ -41,6 +41,7 @@ func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout,
 	fs := flag.NewFlagSet("vandag-tui mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", os.Getenv("VANDAG_SERVER"), "PocketBase server URL (or $VANDAG_SERVER)")
+	name := fs.String("context", os.Getenv("VANDAG_CONTEXT"), "context to serve (or $VANDAG_CONTEXT)")
 	readOnly := fs.Bool("read-only", false, "register only the read tools")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -49,18 +50,18 @@ func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout,
 		fmt.Fprintf(stderr, "vandag-tui mcp: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	_, base, err := d.resolveServer(fs, *server)
+	t, err := d.resolveContext(requestFrom(fs, *server, *name))
 	if err != nil {
 		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
-		return 2
+		return exitCode(err)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if base == "" {
-		log.Warn("no server configured: tools will say to sign in (use --server, $VANDAG_SERVER, or sign in with vandag-tui first)")
+	if t.Base == "" {
+		log.Warn("no server configured: tools will say to sign in (use --context, --server, $VANDAG_SERVER, or sign in with vandag-tui first)")
 	}
 	svc := mcpserver.New(mcpserver.Config{
-		Server:    base,
-		Connect:   d.mcpConnect(base),
+		Server:    t.Base,
+		Connect:   d.mcpConnect(t.Base),
 		QueuePath: d.queuePath, CachePath: d.cachePath, SeenPath: d.seenFile(),
 		Now:      d.now,
 		ReadOnly: *readOnly,
@@ -86,7 +87,7 @@ func (d tuiDeps) mcpConnect(base string) func(ctx context.Context) (mcpserver.Se
 		client := d.newClient(base)
 		rf := &refresher{base: base, client: client, store: d.store, now: d.clock()}
 		sess := mcpserver.Session{Client: client, Maybe: rf.maybe, Renew: rf.force, Valid: rf.valid}
-		me, err := connect(ctx, base, d.store, client)
+		me, _, err := connect(ctx, base, d.store, client)
 		switch {
 		case err == nil:
 			sess.Me, sess.Household = me, me.Household

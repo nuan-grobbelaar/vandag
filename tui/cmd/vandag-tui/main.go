@@ -17,6 +17,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,12 +26,14 @@ import (
 	"vandag/tui/internal/authstore"
 	"vandag/tui/internal/browser"
 	"vandag/tui/internal/cache"
+	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/serverstate"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
+	"vandag/tui/internal/ui/screens"
 	"vandag/tui/internal/ui/style"
 	"vandag/tui/internal/writequeue"
 )
@@ -55,18 +58,28 @@ func main() {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `usage: vandag-tui [--server URL]
+	fmt.Fprint(w, `usage: vandag-tui [--context NAME | --server URL]
        vandag-tui --demo
        vandag-tui <command> [flags]
 
-With no command, opens the day planner. The server comes from --server, the
-VANDAG_SERVER environment variable, or the last one signed in to. Without a
+With no command, opens the day planner on one context: a named place your tasks
+live in (a household on a server). It comes from --server URL (a one-off
+server, $VANDAG_SERVER) or --context NAME ($VANDAG_CONTEXT), else the current
+context (vandag-tui context), else the last server signed in to. Without a
 stored sign-in it opens on a sign-in screen (approve a code in your browser).
 --demo opens it on built-in sample data, with no server or sign-in.
+Inside, press , for the account screen: switch context or sign out.
 
 commands:
-  login --server URL   sign in with a code approved in your browser
-  mcp [--server URL] [--read-only]
+  context [use NAME | add NAME --server URL | rm NAME]
+                       list and change contexts (rm never signs out)
+  login [--context NAME] [--server URL]
+                       sign in with a code approved in your browser; with
+                       both flags, create or update that context
+  logout [--context NAME] [--force]
+                       sign out on this machine and delete its cached data;
+                       refuses while changes are queued unless --force
+  mcp [--context NAME | --server URL] [--read-only]
                        serve MCP over stdio, so Claude Code can read and
                        change your tasks (claude mcp add vandag -- vandag-tui mcp)
   skills list|print|install
@@ -87,16 +100,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "login":
-		fs := flag.NewFlagSet("login", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		server := fs.String("server", "", "PocketBase server URL, e.g. https://vandag.example.com")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 2
-		}
-		if *server == "" {
-			fmt.Fprintln(stderr, "login: --server is required")
-			return 2
-		}
 		store, err := authstore.New()
 		if err != nil {
 			fmt.Fprintln(stderr, "login:", err)
@@ -104,11 +107,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := login(ctx, *server, stdout, loginDeps{store: store, open: browser.Open}); err != nil {
-			fmt.Fprintln(stderr, "login:", err)
+		return tuiDeps{store: store, open: browser.Open}.loginCmd(ctx, args[1:], stdout, stderr)
+	case "logout":
+		store, err := authstore.New()
+		if err != nil {
+			fmt.Fprintln(stderr, "logout:", err)
 			return 1
 		}
-		return 0
+		return tuiDeps{store: store}.logoutCmd(args[1:], stdout, stderr)
+	case "context":
+		return tuiDeps{}.contextCmd(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], os.Stdin, stdout, stderr)
 	case "skills":
@@ -252,6 +260,9 @@ type tuiDeps struct {
 	// statePath is the file that remembers the last server; "" means
 	// os.UserConfigDir()/vandag/state.json.
 	statePath string
+	// contextsPath is the contexts file; "" means
+	// os.UserConfigDir()/vandag/contexts.json.
+	contextsPath string
 	// open opens a URL in a browser for the Connect screen; nil opens
 	// nothing (so a test can never start a real browser). runTUI sets
 	// browser.Open.
@@ -283,22 +294,14 @@ func (d tuiDeps) stateFile() string {
 // queue file that was corrupt is set aside and said so in cfg.Notice; one that
 // cannot be used at all leaves the queue in memory for this run.
 func (d tuiDeps) offlineFiles(cfg *ui.Config, base, user string) {
-	qpath := d.queuePath
-	if qpath == "" {
-		qpath, _ = writequeue.DefaultPath(base, user)
-	}
-	if qpath != "" {
+	if qpath := d.queueFile(base, user); qpath != "" {
 		q, err := writequeue.Open(qpath)
 		cfg.Queue = q
 		if err != nil {
 			cfg.Notice = "offline queue: " + err.Error()
 		}
 	}
-	cpath := d.cachePath
-	if cpath == "" {
-		cpath, _ = cache.DefaultPath(base, user)
-	}
-	if cpath != "" {
+	if cpath := d.cacheFile(base, user); cpath != "" {
 		cfg.Cache = cache.New(cpath)
 	}
 }
@@ -384,11 +387,14 @@ func runTUI(args []string, stderr io.Writer) int {
 }
 
 // runTUIWith loads the stored token, refreshes it, works out which member
-// this login is, and starts the program.
+// this login is, and starts the program. When the person switches context or
+// signs out on the Account screen the program ends and this starts over on the
+// context they chose, through the same start-up (§11.4).
 func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 	fs := flag.NewFlagSet("vandag-tui", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	server := fs.String("server", os.Getenv("VANDAG_SERVER"), "PocketBase server URL (or $VANDAG_SERVER)")
+	name := fs.String("context", os.Getenv("VANDAG_CONTEXT"), "context to open (or $VANDAG_CONTEXT)")
 	demoMode := fs.Bool("demo", false, "run on built-in sample data (no server, no sign-in)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -407,59 +413,126 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		}
 		return 0
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	req := requestFrom(fs, *server, *name)
+	for {
+		code, again := d.session(req, stderr)
+		if again == nil {
+			return code
+		}
+		req = *again
+	}
+}
 
-	// Which server: --server, else $VANDAG_SERVER, else the last one used.
-	// An explicit one that is not usable is an error; a remembered one that
-	// is not just prefills the Connect screen.
-	prefill, base, err := d.resolveServer(fs, *server)
+// switchRequest is what the Account screen asked for when the program ended.
+type switchRequest struct {
+	set    bool
+	name   string // the context to open; "" = the same one again
+	notice string // what a sign-out could not clean up, for the screen that follows
+}
+
+// session is one run of the program on the context req names. again is set
+// when the person switched context or signed out: the request for the next run.
+func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctxRequest) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop() // also ends this run's stream and refresher before the next one starts
+
+	// Which context: §11.2. An explicit server or context that is not usable
+	// is an error; a remembered server that is not just prefills the Connect
+	// screen.
+	t, err := d.resolveContext(req)
 	if err != nil {
 		fmt.Fprintln(stderr, "vandag-tui:", err)
-		return 2
+		return exitCode(err), nil
 	}
-
-	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}}
-	cfg, ok := d.startConfig(ctx, cn, prefill, base)
+	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name}
+	cfg, ok := d.startConfig(ctx, cn, t.Prefill, t.Base)
 	if !ok {
-		return 1
+		return 1, nil
 	}
+	cfg = withNotice(cfg, req.Notice)
 	if d.now != nil {
 		cfg.Now = d.now
 	}
+	sw := &switchRequest{}
+	cfg.Contexts = d.contextConfig(t, sw)
 	if err := d.start(cfg); err != nil {
 		fmt.Fprintln(stderr, "vandag-tui:", err)
-		return 1
+		return 1, nil
 	}
-	return 0
+	if !sw.set {
+		return 0, nil
+	}
+	next := ctxRequest{Context: sw.name, ContextSrc: "--context"}
+	switch {
+	case sw.name != "":
+	case t.Name != "":
+		next.Context = t.Name
+	default:
+		next = ctxRequest{Server: t.Base, ServerSrc: "--server"}
+	}
+	next.Notice = sw.notice
+	return 0, &next
 }
 
-// resolveServer works out which server a command uses: the --server flag (set
-// on fs) or $VANDAG_SERVER, else the last one signed in to. An explicit one
-// that is not usable is an error; a remembered one that is not leaves base
-// empty (prefill still has it, to show on the Connect screen).
-func (d tuiDeps) resolveServer(fs *flag.FlagSet, server string) (prefill, base string, err error) {
-	prefill = strings.TrimSpace(server)
-	if prefill != "" {
-		source := "VANDAG_SERVER"
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "server" {
-				source = "--server"
-			}
-		})
-		b, err := normalizeFrom(source, prefill)
+func contextRows(f contexts.File) []screens.ContextRow {
+	var rows []screens.ContextRow
+	for _, n := range f.Names() {
+		c := f.Contexts[n]
+		rows = append(rows, screens.ContextRow{Name: n, Kind: c.Kind, Server: c.Server})
+	}
+	return rows
+}
+
+// withNotice adds notice to the screen cfg opens on: the Connect screen's
+// notice, or else the one-line message at the foot of Today.
+func withNotice(cfg ui.Config, notice string) ui.Config {
+	if notice == "" {
+		return cfg
+	}
+	notice = domain.SanitizeText(notice)
+	switch {
+	case cfg.ConnectFirst && cfg.Connect != nil && cfg.Connect.Notice != "":
+		cfg.Connect.Notice += "; " + notice
+	case cfg.ConnectFirst && cfg.Connect != nil:
+		cfg.Connect.Notice = notice
+	case cfg.Notice == "":
+		cfg.Notice = notice
+	}
+	return cfg
+}
+
+// contextConfig is the Account screen's view of the contexts and its side
+// effects (switching writes `current`; signing out is `logout --force`).
+func (d tuiDeps) contextConfig(t target, sw *switchRequest) *ui.ContextConfig {
+	store := d.contextStore()
+	cc := &ui.ContextConfig{Name: t.Name, All: contextRows(t.File)}
+	cc.Shared = func(server string) []string {
+		f, err := store.Load()
 		if err != nil {
-			return "", "", err
+			return nil
 		}
-		return b, b, nil
+		return f.OnServer(server, t.Name)
 	}
-	if p := d.stateFile(); p != "" {
-		prefill = serverstate.Store{Path: p}.Load()
-		if b, err := parseServer(prefill); err == nil {
-			base = b
+	cc.Use = func(name string) error {
+		return store.Update(func(f *contexts.File) error { return f.Use(name) })
+	}
+	cc.SignOut = func(server string) error {
+		res, err := d.signOutLocal(server, true)
+		if err != nil && res.SignedOut { // signed out; some cached data stayed behind
+			sw.notice = err.Error() // shown on the Connect screen that follows, not on a stderr nobody sees
+			return nil
 		}
+		return err
 	}
-	return prefill, base, nil
+	cc.Rows = func() []screens.ContextRow { // the file as it is now: a sign-in on another server updates the context
+		f, err := store.Load()
+		if err != nil {
+			return cc.All
+		}
+		return contextRows(f)
+	}
+	cc.Switch = func(name string) { sw.set, sw.name = true, name }
+	return cc
 }
 
 // startConfig decides how the program starts (§5.1): on Today when the stored
@@ -473,12 +546,12 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 		return connectFirst(""), true
 	}
 	client := cn.sessionClient(base)
-	me, err := connect(ctx, base, d.store, client)
+	me, email, err := connect(ctx, base, d.store, client)
 	var cfg ui.Config
 	var user string
 	switch {
 	case err == nil:
-		cfg = ui.Config{Me: me.ID, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
+		cfg = ui.Config{Me: me.ID, Email: email, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
 		d.offlineFiles(&cfg, base, me.User)
 		user = me.User
 	case errors.Is(err, errNoToken):
@@ -520,17 +593,18 @@ var (
 )
 
 // connect restores the saved sign-in for base, refreshes the token and
-// resolves the member linked to the login. errNoToken: nothing stored.
+// resolves the member linked to the login, and the email it is for (shown on
+// the Account screen; "" when the server did not say). errNoToken: nothing stored.
 // errSignedOut: the server rejected the token (it is deleted, §5.1). A network
 // failure is returned as is (pbapi.IsNetworkFailure). Anything else is a
 // message for the Connect screen.
-func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client) (domain.Member, error) {
+func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client) (domain.Member, string, error) {
 	creds, err := store.Load(base)
 	if err != nil {
 		if errors.Is(err, authstore.ErrNotFound) {
-			return domain.Member{}, errNoToken
+			return domain.Member{}, "", errNoToken
 		}
-		return domain.Member{}, fmt.Errorf("could not read the saved sign-in: %w", err)
+		return domain.Member{}, "", fmt.Errorf("could not read the saved sign-in: %w", err)
 	}
 	client.SetToken(creds.Token)
 
@@ -541,34 +615,35 @@ func connect(ctx context.Context, base string, store authstore.Store, client *pb
 		if errors.Is(err, pbapi.ErrUnauthorized) {
 			// §5.1: a rejected token is dead; drop it so it is not tried again.
 			_ = store.Delete(base)
-			return domain.Member{}, errSignedOut
+			return domain.Member{}, "", errSignedOut
 		}
-		return domain.Member{}, fmt.Errorf("could not reach %s: %w", base, err)
+		return domain.Member{}, "", fmt.Errorf("could not reach %s: %w", base, err)
 	}
 	client.SetToken(res.Token)
 	_ = store.Save(authstore.Creds{Server: base, Token: res.Token}) // best effort: keeps the session alive
 	return identify(rctx, client, res.Record)
 }
 
-// identify resolves the household member behind the signed-in user of record.
-func identify(ctx context.Context, client *pbapi.Client, record json.RawMessage) (domain.Member, error) {
+// identify resolves the household member behind the signed-in user of record,
+// and that user's email.
+func identify(ctx context.Context, client *pbapi.Client, record json.RawMessage) (domain.Member, string, error) {
 	var user domain.AuthUser
 	_ = json.Unmarshal(record, &user)
 	if user.ID == "" {
 		user.ID = jwtUserID(client.CurrentToken())
 	}
 	if user.ID == "" {
-		return domain.Member{}, &ui.UserError{Msg: "the server's sign-in response had no user id"}
+		return domain.Member{}, "", &ui.UserError{Msg: "the server's sign-in response had no user id"}
 	}
 	members, err := client.ListMembers(ctx)
 	if err != nil {
-		return domain.Member{}, &ui.UserError{Msg: "could not load household members", Err: err}
+		return domain.Member{}, "", &ui.UserError{Msg: "could not load household members", Err: err}
 	}
 	me, ok := resolveMe(members, user.ID)
 	if !ok {
-		return domain.Member{}, &ui.NoMemberError{Email: user.Email}
+		return domain.Member{}, "", &ui.NoMemberError{Email: user.Email}
 	}
-	return me, nil
+	return me, domain.SanitizeText(user.Email), nil
 }
 
 // resolveMe finds the member whose linked user is the signed-in user.
@@ -616,6 +691,19 @@ type refresher struct {
 	client *pbapi.Client
 	store  authstore.Store
 	now    func() time.Time
+	// stopped is set by halt when the session ends: force then never saves.
+	// force holds mu from the request to the Save, so halt, which takes mu,
+	// returns only when no refresh is half-way to saving a token.
+	stopped atomic.Bool
+}
+
+// halt ends the refresher: a refresh in flight finishes (and does not save its
+// token if it had not saved it yet), and none saves after halt returns. A
+// sign-out calls it before it deletes the token, so the token cannot come back.
+func (r *refresher) halt() {
+	r.stopped.Store(true)
+	r.mu.Lock()
+	r.mu.Unlock() //nolint:staticcheck // waiting for an in-flight force is the point
 }
 
 // force refreshes now. A rejected token is pbapi.ErrUnauthorized: the sign-in
@@ -631,7 +719,7 @@ func (r *refresher) force(ctx context.Context) error {
 	// Another account may have signed in on this client while the request was
 	// out: the refreshed token then belongs to the old one and must neither
 	// replace the client's token nor reach the store.
-	if !r.client.SwapToken(tok, res.Token) {
+	if !r.client.SwapToken(tok, res.Token) || r.stopped.Load() {
 		return nil
 	}
 	_ = r.store.Save(authstore.Creds{Server: r.base, Token: res.Token}) // best effort, as at start

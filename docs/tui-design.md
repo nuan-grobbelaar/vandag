@@ -647,3 +647,209 @@ carries `destructiveHint`, a 404 on delete is only believed when the session is
 known to be good (as in queue replay), and `--read-only` registers only the read
 tools, never opens the queue file (it peeks at it without side effects) and
 never replays it.
+
+## 11. Contexts, local mode and the account screen
+
+A **context** is a named place where tasks live: a household on a PocketBase
+server ("home"), or a file on this machine ("work"). The TUI, the MCP server
+and every subcommand work on exactly one context at a time. Contexts let one
+person keep a shared family context and a solo work context side by side, and
+the local kind runs with no server at all, which suits a work machine.
+
+Built in four steps (§11.6). Only step 1 is specified in full here; the later
+sections fix the shape so step 1 does not paint them into a corner.
+
+### 11.1 The contexts file (`internal/contexts`)
+
+`os.UserConfigDir()/vandag/contexts.json`, written atomically (temp file +
+rename) with mode 0600 in a 0700 directory, the same pattern as
+`serverstate`. It holds names and URLs, never a credential.
+
+```json
+{
+  "version": 1,
+  "current": "home",
+  "contexts": {
+    "home": { "kind": "server", "server": "https://pb.example.com" },
+    "work": { "kind": "local" }
+  }
+}
+```
+
+- **Names** match `^[a-z0-9][a-z0-9-]{0,31}$`. Anything else is refused with
+  the rule in the error, so a name is always safe in paths, headers and
+  terminal output.
+- **Kinds.** `server` needs `server`, normalised with the existing
+  `normalizeServer` rules (https, or http only for loopback). `local` is
+  reserved for step 2: step 1 parses and lists it but every command that would
+  open it says "local contexts are not supported in this version yet". An
+  unknown kind, a missing server or an unknown version is a load error that
+  names the file; the file is never rewritten to "fix" it.
+- **`household`** (optional, server kind) is reserved for step 3. Step 1 keeps
+  it when rewriting the file and otherwise ignores it.
+- **No file** is not an error. Until something writes the file, the contexts
+  are derived: if `serverstate` has a `last_server`, there is one context,
+  `default`, of kind server on that URL, and it is current. Reading never
+  creates the file.
+- **Sign-ins stay per server** (`authstore`, unchanged), and caches, queues
+  and seen-stores stay per server + user (unchanged). Two contexts on the same
+  server therefore share one sign-in; the account screen and `logout` say so.
+
+### 11.2 Choosing the context
+
+Every entry point (TUI, `mcp`, `login`, `logout`) resolves one context, first
+match wins:
+
+1. `--server URL` or `$VANDAG_SERVER`: an ad-hoc server context named after
+   nothing, exactly today's behaviour. It is never written to the file. A flag
+   beats the other one's environment variable (`--context` ignores
+   `$VANDAG_SERVER`, `--server` ignores `$VANDAG_CONTEXT`); `--server` together
+   with `--context`, or `$VANDAG_SERVER` together with `$VANDAG_CONTEXT` and no
+   flag, fails with a usage error.
+2. `--context NAME`, then `$VANDAG_CONTEXT`. An unknown name fails and lists
+   the known names.
+3. `current` from the file (or the derived `default`).
+4. Nothing: the TUI opens Connect with an empty server field, `mcp` starts and
+   its tools say to sign in, as today.
+
+`serverstate` keeps prefilling the Connect screen's server field when the
+resolved context has no server.
+
+### 11.3 Subcommands
+
+```
+vandag-tui context                      # list; * marks current, shows kind and server
+vandag-tui context use NAME             # set current
+vandag-tui context add NAME --server URL
+vandag-tui context rm NAME              # refuses to remove current; never signs out
+vandag-tui login  [--context NAME] [--server URL]
+vandag-tui logout [--context NAME] [--force]
+```
+
+- **`login`** with `--context` and `--server` creates or updates that context
+  and makes it current after a successful sign-in. With only `--server` it
+  behaves as today and, if the file has no context on that server, adds one
+  named `default` (or `default-2`, ... if taken) and makes it current. With
+  only `--context` it signs in to that context's server.
+- **`logout`** deletes the server's token from `authstore`, then the cache file
+  and seen-store for that server + user. The write queue holds changes that
+  never reached the server, so when it is non-empty `logout` refuses, prints
+  the count and says to go online first or pass `--force` (which deletes it).
+  It prints which other contexts share the server and are signed out too. The
+  JWT stays valid until it expires (§9.6); logout says "signed out on this
+  machine", never "revoked".
+- **Errors** are one line on stderr with exit code 1; usage errors exit 2.
+
+### 11.4 Account screen (`screens/account.go`)
+
+Opened with `,` from any tab (listed in the footer and in Help), closed with
+`esc`. Read-only rows, then actions:
+
+```
+ ACCOUNT
+ Context        home  (server)            [2 contexts]
+ Signed in as   alex@example.com
+ Server         https://pb.example.com
+ Household      Home · 3 members
+ Status         Live | Offline | Reconnecting
+ Pending        2 changes waiting to send
+ Last synced    14:02
+
+ s switch context   o sign out   esc back
+```
+
+- **Values from the server are sanitised** (`SanitizeText`) and truncated to
+  the width like every other screen. The token is never shown.
+- **`s` switch context** opens a picker of the file's contexts (arrow keys,
+  `enter`, `esc`). Choosing one writes `current` and restarts the session on
+  it: the model returns a `switchContextMsg`, the program exits with that
+  context, and `runTUIWith` loops back through start-up (token, refresh,
+  Today or Connect) without the user re-running anything. A local context in
+  the list is shown but not selectable in step 1. With the write queue
+  non-empty, switching is still allowed: queues are per server + user and are
+  picked up again on return.
+- **`o` sign out** asks `y/n`. The prompt names the shared-server contexts and,
+  when changes are queued, says "2 unsent changes will be lost". `y` does
+  exactly what `logout --force` does, then shows Connect for the same context
+  with its server prefilled. Ad-hoc `--server` sessions can sign out too.
+- **Header**: when the file has more than one context, the header shows the
+  context name next to the app name.
+
+### 11.5 Later steps (shape only)
+
+- **Step 2, local backend.** A `Backend` interface behind `ui` and
+  `mcpserver`, with the PocketBase client and a local JSON store
+  (`os.UserDataDir()`-equivalent `.../vandag/local/<name>.json`, flock +
+  atomic rename, the same record shape and 15-character ids as the server).
+  Recurrence runs in Go, ported from `recurrence.pb.js` and tested against
+  the same cases. The local member is "you"; no realtime, no queue.
+- **Step 3, several households per account.** `stamp.pb.js` accepts a
+  client-sent `household` only if the caller has a member in it, and sets
+  `created_by` to that member; with none sent it keeps today's behaviour for
+  one membership and rejects for several. A `POST /api/vandag/households`
+  route creates a household plus the caller's owner member. Clients filter
+  lists and subscriptions by the context's `household`.
+- **Step 4, web.** An `/account` page with the same rows and sign out, a
+  household switcher, and a one-time "import local tasks" that copies a local
+  context into a household, keeping ids so a rerun is harmless.
+
+### 11.6 Build order
+
+1. `internal/contexts`, resolution (§11.2), the `context`/`login`/`logout`
+   subcommands, `--context` on the TUI and `mcp`, and the account screen.
+   No server changes.
+2. Local backend.
+3. Several households per account (server hooks; deployed by hand).
+4. Web account page, switcher and import.
+
+### 11.7 Step 1 as built
+
+Where the build had to settle something the sections above leave open:
+
+- **Exit codes.** Usage errors (exit 2): `--server` with `--context`, or
+  `$VANDAG_SERVER` with `$VANDAG_CONTEXT` and no flag (the message names the
+  sources; a flag otherwise beats the other one's variable, see §11.2), an
+  unusable explicit `--server`, a missing `NAME` or `--server` for `context
+  add`, a bad name given to `context add` or `login --context ... --server`.
+  Everything else is exit 1, including an unknown context name (the error lists
+  the known names), a local context, and a contexts file that cannot be loaded
+  (the error names the file). An ad-hoc `--server` session never reads the file
+  for its own sake (it only fills the account screen's list), so a bad file does
+  not stop it.
+- **A `current` whose server is unusable** (derived `default` included) only
+  prefills Connect, as a remembered server always did; the same context asked
+  for by `--context` is an error.
+- **`context add`** makes the first context of an empty file current and leaves
+  `current` alone otherwise. Updates to the file take a file lock
+  (`contexts.json.lock`), like the write queue. The first write after a derived `default` keeps it
+  in the file.
+- **`login`** with neither flag signs in to the resolved context (environment,
+  then `current`); `--server` alone adds `default` only when no context is on
+  that server and does not rewrite the file when one is. A `--context` that
+  names a local context with `--server` is refused before the sign-in.
+- **`logout`** also accepts `--server` (an ad-hoc session) and deletes the queue
+  file whether or not it held changes. The queue is checked and deleted in one
+  step under its lock, before anything else is touched: a queue with changes in
+  it, or one that cannot be read (corrupt, written by a newer version), is
+  refused and kept unless `--force`. Run `logout --force` with the TUI closed:
+  a running TUI keeps its queue in memory. When the token names no user it
+  signs out and says the per-user files could not be found.
+- **Account screen.** `,` also closes it. Status is `Offline` when the last
+  load or send found no server or the sign-in was refused, `Reconnecting` while
+  the live stream is lost, else `Live`. "Signed in as" falls back to the member's
+  name when the email is not known (an offline start from the cache). The header
+  shows `home · ALEX'S DAY`; on a tight line the context name goes first.
+- **Sign out and switch both end the program** and `runTUIWith` runs start-up
+  again (`--server`/`--context` of the first run are not kept; the choice, or
+  the same context after a sign-out, is). Before the sign-out deletes anything
+  the session is quiesced: the refresher is halted (halt waits for a refresh
+  that holds the lock between its check and its save, and none saves after), a
+  running drain finishes and the queue is closed so later changes fail rather
+  than recreate the file, and the cache stops writing. If the sign-out fails the
+  question closes and the error shows; if only the clean-up of this machine's
+  data fails, the problem is shown as a notice on the Connect screen that
+  follows.
+- **Connect on a named context.** After a successful sign-in to a different
+  server typed on the Connect screen, that context's server is updated in the
+  file (not for an ad-hoc `--server` session, and not for a derived `default`,
+  which follows the remembered server).

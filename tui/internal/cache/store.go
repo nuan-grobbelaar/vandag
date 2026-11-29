@@ -60,8 +60,18 @@ type Snapshot struct {
 type Store struct {
 	Path string
 	// Now is the clock for SavedAt and expiry; default time.Now.
-	Now func() time.Time
-	mu  sync.Mutex
+	Now    func() time.Time
+	mu     sync.Mutex
+	closed bool
+}
+
+// Close makes every later Save a no-op, after any Save in flight has finished:
+// a load that was still out when the person signed out must not write the
+// cache file again.
+func (s *Store) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 }
 
 // FileName is the cache file's name for a server and user.
@@ -99,6 +109,9 @@ type document struct {
 func (s *Store) Save(snap Snapshot) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
 	snap.SavedAt = s.now()
 	path := s.Path
 	if real, rerr := filepath.EvalSymlinks(s.Path); rerr == nil {

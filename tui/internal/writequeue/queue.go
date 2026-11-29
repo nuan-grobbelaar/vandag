@@ -171,6 +171,7 @@ type Queue struct {
 	loaded  bool
 	loadErr error // the last reload failure, until a reload works
 	told    bool  // loadErr has been handed out by TakeError
+	closed  bool  // see Close
 
 	replayMu sync.Mutex
 }
@@ -211,6 +212,73 @@ func PeekEntries(path string) []Entry {
 		return nil
 	}
 	return d.Entries
+}
+
+// Errors of Discard.
+var (
+	// ErrNotEmpty: the queue holds changes that were never sent.
+	ErrNotEmpty = errors.New("writequeue: the queue holds unsent changes")
+	// ErrUnreadable: the queue file exists but is not valid (corrupt, written
+	// by a newer version) or cannot be read, so what it holds is not known.
+	ErrUnreadable = errors.New("writequeue: the queue file cannot be read")
+	// ErrClosed: the queue was closed (see Close) and no longer changes.
+	ErrClosed = errors.New("writequeue: the queue is closed")
+)
+
+// Discard deletes the queue file at path (and its lock file). The check and
+// the delete happen under the file lock, so changes another process queues in
+// between are not lost. Without force it refuses, and keeps the file, when the
+// file holds changes (ErrNotEmpty) or cannot be read (ErrUnreadable); the
+// count of entries is returned either way. With force it deletes regardless.
+// A missing file is not an error. It is what `logout` does with the queue.
+func Discard(path string, force bool) (int, error) {
+	if path == "" {
+		return 0, nil
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		_ = os.Remove(path + ".lock") // an Open that never wrote leaves only this
+		return 0, nil
+	}
+	unlock, err := lockFile(path+".lock", true)
+	if err != nil {
+		return 0, err
+	}
+	n, bad := 0, error(nil)
+	data, rerr := os.ReadFile(path)
+	switch {
+	case errors.Is(rerr, fs.ErrNotExist):
+	case rerr != nil:
+		bad = fmt.Errorf("%w: %v", ErrUnreadable, rerr)
+	default:
+		var d document
+		if json.Unmarshal(data, &d) != nil || d.Version != version {
+			bad = ErrUnreadable
+		} else if n = len(d.Entries); n > 0 {
+			bad = ErrNotEmpty
+		}
+	}
+	if bad != nil && !force {
+		unlock()
+		return n, bad
+	}
+	rmerr := os.Remove(path)
+	unlock()
+	_ = os.Remove(path + ".lock")
+	if rmerr != nil && !errors.Is(rmerr, fs.ErrNotExist) {
+		return n, rmerr
+	}
+	return n, nil
+}
+
+// Close ends this process's use of the queue: it waits for a running Replay,
+// then every later change fails with ErrClosed, so nothing can write the file
+// again (a signed-out session must not bring back the queue Discard deleted).
+func (q *Queue) Close() {
+	q.replayMu.Lock() // a drain in flight finishes first
+	defer q.replayMu.Unlock()
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
 }
 
 // Peek is len(PeekEntries(path)).
@@ -399,6 +467,9 @@ func newID() string {
 func (q *Queue) mutate(f func([]Entry) []Entry) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.closed {
+		return ErrClosed
+	}
 	unlock, err := q.lock()
 	if err != nil {
 		return err

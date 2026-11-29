@@ -59,6 +59,7 @@ type Session struct {
 	TokenOK  func() bool
 	Renew    func(ctx context.Context) error
 	Notice   string // e.g. that the queue file was corrupt
+	Email    string // who signed in, for the Account screen
 	// Stop ends the session's background work (its stream). May be nil.
 	Stop func()
 }
@@ -119,6 +120,7 @@ func (c Config) WithSession(s Session) Config {
 	c.Realtime, c.Refresh, c.Notice, c.Stop = s.Realtime, s.Refresh, s.Notice, s.Stop
 	c.TokenOK, c.Renew = s.TokenOK, s.Renew
 	c.Account = s.Identity
+	c.Email = s.Email
 	return c
 }
 
@@ -399,6 +401,9 @@ func (m Model) adoptSession(s Session) (Model, tea.Cmd) {
 	// Edit or quick-add panel) and take the new token's closures.
 	m.cfg.Load, m.cfg.Write, m.cfg.Realtime, m.cfg.Refresh = s.Load, s.Write, s.Realtime, s.Refresh
 	m.cfg.TokenOK, m.cfg.Renew = s.TokenOK, s.Renew
+	if s.Email != "" {
+		m.email = s.Email
+	}
 	if m.rtCh != nil { // the old stream is still up (it shares the client, so the new token): keep it
 		if s.Stop != nil {
 			s.Stop()

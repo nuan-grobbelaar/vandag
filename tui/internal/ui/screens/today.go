@@ -64,6 +64,9 @@ type Props struct {
 	HelpCols []HelpColumn
 	// Pending is the set of task ids with a queued write (the SYNC badge).
 	Pending map[domain.TaskID]bool
+	// Context is the context name the header shows before the title ("" =
+	// none: the file has only one context, or this is an ad-hoc session).
+	Context string
 	// Offline shows the dim OFFLINE marker in the header: the last load or
 	// write found no server, so what is on screen is the cache and the queue.
 	Offline bool
@@ -794,6 +797,10 @@ func (t Today) header(w int) string {
 		}
 	}
 	left := th.Title.Render(title)
+	var withContext string
+	if c := domain.SanitizeText(t.p.Context); c != "" {
+		withContext = th.Muted.Render(c+" ·") + " " + left
+	}
 	dateText := strings.ToUpper(t.p.Now.In(t.loc).Format("Mon 2 Jan"))
 	if t.tzBad {
 		dateText += " tz?" // household timezone unusable: dates are UTC
@@ -824,8 +831,10 @@ func (t Today) header(w int) string {
 			}
 		}
 		right := strings.Join(parts, "   ")
-		if lipgloss.Width(left)+lipgloss.Width(right)+1 <= w {
-			return left + strings.Repeat(" ", w-lipgloss.Width(left)-lipgloss.Width(right)) + right
+		for _, l := range []string{withContext, left} { // the context name goes before anything else
+			if l != "" && lipgloss.Width(l)+lipgloss.Width(right)+1 <= w {
+				return l + strings.Repeat(" ", w-lipgloss.Width(l)-lipgloss.Width(right)) + right
+			}
 		}
 	}
 	if lipgloss.Width(left)+lipgloss.Width(date)+1 > w {

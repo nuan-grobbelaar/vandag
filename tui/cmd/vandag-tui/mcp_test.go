@@ -55,10 +55,25 @@ func TestMain(m *testing.M) {
 			},
 			queuePath: filepath.Join(dir, "queue.json"), cachePath: filepath.Join(dir, "cache.json"),
 			seenPath: filepath.Join(dir, "seen.json"), statePath: filepath.Join(dir, "state.json"),
+			contextsPath: filepath.Join(dir, "contexts.json"),
 		}
 		os.Exit(runMCPWith(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, d))
 	}
-	os.Exit(m.Run())
+	// Nothing in these tests may read or write the real user config: whatever
+	// a test does not point at its own temp dir (os.UserConfigDir, the
+	// contexts file) lands in a throwaway home.
+	home, err := os.MkdirTemp("", "vandag-tui-test-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	os.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	os.Setenv("VANDAG_CONTEXT", "")
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }
 
 // mcpAPI is a tiny PocketBase: refresh, members, household, tasks.
@@ -105,7 +120,8 @@ func newMCPAPI(t *testing.T) *mcpAPI {
 func mcpDeps(dir string, store authstore.Store) tuiDeps {
 	return tuiDeps{store: store, newClient: pbapi.New,
 		queuePath: filepath.Join(dir, "queue.json"), cachePath: filepath.Join(dir, "cache.json"),
-		seenPath: filepath.Join(dir, "seen.json"), statePath: filepath.Join(dir, "state.json")}
+		seenPath: filepath.Join(dir, "seen.json"), statePath: filepath.Join(dir, "state.json"),
+		contextsPath: filepath.Join(dir, "contexts.json")}
 }
 
 // startMCP runs runMCPWith on pipes and returns a connected client.

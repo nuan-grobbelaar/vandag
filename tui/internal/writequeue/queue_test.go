@@ -635,3 +635,165 @@ func TestPeekHasNoSideEffects(t *testing.T) {
 		t.Error("empty path")
 	}
 }
+
+func TestDiscardRemovesTheQueueFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vandag", "queue.json")
+	if n, err := Discard(path, false); n != 0 || err != nil { // nothing there
+		t.Fatal(n, err)
+	}
+	if _, err := Discard("", true); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := Discard(path, false); n != 0 || err != nil { // an empty queue goes quietly
+		t.Fatal(n, err)
+	}
+	q, _ = Open(path)
+	if _, err := q.Enqueue(upd("a")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := Discard(path, false); n != 1 || !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("without force: %d %v", n, err)
+	}
+	if Peek(path) != 1 {
+		t.Fatal("a refused Discard deleted the queue")
+	}
+	if n, err := Discard(path, true); n != 1 || err != nil {
+		t.Fatalf("force: %d %v", n, err)
+	}
+	for _, p := range []string{path, path + ".lock"} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s left behind: %v", p, err)
+		}
+	}
+}
+
+// A queue file that cannot be read is not "empty": Discard keeps it unless forced.
+func TestDiscardKeepsAnUnreadableQueueUnlessForced(t *testing.T) {
+	for name, body := range map[string]string{
+		"corrupt":       "{nope",
+		"newer version": `{"version":99,"entries":[{"action":"delete","record_id":"x"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "queue.json")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Discard(path, false); !errors.Is(err, ErrUnreadable) {
+				t.Fatalf("err = %v", err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != body {
+				t.Fatal("the unreadable file was changed")
+			}
+			if _, err := Discard(path, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("force did not delete it")
+			}
+		})
+	}
+	// and a file that cannot be read at all (a directory in its place)
+	dir := filepath.Join(t.TempDir(), "queue.json")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Discard(dir, false); !errors.Is(err, ErrUnreadable) {
+		t.Fatalf("directory: %v", err)
+	}
+}
+
+// The check and the delete are one step under the file lock: entries another
+// process writes while Discard waits for the lock are seen, not deleted.
+func TestDiscardChecksUnderTheLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.json")
+	if q, err := Open(path); err != nil { // an empty queue file
+		t.Fatal(err)
+	} else if _, err := q.Enqueue(upd("a")); err != nil {
+		t.Fatal(err)
+	} else if err := q.Remove(q.List()[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockFile(path+".lock", true) // another process, mid-write
+	if err != nil {
+		t.Fatal(err)
+	}
+	type res struct {
+		n   int
+		err error
+	}
+	done := make(chan res, 1)
+	go func() { n, err := Discard(path, false); done <- res{n, err} }()
+	select {
+	case r := <-done:
+		t.Fatalf("Discard did not wait for the lock: %+v", r)
+	case <-time.After(150 * time.Millisecond):
+	}
+	body := `{"version":1,"entries":[{"id":"e1","action":"delete","record_id":"x"}]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if r := <-done; r.n != 1 || !errors.Is(r.err, ErrNotEmpty) {
+		t.Fatalf("%+v", r)
+	}
+	if Peek(path) != 1 {
+		t.Fatal("the entry queued while Discard waited was deleted")
+	}
+}
+
+// After Close nothing can write the file again, so a Discard that follows it
+// stays done: the in-memory entries cannot come back through a later change.
+func TestClosedQueueNeverRecreatesTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "queue.json")
+	q, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := q.Enqueue(upd("a"))
+	q.Close()
+	if _, err := Discard(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Remove(e.ID); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Remove after Close: %v", err)
+	}
+	if _, err := q.Enqueue(upd("b")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Enqueue after Close: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the queue file came back: %v", err)
+	}
+}
+
+func TestCloseWaitsForARunningReplay(t *testing.T) {
+	q, err := Open(filepath.Join(t.TempDir(), "queue.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = q.Enqueue(upd("a"))
+	inFlight, release := make(chan struct{}), make(chan struct{})
+	replayed := make(chan struct{})
+	go func() {
+		defer close(replayed)
+		_, _ = q.Replay(context.Background(), func(context.Context, Entry) Outcome {
+			close(inFlight)
+			<-release
+			return Outcome{Verdict: Done}
+		})
+	}()
+	<-inFlight
+	closed := make(chan struct{})
+	go func() { q.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a replay was in flight")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	<-closed
+	<-replayed
+}

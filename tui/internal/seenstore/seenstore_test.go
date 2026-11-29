@@ -165,3 +165,41 @@ func TestSymlinkedFileKeepsItsLink(t *testing.T) {
 		t.Errorf("the target's directory mode changed to %v", fi.Mode().Perm())
 	}
 }
+
+func TestForgetRemovesOnlyThisScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vandag", "seen.json")
+	a, b := New(path, "https://a.example", "u1"), New(path, "https://b.example", "u1")
+	if err := New(path, "https://zzz.example", "u9").Forget(); err != nil { // no file yet
+		t.Fatal(err)
+	}
+	_ = a.SetLastSeen(111)
+	_ = b.SetLastSeen(222)
+	if err := a.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	if ms, _ := a.LastSeen(); ms != 0 {
+		t.Errorf("a not forgotten: %d", ms)
+	}
+	if ms, _ := b.LastSeen(); ms != 222 {
+		t.Errorf("b lost: %d", ms)
+	}
+	if err := b.Forget(); err != nil { // the last entry: the file goes
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("file left after the last entry: %v", err)
+	}
+	// a corrupt file holds nothing of ours and is left alone
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "{nope" {
+		t.Errorf("corrupt file touched: %q", got)
+	}
+}

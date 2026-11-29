@@ -154,7 +154,7 @@ func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.rtCh = msg.ch
 	case realtimeConnectedMsg:
-		m.rtAuth = false
+		m.rtAuth, m.rtDown = false, false
 		// Events may have been missed (while down, or between the first GET
 		// and the subscribe): take the server's state, always. Ordering by
 		// `updated` makes the overlap with a load or live event harmless.
@@ -162,6 +162,7 @@ func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 			extra = m.loadCmd()
 		}
 	case realtimeDisconnectedMsg:
+		m.rtDown = true
 		if m.loaded && m.cfg.Load != nil {
 			extra = m.loadCmd() // a probe: if it fails the marker comes on
 		}
@@ -179,7 +180,7 @@ func (m Model) onRealtime(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case realtimeEventMsg:
 		if m.loaded { // before the first load there is nothing to reconcile with; the load brings it all
 			m = m.applyRealtime(msg)
-			m.offline = false
+			m.offline, m.rtDown = false, false
 			m.evGen = m.loadGen.Load() // loads asked for before now cannot tell us the server is down
 		}
 	}

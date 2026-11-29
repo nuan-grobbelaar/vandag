@@ -113,6 +113,39 @@ func (s *Scope) SetLastSeen(ms int64) error {
 	return s.write(d)
 }
 
+// Forget removes this server and user's entry, keeping everyone else's (the
+// file goes when it was the last one). It is part of signing out. A missing or
+// unreadable file holds nothing of ours, so it is left alone.
+func (s *Scope) Forget() error {
+	mu.Lock()
+	defer mu.Unlock()
+	data, err := os.ReadFile(s.Path)
+	if err != nil {
+		return nil
+	}
+	var d doc
+	if json.Unmarshal(data, &d) != nil {
+		return nil
+	}
+	kept := d.Entries[:0:0]
+	for _, e := range d.Entries {
+		if e.Server != s.Server || e.User != s.User {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == len(d.Entries) {
+		return nil
+	}
+	if len(kept) == 0 {
+		if err := os.Remove(s.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("seenstore: remove %s: %w", s.Path, err)
+		}
+		return nil
+	}
+	d.Entries, d.Version = kept, version
+	return s.write(d)
+}
+
 func (s *Scope) write(d doc) (err error) {
 	// A symlinked seen.json is written through: the temp file lives next to
 	// the real file and replaces it, so the link survives.

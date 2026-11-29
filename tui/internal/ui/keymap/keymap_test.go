@@ -78,7 +78,7 @@ func TestHelpColumnsAndWording(t *testing.T) {
 	want := [][]string{
 		{"j/k ↑/↓ move cursor", "g/G top / bottom", "1-3 switch person", "A all tasks / today", "u updates", "enter open task", "esc back"},
 		{"space done / undo", "a quick add", "c claim (inbox)", "e edit", "d delete (y to confirm)"},
-		{"w watching drawer", "t tomorrow drawer", "/ filter", "? close help", "q quit"},
+		{"w watching drawer", "t tomorrow drawer", "/ filter", ", account", "? close help", "q quit"},
 	}
 	for i, col := range cols {
 		var got []string
@@ -180,5 +180,42 @@ func TestFooterWording(t *testing.T) {
 	}
 	if got := footer(m.For(CtxAll)); strings.Contains(got, "esc") {
 		t.Errorf("esc shown with no filter: %s", got)
+	}
+}
+
+func TestAccountKeyAndItsContexts(t *testing.T) {
+	m := Default(3)
+	for _, ctx := range []Context{CtxToday, CtxWatching, CtxTomorrow, CtxInbox, CtxAll} {
+		if !m.For(ctx).Account.Enabled() {
+			t.Errorf("`,` is not bound in context %d", ctx)
+		}
+	}
+	for _, ctx := range []Context{CtxQuickAdd, CtxEdit, CtxFilter, CtxTask, CtxHelp, CtxConnect, CtxUpdates} {
+		if m.For(ctx).Account.Enabled() {
+			t.Errorf("`,` is bound in context %d, which owns its keys", ctx)
+		}
+	}
+	if got := footer(m.For(CtxAccount)); got != "s switch context | o sign out | esc back" {
+		t.Errorf("account footer: %q", got)
+	}
+	if got := footer(m.For(CtxAccount).WithAccount(false, false)); got != "esc back" {
+		t.Errorf("account footer without actions: %q", got)
+	}
+	if got := footer(m.For(CtxAccountPick)); got != "j/k move | enter choose | esc cancel" {
+		t.Errorf("picker footer: %q", got)
+	}
+	if got := footer(m.For(CtxAccountConfirm)); got != "y sign out | n cancel" {
+		t.Errorf("confirm footer: %q", got)
+	}
+	// the footer lists it where it fits, and drops it first where it does not
+	wide := footer(m.For(CtxToday))
+	if !strings.Contains(wide, ", account") {
+		t.Errorf("list footer: %q", wide)
+	}
+	short := m.For(CtxToday).Short(func(bs []key.Binding) bool { return len(bs) <= len(m.For(CtxToday).ShortHelp())-1 })
+	for _, b := range short {
+		if b.Help().Key == "," {
+			t.Error("`,` survived the first cut")
+		}
 	}
 }

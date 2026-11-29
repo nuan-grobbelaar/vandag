@@ -283,7 +283,7 @@ func TestRunArgs(t *testing.T) {
 		{"version", []string{"version"}, 0, "vandag-tui ", ""},
 		{"--version", []string{"--version"}, 0, "vandag-tui ", ""},
 		{"unknown subcommand", []string{"nope"}, 2, "", "unknown command"},
-		{"login without server", []string{"login"}, 2, "", "--server is required"},
+		{"login without server or context", []string{"login"}, 2, "", "--server or --context is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
