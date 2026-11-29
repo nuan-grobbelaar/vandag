@@ -71,9 +71,11 @@ stored sign-in it opens on a sign-in screen (approve a code in your browser).
 Inside, press , for the account screen: switch context or sign out.
 
 commands:
-  context [use NAME | add NAME --server URL | add NAME --local | rm NAME]
+  context [use NAME | add NAME --server URL [--household ID] | add NAME --local | rm NAME]
                        list and change contexts (rm never signs out); a local
                        context keeps tasks in a file, with no server at all
+  household list | create NAME --member-name N
+                       the households your account is in; make another one
   login [--context NAME] [--server URL]
                        sign in with a code approved in your browser; with
                        both flags, create or update that context
@@ -118,6 +120,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return tuiDeps{store: store}.logoutCmd(args[1:], stdout, stderr)
 	case "context":
 		return tuiDeps{}.contextCmd(args[1:], stdout, stderr)
+	case "household":
+		store, err := authstore.New()
+		if err != nil {
+			fmt.Fprintln(stderr, "household:", domain.SanitizeText(err.Error()))
+			return 1
+		}
+		return tuiDeps{store: store, newClient: pbapi.New}.householdCmd(args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(args[1:], os.Stdin, stdout, stderr)
 	case "skills":
@@ -294,18 +303,19 @@ func (d tuiDeps) stateFile() string {
 	return p
 }
 
-// offlineFiles opens the write queue and the read cache of (base, user). A
-// queue file that was corrupt is set aside and said so in cfg.Notice; one that
-// cannot be used at all leaves the queue in memory for this run.
-func (d tuiDeps) offlineFiles(cfg *ui.Config, base, user string) {
-	if qpath := d.queueFile(base, user); qpath != "" {
+// offlineFiles opens the write queue and the read cache of (scope, user), the
+// scope being scopeKey(server, household) (§11.9.5). A queue file that was
+// corrupt is set aside and said so in cfg.Notice; one that cannot be used at
+// all leaves the queue in memory for this run.
+func (d tuiDeps) offlineFiles(cfg *ui.Config, scope, user string) {
+	if qpath := d.queueFile(scope, user); qpath != "" {
 		q, err := writequeue.Open(qpath)
 		cfg.Queue = q
 		if err != nil {
 			cfg.Notice = "offline queue: " + err.Error()
 		}
 	}
-	if cpath := d.cacheFile(base, user); cpath != "" {
+	if cpath := d.cacheFile(scope, user); cpath != "" {
 		cfg.Cache = cache.New(cpath)
 	}
 }
@@ -335,30 +345,36 @@ func jwtUserID(token string) string {
 // sign-in and a usable cache from an earlier run the app opens on that data
 // (marked OFFLINE) and keeps trying. ok is false when there is nothing to
 // show; the caller then opens the Connect screen with an offline notice.
-func (d tuiDeps) offlineStart(base string, client *pbapi.Client) (ui.Config, bool) {
+func (d tuiDeps) offlineStart(base, household string, client *pbapi.Client) (ui.Config, domain.HouseholdID, bool) {
 	creds, err := d.store.Load(base)
 	if err != nil {
-		return ui.Config{}, false
+		return ui.Config{}, "", false
 	}
 	user := jwtUserID(creds.Token)
 	if user == "" {
-		return ui.Config{}, false
+		return ui.Config{}, "", false
 	}
+	adopted := d.adoptLegacy(base, user, household)
 	var cfg ui.Config
-	d.offlineFiles(&cfg, base, user)
+	d.offlineFiles(&cfg, scopeKey(base, household), user)
+	if cfg.Notice == "" {
+		cfg.Notice = adopted
+	}
 	c, ok := cfg.Cache.(*cache.Store)
 	if !ok {
-		return ui.Config{}, false
+		return ui.Config{}, "", false
 	}
 	snap, err := c.Load()
-	if err != nil || snap.Me == "" || snap.Household.ID == "" {
-		return ui.Config{}, false
+	if err != nil || snap.Me == "" || snap.Household.ID == "" || (household != "" && snap.Household.ID != household) {
+		return ui.Config{}, "", false
 	}
 	client.SetToken(creds.Token) // not refreshed: the server could not be asked
 	cfg.Me = snap.Me
-	cfg.Load = ui.APILoader(client, snap.Household.ID)
-	cfg.Write = ui.APIWriter{C: client}
-	return cfg, true
+	scoped := pbapi.NewScoped(client, snap.Household.ID)
+	cfg.Load = ui.APILoader(scoped, snap.Household.ID)
+	cfg.Write = ui.APIWriter{C: scoped}
+	cfg.Account.Household = household
+	return cfg, snap.Household.ID, true
 }
 
 // seenFile is where lastSeen is kept; "" when there is nowhere to put it
@@ -455,7 +471,7 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 			return 1, nil
 		}
 	} else {
-		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name}
+		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name, household: t.Household, server: t.Base}
 		var ok bool
 		if cfg, ok = d.startConfig(ctx, cn, t.Prefill, t.Base); !ok {
 			return 1, nil
@@ -561,27 +577,42 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 		return connectFirst(""), true
 	}
 	client := cn.sessionClient(base)
-	me, email, err := connect(ctx, base, d.store, client)
+	me, email, err := connect(ctx, base, d.store, client, cn.household)
 	var cfg ui.Config
 	var user string
+	var hh domain.HouseholdID
+	var choice *ui.ChoiceError
 	switch {
 	case err == nil:
-		cfg = ui.Config{Me: me.ID, Email: email, Load: ui.APILoader(client, me.Household), Write: ui.APIWriter{C: client}}
-		d.offlineFiles(&cfg, base, me.User)
+		hh = me.Household
+		scoped := pbapi.NewScoped(client, me.Household)
+		cfg = ui.Config{Me: me.ID, Email: email, Load: ui.APILoader(scoped, me.Household), Write: ui.APIWriter{C: scoped}}
+		adopted := d.adoptLegacy(base, me.User, cn.household)
+		d.offlineFiles(&cfg, scopeKey(base, cn.household), me.User)
+		if cfg.Notice == "" {
+			cfg.Notice = adopted
+		}
 		user = me.User
+	case errors.As(err, &choice):
+		// Signed in, in several households and none chosen: the Connect screen
+		// opens on the household picker (§11.9.6).
+		cfg := connectFirst("")
+		cn.attachPick(choice, base)
+		cfg.Connect.Choice = choice
+		return cfg, true
 	case errors.Is(err, errNoToken):
 		return connectFirst(""), true
 	case errors.Is(err, errSignedOut):
 		return connectFirst("signed out — your sign-in expired; sign in again"), true
 	case pbapi.IsNetworkFailure(err):
-		off, ok := d.offlineStart(base, client)
+		off, ohh, ok := d.offlineStart(base, cn.household, client)
 		if !ok {
 			cfg := connectFirst("offline — cannot reach " + base + "; check the connection, then continue to try again")
 			// A stored sign-in exists: enter retries it, a device code only follows if it is gone.
 			cfg.Connect.Restore, cfg.Connect.RestoreBase = cn.restore, base
 			return cfg, true
 		}
-		cfg = off
+		cfg, hh = off, ohh
 		if creds, lerr := d.store.Load(base); lerr == nil {
 			user = jwtUserID(creds.Token)
 		}
@@ -591,11 +622,11 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 	// Live updates: the stream starts after the first load (see ui.Config) and
 	// stops with the program (ctx is cancelled when it returns) or when
 	// another account takes over (Stop).
-	lv := d.live(ctx, base, client)
+	lv := d.live(ctx, base, client, hh)
 	cfg.Realtime, cfg.Refresh, cfg.TokenOK, cfg.Renew, cfg.Stop = lv.realtime, lv.refresh, lv.valid, lv.renew, lv.stop
-	cfg.Account = ui.Identity{Server: base, User: user}
+	cfg.Account = ui.Identity{Server: base, User: user, Household: cn.household}
 	if path := d.seenFile(); path != "" && user != "" {
-		cfg.Seen = seenstore.New(path, base, user) // per server and user, apart from the sign-in file
+		cfg.Seen = seenstore.New(path, scopeKey(base, cn.household), user) // per server, household and user, apart from the sign-in file
 	}
 	cfg.Connect = cn.connector(prefill, "")
 	return cfg, true
@@ -608,70 +639,47 @@ var (
 )
 
 // connect restores the saved sign-in for base, refreshes the token and
-// resolves the member linked to the login, and the email it is for (shown on
+// resolves the member linked to the login in household (or the only one it has
+// when household is empty; several is a *ui.ChoiceError), and the email it is for (shown on
 // the Account screen; "" when the server did not say). errNoToken: nothing stored.
 // errSignedOut: the server rejected the token (it is deleted, §5.1). A network
 // failure is returned as is (pbapi.IsNetworkFailure). Anything else is a
 // message for the Connect screen.
-func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client) (domain.Member, string, error) {
+func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client, household string) (domain.Member, string, error) {
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	record, err := refreshSignIn(rctx, base, store, client)
+	if err != nil {
+		return domain.Member{}, "", err
+	}
+	return identify(rctx, client, record, household)
+}
+
+// refreshSignIn restores the saved sign-in for base onto client, refreshes the
+// token and saves the new one. It returns the user's auth record. Its errors
+// are connect's (errNoToken, errSignedOut, a network failure as is).
+func refreshSignIn(ctx context.Context, base string, store authstore.Store, client *pbapi.Client) (json.RawMessage, error) {
 	creds, err := store.Load(base)
 	if err != nil {
 		if errors.Is(err, authstore.ErrNotFound) {
-			return domain.Member{}, "", errNoToken
+			return nil, errNoToken
 		}
-		return domain.Member{}, "", fmt.Errorf("could not read the saved sign-in: %w", err)
+		return nil, fmt.Errorf("could not read the saved sign-in: %w", err)
 	}
 	client.SetToken(creds.Token)
 
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	res, err := client.Refresh(rctx)
+	res, err := client.Refresh(ctx)
 	if err != nil {
 		if errors.Is(err, pbapi.ErrUnauthorized) {
 			// §5.1: a rejected token is dead; drop it so it is not tried again.
 			_ = store.Delete(base)
-			return domain.Member{}, "", errSignedOut
+			return nil, errSignedOut
 		}
-		return domain.Member{}, "", fmt.Errorf("could not reach %s: %w", base, err)
+		return nil, fmt.Errorf("could not reach %s: %w", base, err)
 	}
 	client.SetToken(res.Token)
 	_ = store.Save(authstore.Creds{Server: base, Token: res.Token}) // best effort: keeps the session alive
-	return identify(rctx, client, res.Record)
-}
-
-// identify resolves the household member behind the signed-in user of record,
-// and that user's email.
-func identify(ctx context.Context, client *pbapi.Client, record json.RawMessage) (domain.Member, string, error) {
-	var user domain.AuthUser
-	_ = json.Unmarshal(record, &user)
-	if user.ID == "" {
-		user.ID = jwtUserID(client.CurrentToken())
-	}
-	if user.ID == "" {
-		return domain.Member{}, "", &ui.UserError{Msg: "the server's sign-in response had no user id"}
-	}
-	members, err := client.ListMembers(ctx)
-	if err != nil {
-		return domain.Member{}, "", &ui.UserError{Msg: "could not load household members", Err: err}
-	}
-	me, ok := resolveMe(members, user.ID)
-	if !ok {
-		return domain.Member{}, "", &ui.NoMemberError{Email: user.Email}
-	}
-	return me, domain.SanitizeText(user.Email), nil
-}
-
-// resolveMe finds the member whose linked user is the signed-in user.
-func resolveMe(members []domain.Member, userID domain.UserID) (domain.Member, bool) {
-	if userID == "" {
-		return domain.Member{}, false // members without a login have User == ""
-	}
-	for _, m := range members {
-		if m.User == userID {
-			return m, true
-		}
-	}
-	return domain.Member{}, false
+	return res.Record, nil
 }
 
 // refreshWithin is how close to its expiry a token is renewed.

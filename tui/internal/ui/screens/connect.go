@@ -33,7 +33,11 @@ const (
 	StageWaiting                       // the code is shown; polling for approval
 	StageFinishing                     // approved: fetching who this is
 	StageFailed                        // an error, with a retry
+	StagePick                          // signed in; choosing which household to open (§11.9)
 )
+
+// PickRow is one household on the picker.
+type PickRow struct{ Name, ID string }
 
 // ConnectIntent is what a key press asks the root to do.
 type ConnectIntent struct {
@@ -41,6 +45,8 @@ type ConnectIntent struct {
 	Server string // ...with the text of the field
 	Cancel bool   // esc while a sign-in runs, or on a failure: back to the URL field
 	Retry  bool   // enter on a failure: a new code
+	Picked bool   // enter on the picker: row Pick was chosen
+	Pick   int
 }
 
 // Connect is the screen's state. Use NewConnect.
@@ -54,6 +60,9 @@ type Connect struct {
 	notice string // e.g. "signed out — sign in again"
 	urlErr string // inline error under the field
 	fail   string // the message of StageFailed
+
+	picks []PickRow // StagePick's rows
+	sel   int
 
 	userCode, uri, complete string
 	opened                  bool
@@ -118,6 +127,18 @@ func (c Connect) Update(msg tea.Msg) (Connect, tea.Cmd, ConnectIntent) {
 			c.input, cmd = c.input.Update(msg)
 			c.urlErr = "" // typing clears the last complaint
 			return c, cmd, ConnectIntent{}
+		case StagePick:
+			switch msg.String() {
+			case "up", "k":
+				c.sel = max(c.sel-1, 0)
+			case "down", "j":
+				c.sel = min(c.sel+1, len(c.picks)-1)
+			case "enter":
+				return c, nil, ConnectIntent{Picked: true, Pick: c.sel}
+			case "esc":
+				return c, nil, ConnectIntent{Cancel: true}
+			}
+			return c, nil, ConnectIntent{}
 		case StageFailed:
 			switch msg.String() {
 			case "enter":
@@ -152,6 +173,18 @@ func (c Connect) ShowCode(userCode, uri, complete string, opened bool, expires t
 
 // Finishing says the browser approved and the app is loading who signed in.
 func (c Connect) Finishing() Connect { c.stage = StageFinishing; return c }
+
+// ShowPick shows the household picker with rows.
+func (c Connect) ShowPick(rows []PickRow) Connect {
+	c.stage, c.picks, c.sel = StagePick, append([]PickRow(nil), rows...), 0
+	return c
+}
+
+// BeginFinishing shows "opening…" while the chosen household's session is built.
+func (c Connect) BeginFinishing() (Connect, tea.Cmd) {
+	c.stage = StageFinishing
+	return c, c.spin.Tick
+}
 
 // Fail shows msg with the retry hint.
 func (c Connect) Fail(msg string) Connect { c.stage, c.fail = StageFailed, msg; return c }
@@ -348,6 +381,18 @@ func (c Connect) View() string {
 	case StageFinishing:
 		label = "SIGN IN"
 		body = pad(wrapped(c.spin.View()+"approved — signing you in…", tw, lipgloss.NewStyle(), 0))
+	case StagePick:
+		label, focused = "CHOOSE A HOUSEHOLD", true
+		for i, p := range c.picks {
+			line := "  " + th.Muted.Render("  ") + domain.SanitizeText(p.Name)
+			if i == c.sel {
+				line = "  " + th.Accented.Render("▸ ") + th.Title.Render(domain.SanitizeText(p.Name))
+			}
+			body = append(body, cline{text: ansi.Truncate(line, tw, "…"), pri: 0})
+		}
+		body = append(body, blank)
+		body = append(body, pad(wrapped("enter  choose    esc  change server", tw, th.Muted, 3))...)
+		intro = wrapped("This account is in several households. The choice is kept for this context.", w-2, th.Muted, 6)
 	case StageFailed:
 		label = "SIGN-IN FAILED"
 		body = append(body, pad(wrapped(c.fail, tw, th.LateBadge, 0))...)

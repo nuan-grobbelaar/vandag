@@ -470,11 +470,11 @@ func TestBuildSessionOpensStoresOnlyForANewAccount(t *testing.T) {
 	cl := pbapi.New("https://x.example.com")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	fresh := d.buildSession(ctx, "https://x.example.com", cl, me, ui.Identity{})
+	fresh := d.buildSession(ctx, "https://x.example.com", "", cl, me, ui.Identity{})
 	if fresh.Queue == nil || fresh.Cache == nil || fresh.Seen == nil {
 		t.Fatalf("a new account gets its stores: %+v", fresh)
 	}
-	same := d.buildSession(ctx, "https://x.example.com", cl, me, ui.Identity{Server: "https://x.example.com", User: "u1"})
+	same := d.buildSession(ctx, "https://x.example.com", "", cl, me, ui.Identity{Server: "https://x.example.com", User: "u1"})
 	if same.Queue != nil || same.Cache != nil || same.Seen != nil {
 		t.Fatal("the running account keeps its own stores")
 	}

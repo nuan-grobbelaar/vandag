@@ -1048,3 +1048,223 @@ error; `ui` keeps its in-memory queue empty), no SSE.
   the context name).
 - An MCP refusal from the file is worded "the local file refused it: ...", not
   "the server refused it (HTTP 400)".
+
+## 11.9 Step 3: several households
+
+One PocketBase user can be a member of several households (a shared "home" and
+a solo "work", say). A server context in `contexts.json` names the one it works
+on in its `household` field. The TUI and `vandag-tui mcp` read and write that
+household only. The web app is unchanged for a user with exactly one membership
+(several is step 4). Out of scope: web changes, importing a local context into a
+household, inviting other users into a household.
+
+### 11.9.1 Server: `pb_hooks/stamp.pb.js`
+
+`onRecordCreateRequest("vandag_tasks")`, users auth only (superuser and
+anonymous creates are untouched, as before; goja rules as in the file's
+comment, nothing shared at top level). The caller's memberships are
+`vandag_members` rows with `user = caller`.
+
+- **`household` sent**: accepted only when the caller has a member in it,
+  else `403` "You are not a member of that household." `created_by` is that
+  member's id (a client-sent `created_by` is always overwritten).
+- **Nothing sent**: one membership is today's behaviour; none is `400` "No
+  member profile linked to this account."; several is `400` "This account
+  belongs to several households: choose one by sending `household`."
+- **Assignees and member ids in JSON.** Every `assignee` id must be a member of
+  the task's household, else `400` ("Assignee is not a member of this
+  household."). `rotation` must be null, empty or an array of member-id strings
+  (what the web and the TUI write), each in the household; `completed_by` must be
+  null, empty or an array of `{member, done_at}` objects, each `member` in the
+  household. Any other shape (a string, an object, numbers, ids without the
+  object) is refused with `400` too, so these fields cannot carry another
+  household's ids. None of this was enforced before. It is checked after the
+  stamp, on create.
+
+### 11.9.2 Server: other rules and hooks, checked
+
+- **Task update** (`onRecordUpdateRequest`, users auth only, new in
+  `stamp.pb.js`): the rule only looks at the stored `household`, so a PATCH
+  could move a task to any household. The hook refuses a changed `household`
+  (`400` "A task cannot be moved to another household."), and applies the
+  assignee/rotation/`completed_by`/`created_by` membership and shape rules above
+  to ids that are new compared with the stored record (an unchanged value is not
+  looked at) (so an old record that already holds a bad id
+  can still be edited).
+- **Member update** (new in `stamp.pb.js`, `vandag_members`): the rule lets any
+  member of a household update any member of it, including `household` and
+  `user`. With several households that would let a member re-point a profile at
+  a household they do not belong to. The hook refuses a changed `household` or
+  `user` (`400`). Name, colour, initial, role and sort stay editable.
+- **Task create rule** stays the bare auth check; the hook is the tenancy
+  check. **Delete rule** is membership of the stored household: correct.
+- **List/view rules** (`me.user ?= auth && me.household ?= household`): both
+  conditions use one alias, so they are matched on the same `vandag_members` row.
+  A user sees records of exactly the households they have a member in, and
+  never others (tested with two users, three households). Members of a shared
+  household are visible to each other, which is the point.
+- **`recurrence.pb.js`** copies `household` and `created_by` from the completed
+  task and saves with `$app.save`, so the request hooks do not run: the spawn
+  lands in the same household. One change: the "later occurrence in this series"
+  lookup is now also filtered by `household`, so a `series_id` shared with
+  another household cannot suppress a spawn.
+- **`device_auth.pb.js`** deals with the user only: unaffected.
+- **Households and members** have no create rule for users (null): the new route
+  is the only way they create them. Household update/delete stay null.
+
+### 11.9.3 Server: `POST /api/vandag/households`
+
+Authenticated `users` only (`$apis.requireAuth("users")`), JSON body:
+
+| field | rule |
+|---|---|
+| `name` | string, trimmed, 1..64 characters, no control characters |
+| `timezone` | required string, at most 64 characters, matching `^(UTC|[A-Z][A-Za-z_]*(/[A-Za-z0-9_+-]+){1,2})$` |
+| `member_name` | string, trimmed, 1..64, no control characters |
+| `color` | optional `#rrggbb` |
+
+goja has no `Intl` and the hook runtime exposes no zone database, so the zone
+is checked by shape only (the pattern admits every IANA name, `UTC` and
+`Etc/GMT+5`, and refuses `Local`, paths with dots and anything odd); an
+unknown but well-formed name is stored and clients already fall back to the
+device zone for one they cannot load. The Go client checks with
+`time.LoadLocation` before it sends.
+
+One transaction (`$app.runInTransaction`): count the caller's members and refuse
+the 11th household (`400` `too_many_households`, cap 10), create the household
+(auto id, `name`, `timezone`), create the caller's member (`household`, `user`
+= caller, `name` = `member_name`, `initial` = first character of the name
+upper-cased, `role` `adult`, `sort` 1, `color` if given). A failure at any step
+rolls both back. Success is `200 {"household": {...}, "member": {...}}` with
+the records as the API shows them. Validation errors are `400`
+`{"error": "<code>", "message": "..."}` with codes `invalid_name`,
+`invalid_timezone`, `invalid_member_name`, `invalid_color`,
+`too_many_households`; no auth is the router's `401`.
+
+The count is read inside the transaction. PocketBase runs a transaction on its
+single write connection, so concurrent creates by one user are serialised and
+the cap holds (a test fires 16 at once and gets exactly 10).
+
+### 11.9.4 Schema
+
+No change. The route and the hooks use `vandag_households`, `vandag_members`
+and `vandag_tasks` as they are.
+
+### 11.9.5 The contexts file and the scope key
+
+- `household` on a server context is a 15-character `[a-z0-9]` id, checked when
+  the file is loaded (a bad one is a load error naming the file; on a local
+  context it is one too). `File.Set` keeps it while the server stays the same and
+  clears it when the server changes (it belongs to the old server);
+  `File.SetHousehold(name, id)` sets it and keeps every other field.
+- **Scope key.** A context with a household keys its files by
+  `scope = server + "\x01" + household`; one without (`household` unset) keeps the
+  plain server, so every file written before this step is still read by such a
+  context and nobody loses a queue. The cache, the write queue and the seen
+  store hash `scope` where they hashed the server. A context that gains a
+  household (picker, `context add --household`) starts on its keyed files,
+  adopting the legacy ones once: when the keyed cache file does not exist and the
+  legacy cache's household is this one, the cache is copied, the seen entry is
+  copied and the queue file is moved (so queued changes are replayed against the
+  household they were made in). The household that adopts is the one the old
+  cache is *of*, not necessarily the one picked: picking B while the old files
+  are A's moves them to A's scope and shows a notice ("N changes queued from
+  before are waiting for household A: open its context to send them"). With no
+  old cache nobody can say whose a queue is: it is kept where it is, with a
+  notice giving the count and what to do (open a context with no household, or
+  `logout --force`). A queue is never dropped or left unannounced.
+
+### 11.9.6 TUI and MCP
+
+**Resolving "me".** After the sign-in the client lists the members the server
+shows it (every household it is in) and takes those with `user = me`:
+
+- the context has a `household`: the member in it; none is an error "you are not
+  a member of household ID" naming the households the account is in;
+- no `household`, one membership: that household, nothing is written to the file;
+- no `household`, several: a `ChoiceError` carrying `{id, name}` for each
+  (the name is read from `vandag_households`, sanitised).
+- none at all is the existing "not linked to a household member" error.
+
+**Scoping (`pbapi.Scoped`).** Every data call of a session goes through a
+`backend.Tasks` that wraps the client and the resolved household: members and
+tasks are listed with the filter `household = "ID"` AND each returned record is
+checked client-side (a record of another household is dropped); `GetTask` /
+`UpdateTask` refuse a record of another household; `CreateTask` adds
+`household` to the body (so a queued create replays into the right household);
+`UpdateTask` removes `household` from a patch. Realtime events whose record has
+another household are dropped before the UI sees them (`pbapi.OnlyHousehold`).
+
+**Picker.** With several memberships and no `household`, the Connect screen shows
+a stage "CHOOSE A HOUSEHOLD" after sign-in, or straight away at start-up when a
+stored sign-in works (arrow keys / `j` `k`, `enter`, `esc` goes back to the server
+field). The choice is saved to the context (`File.SetHousehold`; an ad-hoc
+`--server` session has no context, so the choice lasts for the run) and the
+session starts on it.
+
+**MCP and the CLI** never prompt. With several memberships and no `household`
+they fail with one line: `this account is in several households: NAME (ID), NAME
+(ID); choose one: vandag-tui context add NAME --server URL --household ID (or
+open vandag-tui and pick one)`. The MCP tools return that error on each call.
+
+**Commands.**
+
+```
+vandag-tui context add NAME --server URL [--household ID]
+vandag-tui household list   [--context NAME | --server URL]
+vandag-tui household create NAME --member-name N [--timezone TZ] [--context NAME | --server URL] [--add-context CTX]
+```
+
+- `household list` prints the households the account has a member in, `*`
+  marking the resolved context's, and the account's member name there.
+- `household create` calls the new route (timezone default: this machine's, as
+  for local contexts), prints the new id and the exact `context add` command for
+  it. It adds a context only with `--add-context CTX`, which writes a server
+  context on the same server with that household (an existing name is an error
+  reported after the household was made, with the command to run).
+- Both need a stored sign-in (`vandag-tui login`), never start a device flow, and
+  work against a server context (a local one: "context is local").
+
+**Account screen.** The Household row shows the household's name, as before; it
+is now the context's household. Nothing else changes.
+
+### 11.9.7 Deploy notes (by hand, never by an agent)
+
+- Copy `pb_hooks/stamp.pb.js`, `pb_hooks/recurrence.pb.js` and the new
+  `pb_hooks/households.pb.js` (`scripts/copy-files-to-pi.sh user@host`), then
+  restart PocketBase.
+- No schema import.
+- Rate limit (Settings, Application, Rate limiting), label `/api/vandag/households`,
+  suggested 10 requests per 60 s. The cap of 10 households per user is in the
+  route.
+- **Deploy these hooks before creating a second household for any user.** The
+  route and the guards are what make a second household safe; and once someone
+  has two memberships the web app cannot create tasks for them until step 4.
+- Order: hooks first, then the new `vandag-tui`. An old `vandag-tui` keeps
+  working against the new hooks for a one-membership account; for a
+  several-membership one it gets the "choose a household" refusal on create.
+
+### 11.9.8 Deviations
+
+The route lives in its own file, `households.pb.js`, rather than `stamp.pb.js`
+(it is a different concern; the update-request hooks stay in `stamp.pb.js`
+beside the create hook). The context's `household` is set with
+`File.SetHousehold`, not by passing it to `File.Set` (its signature is the
+server's). See the end of this section for anything the build had to change.
+
+Built as specified, with these differences and additions:
+
+- `File.Set` also clears a context's `household` when the server changes (it
+  belongs to the old server), which an earlier test had pinned the other way; the
+  test now says so. A connector whose context moves to another server starts
+  without a household.
+- `pbapi.Scoped` also looks a task up before `UpdateTask` and `DeleteTask` (one
+  extra GET per write) so a task of another household that the account is also a
+  member of (an id from a model or a stale queue entry) is never touched.
+- `ui.Identity` gained `Household` (the key household: empty for a context that
+  has none) so "same account" means same server, user and household.
+- A server answer's `message` is kept on `pbapi.APIError` (`Message`), used for
+  the households route's refusals.
+- `logout` removes the files of every household that a context on the server
+  names, plus the unkeyed ones; others are not found (docs/LATER.md).
+

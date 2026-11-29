@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -39,9 +40,11 @@ import (
 	"vandag/tui/internal/writequeue"
 )
 
-// Identity names an account: one user on one server. The offline queue, the
-// read cache and the seen stamp are all kept per Identity.
-type Identity struct{ Server, User string }
+// Identity names an account: one user on one server, in the household the
+// context chose (§11.9; "" for a context that has not, which keeps the files
+// of before several households). The offline queue, the read cache and the
+// seen stamp are all kept per Identity.
+type Identity struct{ Server, User, Household string }
 
 // Session is everything a signed-in account needs, built by Connector.Finish
 // (and by main at start). Queue, Cache and Seen are nil when Finish was told
@@ -88,6 +91,9 @@ type Connector struct {
 	// there is no usable token (then a device code follows).
 	Restore     func(ctx context.Context, base string, cur Identity) (Session, error)
 	RestoreBase string
+	// Choice, when set, opens the screen on the household picker: the stored
+	// sign-in works but the account is in several households (§11.9).
+	Choice *ChoiceError
 }
 
 // ErrSignedOut is Restore's answer when the stored sign-in is gone or was
@@ -111,6 +117,31 @@ type NoMemberError struct{ Email string }
 
 func (e *NoMemberError) Error() string {
 	return fmt.Sprintf("this login (%s) is not linked to a household member; ask an admin to link it", e.Email)
+}
+
+// HouseholdOption is one household an account can work on: its id and name
+// (server text: shown sanitised) and the account's member in it.
+type HouseholdOption struct {
+	ID, Name string
+	Member   domain.Member
+}
+
+// ChoiceError is the answer of a sign-in that cannot say which household to
+// open (§11.9.6): the account is in several and the context names none. The
+// Connect screen shows the options; Pick builds the session on the chosen one
+// (and remembers the choice). CLI and MCP just report it.
+type ChoiceError struct {
+	Options []HouseholdOption
+	Email   string
+	Pick    func(ctx context.Context, opt HouseholdOption, cur Identity) (Session, error)
+}
+
+func (e *ChoiceError) Error() string {
+	parts := make([]string, len(e.Options))
+	for i, o := range e.Options {
+		parts[i] = fmt.Sprintf("%s (%s)", domain.SanitizeText(o.Name), domain.SanitizeText(o.ID))
+	}
+	return "this account is in several households: " + strings.Join(parts, ", ")
 }
 
 // WithSession returns c with the account-specific fields of s.
@@ -266,11 +297,42 @@ func (m Model) updateConnect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.startRestore(m.connBase)
 		}
 		return m.startConnect(m.connBase)
+	case in.Picked:
+		return m.startPick(in.Pick)
 	case in.Cancel:
 		m = m.cancelConnect()
+		m.choice = nil
 		m.connect = m.connect.BackToURL("")
 	}
 	return m.sync(), cmd
+}
+
+// pickRows are the picker's rows.
+func pickRows(ce *ChoiceError) []screens.PickRow {
+	rows := make([]screens.PickRow, len(ce.Options))
+	for i, o := range ce.Options {
+		rows[i] = screens.PickRow{Name: o.Name, ID: o.ID}
+	}
+	return rows
+}
+
+// startPick builds the session on household number i of the choice.
+func (m Model) startPick(i int) (tea.Model, tea.Cmd) {
+	ce := m.choice
+	if ce == nil || ce.Pick == nil || i < 0 || i >= len(ce.Options) {
+		return m, nil
+	}
+	m = m.cancelConnect()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.connCtx, m.connCancel = ctx, cancel
+	gen, cur, opt := m.connGen, m.account, ce.Options[i]
+	var tick tea.Cmd
+	m.connect, tick = m.connect.BeginFinishing()
+	pick := func() tea.Msg {
+		sess, err := ce.Pick(ctx, opt, cur)
+		return connectDoneMsg{gen: gen, sess: sess, err: err}
+	}
+	return m.sync(), tea.Batch(pick, tick)
 }
 
 // startRestore retries the stored sign-in of base (see Connector.Restore).
@@ -378,6 +440,12 @@ func (m Model) onConnect(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.err != nil {
+			var ce *ChoiceError
+			if errors.As(msg.err, &ce) { // signed in; several households and none chosen
+				m.choice = ce
+				m.connect = m.connect.ShowPick(pickRows(ce))
+				return m.sync(), nil
+			}
 			if msg.restore && errors.Is(msg.err, ErrSignedOut) {
 				m.noStored = true // the stored sign-in is no good: a new code
 				return m.startConnect(m.connBase)
@@ -385,6 +453,7 @@ func (m Model) onConnect(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.connect = m.connect.Fail(connectErrText(msg.err, hostOf(m.connBase)))
 			return m.sync(), nil
 		}
+		m.choice = nil
 		return m.adoptSession(msg.sess)
 	}
 	return m, nil
@@ -463,6 +532,8 @@ func (m Model) connectKeys() keymap.Map {
 		enter, esc = "", "cancel"
 	case screens.StageFailed:
 		enter, esc = "new code", "back"
+	case screens.StagePick:
+		enter, esc = "choose", "back"
 	}
 	return m.keys.For(keymap.CtxConnect).WithConnect(enter, esc)
 }

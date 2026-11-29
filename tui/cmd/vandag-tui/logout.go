@@ -16,6 +16,7 @@ import (
 
 	"vandag/tui/internal/authstore"
 	"vandag/tui/internal/cache"
+	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/writequeue"
@@ -68,20 +69,42 @@ type signOutResult struct {
 	NoAccount bool
 }
 
-func (d tuiDeps) queueFile(base, user string) string {
+// queueFile and cacheFile are the files of (scope, user), the scope being
+// scopeKey(server, household).
+func (d tuiDeps) queueFile(scope, user string) string {
 	if d.queuePath != "" {
 		return d.queuePath
 	}
-	p, _ := writequeue.DefaultPath(base, user)
+	p, _ := writequeue.DefaultPath(scope, user)
 	return p
 }
 
-func (d tuiDeps) cacheFile(base, user string) string {
+func (d tuiDeps) cacheFile(scope, user string) string {
 	if d.cachePath != "" {
 		return d.cachePath
 	}
-	p, _ := cache.DefaultPath(base, user)
+	p, _ := cache.DefaultPath(scope, user)
 	return p
+}
+
+// scopesOn are the file scopes of a server's account: the plain server (the
+// files of before several households, or of a context with none chosen) and one
+// per household that a context on the server has (§11.9.5). Files of a
+// household no context names any more are not found.
+func (d tuiDeps) scopesOn(base string) []string {
+	scopes := []string{base}
+	f, err := d.contextStore().Load()
+	if err != nil {
+		return scopes
+	}
+	seen := map[string]bool{}
+	for _, n := range f.Names() {
+		if c := f.Contexts[n]; c.Kind == contexts.KindServer && c.Server == base && c.Household != "" && !seen[c.Household] {
+			seen[c.Household] = true
+			scopes = append(scopes, scopeKey(base, c.Household))
+		}
+	}
+	return scopes
 }
 
 // signOutLocal signs out of base on this machine. The user id is read from the
@@ -101,30 +124,38 @@ func (d tuiDeps) signOutLocal(base string, force bool) (signOutResult, error) {
 	// The queue first, check and delete in one step under its lock: changes
 	// that never reached the server are not thrown away without --force, and
 	// nothing else is touched when it refuses.
-	n, err := writequeue.Discard(d.queueFile(base, user), force)
-	res.Queued = n
-	switch {
-	case errors.Is(err, writequeue.ErrNotEmpty):
-		return res, &queuedError{n: n}
-	case errors.Is(err, writequeue.ErrUnreadable):
-		return res, &queuedError{unreadable: true}
-	case err != nil:
-		return res, fmt.Errorf("could not remove the offline queue: %w", err)
+	scopes := d.scopesOn(base)
+	for _, scope := range scopes {
+		n, err := writequeue.Discard(d.queueFile(scope, user), force)
+		res.Queued += n
+		switch {
+		case errors.Is(err, writequeue.ErrNotEmpty):
+			return res, &queuedError{n: n}
+		case errors.Is(err, writequeue.ErrUnreadable):
+			return res, &queuedError{unreadable: true}
+		case err != nil:
+			return res, fmt.Errorf("could not remove the offline queue: %w", err)
+		}
+		if d.queuePath != "" {
+			break // one explicit file: the same for every scope
+		}
 	}
 	if err := d.store.Delete(base); err != nil {
 		return res, fmt.Errorf("could not remove the saved sign-in: %w", err)
 	}
 	res.SignedOut = true
 	var errs []error
-	if user != "" || d.cachePath != "" {
-		if err := os.Remove(d.cacheFile(base, user)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	if user != "" {
-		if path := d.seenFile(); path != "" {
-			if err := seenstore.New(path, base, user).Forget(); err != nil {
+	for _, scope := range scopes {
+		if user != "" || d.cachePath != "" {
+			if err := os.Remove(d.cacheFile(scope, user)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				errs = append(errs, err)
+			}
+		}
+		if user != "" {
+			if path := d.seenFile(); path != "" {
+				if err := seenstore.New(path, scope, user).Forget(); err != nil {
+					errs = append(errs, err)
+				}
 			}
 		}
 	}

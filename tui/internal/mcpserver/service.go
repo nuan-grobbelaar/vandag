@@ -60,6 +60,10 @@ type Session struct {
 	// refresh. Key then names it for the per-context seen stamp ("local/<name>").
 	Local bool
 	Key   string
+	// Scope is what the per-user queue, cache and seen files are keyed by
+	// instead of the server: the server with the context's household (§11.9.5).
+	// "" = the server.
+	Scope string
 	// Me is the household member behind the login.
 	Me        domain.Member
 	Household domain.HouseholdID
@@ -452,9 +456,13 @@ func describe(err error) string {
 // openFiles opens the per-user queue, cache and seen files of a server session.
 func (s *Service) openFiles(l *live) {
 	user := l.Me.User
+	scope := l.Scope
+	if scope == "" {
+		scope = s.cfg.Server
+	}
 	qpath := s.cfg.QueuePath
 	if qpath == "" {
-		qpath, _ = writequeue.DefaultPath(s.cfg.Server, user)
+		qpath, _ = writequeue.DefaultPath(scope, user)
 	}
 	l.queuePath = qpath
 	if qpath != "" && !s.cfg.ReadOnly {
@@ -469,12 +477,12 @@ func (s *Service) openFiles(l *live) {
 	}
 	cpath := s.cfg.CachePath
 	if cpath == "" {
-		cpath, _ = cache.DefaultPath(s.cfg.Server, user)
+		cpath, _ = cache.DefaultPath(scope, user)
 	}
 	if cpath != "" {
 		l.cache = cache.New(cpath)
 	}
-	l.openSeen(s.cfg, s.cfg.Server, user)
+	l.openSeen(s.cfg, scope, user)
 }
 
 // openLocal is openFiles for a local context: writes never fail for want of a

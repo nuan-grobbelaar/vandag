@@ -368,6 +368,7 @@ type Model struct {
 	// generation this model takes an answer from (a switch of account
 	// leaves the old account's loads behind).
 	connect    screens.Connect
+	choice     *ChoiceError // the household picker's options, while it is up (§11.9)
 	connGen    int64
 	connCtx    context.Context
 	connCancel context.CancelFunc
@@ -441,6 +442,10 @@ func New(cfg Config) Model {
 	if cfg.ConnectFirst && cfg.Connect != nil {
 		m.screen = ScreenConnect
 		m.connect = screens.NewConnect(th, cfg.Connect.Server, cfg.Connect.Notice)
+		if ce := cfg.Connect.Choice; ce != nil && len(ce.Options) > 0 {
+			m.choice = ce
+			m.connect = m.connect.ShowPick(pickRows(ce))
+		}
 	}
 	if cfg.NewID == nil {
 		m.cfg.NewID = NewTaskID

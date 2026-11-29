@@ -408,7 +408,7 @@ func TestConnectPollSuccessSavesAndOpensToday(t *testing.T) {
 	if v := view(m); !strings.Contains(v, "ALEX'S DAY") {
 		t.Fatalf("not Today:\n%s", v)
 	}
-	if m.account != (Identity{srvURL, "u1"}) {
+	if m.account != (Identity{Server: srvURL, User: "u1"}) {
 		t.Fatalf("account %+v", m.account)
 	}
 	if len(f.finishCur) != 1 || f.finishCur[0] != (Identity{}) {
@@ -653,7 +653,7 @@ func newExpiry(t *testing.T) *expiry {
 	cfg := o.config()
 	cfg.TickEvery = time.Hour // the model's own clock must not keep settle busy
 	cfg.Connect = f.conn(srvURL, "")
-	cfg.Account = Identity{srvURL, "u1"}
+	cfg.Account = Identity{Server: srvURL, User: "u1"}
 	cfg.Stop = func() { f.stops.Add(1) }
 	cfg.Realtime = func() <-chan pbapi.Event { f.rtStarts.Add(1); return f.rtCh }
 	e := &expiry{f: f, o: o, q: q, qp: qp, p: newPump()}
@@ -763,7 +763,7 @@ func TestSameUserSignsBackInAndTheQueueDrainsAndTheStreamRestarts(t *testing.T) 
 	}
 	e.m = m
 	e.f.finishFn = func(base string, cur Identity) (Session, error) {
-		if cur != (Identity{srvURL, "u1"}) {
+		if cur != (Identity{Server: srvURL, User: "u1"}) {
 			t.Errorf("Finish told the current account is %+v", cur)
 		}
 		return e.f.session("u1", nil, e.o.fw), nil // same account: no stores of its own
@@ -857,7 +857,7 @@ func TestDifferentUserGetsTheirOwnStoresAndTheOldQueueIsNotReplayed(t *testing.T
 	if m.screen != ScreenToday || !m.loaded {
 		t.Fatalf("screen %v loaded %v\n%s", m.screen, m.loaded, view(m))
 	}
-	if m.queue != q2 || m.account != (Identity{srvURL, "u2"}) {
+	if m.queue != q2 || m.account != (Identity{Server: srvURL, User: "u2"}) {
 		t.Fatalf("not on the new user's stores: %+v", m.account)
 	}
 	if e.o.fw.n() != callsBefore || fw2.n() != 0 {
@@ -1050,7 +1050,7 @@ func TestDrainInFlightSendsNoMoreOldEntriesAfterADifferentUserSignsIn(t *testing
 	token.Store("OLD")
 	gw := &gatedWriter{fakeWriter: &fakeWriter{tasks: fixture().Tasks}, gate: make(chan struct{}), token: token, started: make(chan struct{}, 1)}
 	cfg := Config{Me: "m1", Now: func() time.Time { return noon }, Theme: style.Dark(), Load: func(context.Context) (Data, error) { return fixture(), nil },
-		Write: gw, Queue: q, Connect: f.conn(srvURL, ""), Account: Identity{srvURL, "u1"}, TickEvery: time.Hour}
+		Write: gw, Queue: q, Connect: f.conn(srvURL, ""), Account: Identity{Server: srvURL, User: "u1"}, TickEvery: time.Hour}
 	var cur tea.Model = New(cfg)
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	cur, _ = cur.Update(cachedLoadMsg(fixture())) // loaded, no drain yet

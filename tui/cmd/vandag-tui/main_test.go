@@ -307,13 +307,13 @@ func TestResolveMe(t *testing.T) {
 		{ID: "m1", Name: "Alex", User: "u1"},
 		{ID: "m2", Name: "Kid"}, // profile with no own login
 	}
-	if m, ok := resolveMe(members, "u1"); !ok || m.ID != "m1" {
+	if m, ok := resolveMe(members, "u1", ""); !ok || m.ID != "m1" {
 		t.Fatalf("resolveMe(u1) = %+v, %v", m, ok)
 	}
-	if _, ok := resolveMe(members, "u9"); ok {
+	if _, ok := resolveMe(members, "u9", ""); ok {
 		t.Fatal("unlinked user must not resolve")
 	}
-	if _, ok := resolveMe(members, ""); ok {
+	if _, ok := resolveMe(members, "", ""); ok {
 		t.Fatal("empty user id must not match a member without a login")
 	}
 }

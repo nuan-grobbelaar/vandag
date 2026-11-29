@@ -4,8 +4,7 @@
 // in a 0700 directory (the same pattern as serverstate). It holds names and
 // URLs, never a credential.
 //
-// Fields this version does not know (a context's `household`, anything a later
-// version adds) are kept when the file is rewritten. A file that cannot be
+// Fields this version does not know (anything a later version adds) are kept when the file is rewritten. A file that cannot be
 // used is a load error that names it; it is never rewritten to "fix" it, and
 // reading never creates it.
 package contexts
@@ -62,13 +61,15 @@ func DefaultPath() (string, error) {
 
 // Context is one entry. Server is set for the server kind; Name and Timezone
 // are the optional settings of a local one (§11.8): the member's display name
-// and the household's IANA zone.
+// and the household's IANA zone. Household (server kind, optional) is the id
+// of the household of the account this context works on (§11.9).
 type Context struct {
-	Kind     string
-	Server   string
-	Name     string
-	Timezone string
-	extra    map[string]json.RawMessage // fields this version ignores, kept on rewrite
+	Kind      string
+	Server    string
+	Name      string
+	Timezone  string
+	Household string
+	extra     map[string]json.RawMessage // fields this version ignores, kept on rewrite
 }
 
 // MarshalJSON writes the known fields and the kept ones.
@@ -79,7 +80,7 @@ func (c Context) MarshalJSON() ([]byte, error) {
 	}
 	kind, _ := json.Marshal(c.Kind)
 	m["kind"] = kind
-	for k, v := range map[string]string{"server": c.Server, "name": c.Name, "timezone": c.Timezone} {
+	for k, v := range map[string]string{"server": c.Server, "name": c.Name, "timezone": c.Timezone, "household": c.Household} {
 		if v != "" {
 			raw, _ := json.Marshal(v)
 			m[k] = raw
@@ -98,7 +99,7 @@ func (c *Context) UnmarshalJSON(data []byte) error {
 	for _, f := range []struct {
 		key string
 		dst *string
-	}{{"kind", &c.Kind}, {"server", &c.Server}, {"name", &c.Name}, {"timezone", &c.Timezone}} {
+	}{{"kind", &c.Kind}, {"server", &c.Server}, {"name", &c.Name}, {"timezone", &c.Timezone}, {"household", &c.Household}} {
 		if raw, ok := m[f.key]; ok {
 			if err := json.Unmarshal(raw, f.dst); err != nil {
 				return fmt.Errorf("%q must be a string", f.key)
@@ -206,11 +207,44 @@ func (f *File) Set(name, server string) error {
 	if c.Kind == KindLocal {
 		return fmt.Errorf("context %q is a local context, not a server one", name)
 	}
+	if c.Server != server { // a household belongs to its server
+		c.Household = ""
+	}
 	c.Kind, c.Server = KindServer, server
 	f.Contexts[name] = c
 	if f.Current == "" && len(f.Contexts) == 1 { // the first context of an empty file
 		f.Current = name
 	}
+	return nil
+}
+
+var householdRE = regexp.MustCompile(`^[a-z0-9]{15}$`)
+
+// ValidHousehold checks a household id (a PocketBase record id).
+func ValidHousehold(id string) error {
+	if !householdRE.MatchString(id) {
+		return fmt.Errorf("invalid household id %q: expected 15 lowercase letters and digits (see: vandag-tui household list)", id)
+	}
+	return nil
+}
+
+// SetHousehold records the household a server context works on, keeping every
+// other field. An empty id clears it.
+func (f *File) SetHousehold(name, id string) error {
+	c, err := f.Lookup(name)
+	if err != nil {
+		return err
+	}
+	if c.Kind != KindServer {
+		return fmt.Errorf("context %q is a local context: it has no household to choose", name)
+	}
+	if id != "" {
+		if err := ValidHousehold(id); err != nil {
+			return err
+		}
+	}
+	c.Household = id
+	f.Contexts[name] = c
 	return nil
 }
 
@@ -358,7 +392,15 @@ func (f File) check() error {
 			if c.Server == "" {
 				return fmt.Errorf("context %q has no server", name)
 			}
+			if c.Household != "" {
+				if err := ValidHousehold(c.Household); err != nil {
+					return fmt.Errorf("context %q: %w", name, err)
+				}
+			}
 		case KindLocal:
+			if c.Household != "" {
+				return fmt.Errorf("context %q is local and cannot have a household", name)
+			}
 		default:
 			return fmt.Errorf("context %q has an unknown kind %q", name, c.Kind)
 		}

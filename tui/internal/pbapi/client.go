@@ -53,6 +53,10 @@ func New(baseURL string) *Client {
 type APIError struct {
 	Status int
 	Code   string
+	// Message is the "message" of the body (PocketBase's own errors and the
+	// households route say what was wrong there). It is server text: sanitise
+	// it before showing it.
+	Message string
 	// Fields are the per-field validation errors of a 400, from PocketBase's
 	// {"data": {"<field>": {"code": "validation_...", "message": "..."}}}.
 	Fields map[string]FieldError
@@ -119,10 +123,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		apiErr := &APIError{Status: resp.StatusCode}
 		var eb struct {
-			Error string `json:"error"`
+			Error   string `json:"error"`
+			Message string `json:"message"`
 		}
 		if json.Unmarshal(data, &eb) == nil {
-			apiErr.Code = eb.Error
+			apiErr.Code, apiErr.Message = eb.Error, eb.Message
 		}
 		var db struct {
 			Data map[string]FieldError `json:"data"`

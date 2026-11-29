@@ -58,7 +58,7 @@ exactly one at a time, so you can keep several side by side.
 
 ```bash
 vandag-tui context                                   # list; * marks the current one
-vandag-tui context add work --server https://pb.example.com
+vandag-tui context add work --server https://pb.example.com [--household ID]
 vandag-tui context use work                          # make it current
 vandag-tui context rm work                           # refuses the current one; never signs out
 vandag-tui login --context work --server https://pb.example.com   # create/update, sign in, make current
@@ -81,8 +81,43 @@ Which context a command uses, first match wins:
 Names are `^[a-z0-9][a-z0-9-]{0,31}$`. The file is `vandag/contexts.json` in the
 user config dir and holds names and URLs only, never a credential.
 
-**Sign-ins stay per server.** Two contexts on one server share one sign-in, one
-cache and one queue; `logout` and the account screen name the others.
+**Sign-ins stay per server.** Two contexts on one server share one sign-in;
+`logout` and the account screen name the others. Their cache, queue and
+last-seen stamp are kept per household (below).
+
+### Several households on one account
+
+One sign-in can be a member of several households (a shared `home` and a solo
+`work`, say). A server context names the one it works on in its `household`
+field, and the TUI and `mcp` read and write that household only:
+
+```bash
+vandag-tui household list                    # the households you are in; * marks the context's
+vandag-tui household create "Side project" --member-name Sam [--timezone Europe/London] [--context home]
+#   Created household "Side project" (abc123def456ghi) ...
+#   To work on it, add a context:
+#     vandag-tui context add side-project --server https://pb.example.com --household abc123def456ghi
+vandag-tui household create "Side project" --member-name Sam --add-context side-project   # adds it for you
+vandag-tui context add work --server https://pb.example.com --household abc123def456ghi
+```
+
+- **One membership** (everyone before this): nothing to do and nothing is written;
+  the context uses that household.
+- **Several, none chosen:** the TUI shows a household picker after sign-in
+  (`j/k`, `enter`) and saves the choice to the context. `vandag-tui mcp` and the
+  commands never ask: they fail with one line listing the households and the
+  `context add ... --household ID` command that picks one.
+- **Files.** A context with a household keeps its cache, write queue and last-seen
+  stamp apart from every other household's (keyed by server and household). A
+  context with no household keeps using the files it always had, and the first
+  time one gains a household that the old cache was for, they pass to it, queued
+  changes included. `logout` removes the files of every household of that server
+  it knows from `contexts.json`.
+- **Needs the new server hooks** (`pb_hooks/stamp.pb.js`, `households.pb.js`,
+  `docs/tui-design.md` §11.9.7). Without them a second household cannot be made,
+  and an account with several households cannot create tasks.
+- Inviting someone else into a household, and importing a local context into a
+  household, are not done yet (the web app comes next).
 
 ### Local contexts
 
@@ -265,8 +300,8 @@ atomic.
 | Contexts | `vandag/contexts.json` in the user config dir |
 | Local tasks (`local` contexts) | `vandag/local/<name>.json` in the user config dir (durable; flock + atomic rename) |
 | Last server, last-seen updates | `vandag/state.json`, `vandag/seen.json` in the user config dir |
-| Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + user) |
-| Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir |
+| Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + household + user) |
+| Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir (per server + household + user) |
 
 All files are `0600` in `0700` directories.
 

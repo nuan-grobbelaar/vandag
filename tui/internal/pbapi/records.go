@@ -36,10 +36,10 @@ func recordPath(collection, id string) string {
 	return recordsPath(collection) + "/" + url.PathEscape(id)
 }
 
-// listAll fetches every page of a collection, like getFullList(). sort may be
-// empty. Server rules scope the result to the caller's household, so there is
-// no household filter here.
-func listAll[T any](ctx context.Context, c *Client, collection, sort string) ([]T, error) {
+// listAll fetches every page of a collection, like getFullList(). sort and
+// filter may be empty. Server rules scope the result to the caller's
+// households; a session on one household passes the filter (see Scoped).
+func listAll[T any](ctx context.Context, c *Client, collection, sort, filter string) ([]T, error) {
 	var all []T
 	for page := 1; ; page++ {
 		q := url.Values{}
@@ -47,6 +47,9 @@ func listAll[T any](ctx context.Context, c *Client, collection, sort string) ([]
 		q.Set("perPage", strconv.Itoa(listPerPage))
 		if sort != "" {
 			q.Set("sort", sort)
+		}
+		if filter != "" {
+			q.Set("filter", filter)
 		}
 		var res listPage[T]
 		if err := c.do(ctx, http.MethodGet, recordsPath(collection)+"?"+q.Encode(), nil, &res); err != nil {
@@ -59,14 +62,15 @@ func listAll[T any](ctx context.Context, c *Client, collection, sort string) ([]
 	}
 }
 
-// ListMembers returns all members sorted by their sort field.
+// ListMembers returns all members sorted by their sort field: those of every
+// household the caller is in (use Scoped for one).
 func (c *Client) ListMembers(ctx context.Context) ([]domain.Member, error) {
-	return listAll[domain.Member](ctx, c, collectionMembers, "sort")
+	return listAll[domain.Member](ctx, c, collectionMembers, "sort", "")
 }
 
 // ListTasks returns all tasks visible to the caller.
 func (c *Client) ListTasks(ctx context.Context) ([]domain.Task, error) {
-	return listAll[domain.Task](ctx, c, collectionTasks, "")
+	return listAll[domain.Task](ctx, c, collectionTasks, "", "")
 }
 
 // GetHousehold returns one household record.

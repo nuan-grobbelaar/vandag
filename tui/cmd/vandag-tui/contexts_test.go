@@ -745,7 +745,7 @@ func TestStoppedRefresherDoesNotSaveTheToken(t *testing.T) {
 	client := pbapi.New(srv.URL)
 	client.SetToken(fakeJWT("u1"))
 	d := tuiDeps{store: store, newClient: pbapi.New}
-	lv := d.live(context.Background(), srv.URL, client)
+	lv := d.live(context.Background(), srv.URL, client, "")
 	_ = store.Delete(srv.URL) // the sign-out
 	lv.stop()
 	if err := lv.renew(context.Background()); err != nil {
@@ -973,7 +973,7 @@ func TestHaltWaitsForARefreshThatIsSavingItsToken(t *testing.T) {
 	client := pbapi.New(srv.URL)
 	client.SetToken(fakeJWT("u1"))
 	d := tuiDeps{store: store, newClient: pbapi.New}
-	lv := d.live(context.Background(), srv.URL, client)
+	lv := d.live(context.Background(), srv.URL, client, "")
 
 	renewed := make(chan error, 1)
 	go func() { renewed <- lv.renew(context.Background()) }()
@@ -1015,7 +1015,7 @@ func TestSigningInToAnotherServerMovesTheNamedContext(t *testing.T) {
 		}
 		return &connector{d: d, ctx: context.Background(), clients: map[string]*pbapi.Client{}, ctxName: name}, d
 	}
-	two := `{"version":1,"current":"home","contexts":{"home":{"kind":"server","server":"https://old.example.com","household":"hh0000000000001"},"work":{"kind":"server","server":"https://work.example.com"}}}`
+	two := `{"version":1,"current":"home","contexts":{"home":{"kind":"server","server":"https://old.example.com","household":"hh0000000000001","note":"x"},"work":{"kind":"server","server":"https://work.example.com"}}}`
 
 	cn, d := fresh("home", two)
 	if _, err := cn.finish(context.Background(), newBase, res(), ui.Identity{}); err != nil {
@@ -1025,8 +1025,8 @@ func TestSigningInToAnotherServerMovesTheNamedContext(t *testing.T) {
 	if f.Contexts["home"].Server != newBase || f.Contexts["work"].Server != "https://work.example.com" || f.Current != "home" {
 		t.Fatalf("%+v", f)
 	}
-	if raw, _ := os.ReadFile(d.contextsPath); !strings.Contains(string(raw), "hh0000000000001") {
-		t.Fatal("the context's other fields were lost")
+	if raw, _ := os.ReadFile(d.contextsPath); !strings.Contains(string(raw), `"note": "x"`) || strings.Contains(string(raw), "hh0000000000001") {
+		t.Fatalf("other fields must stay and the old server's household must go:\n%s", raw)
 	}
 	// the same server again: the file is not rewritten
 	before, _ := os.ReadFile(d.contextsPath)

@@ -127,3 +127,22 @@ export (vandag collections only): `vandag_tasks.assignee` is a multi relation
 (maxSelect 20), `vandag_tasks.completed_by` is json, and `vandag_members.user`
 has its real definition. The export already includes `vandag_device_codes`, so
 deploy step 1 may already be done; check the admin UI before importing.
+
+## Several households per account (step 3, `tui-design.md` §11.9) — left for later
+
+Found while building it; the TUI and the server side are done, these are not. (The cap of 10 and
+`completed_by`/`rotation` are no longer open: see §11.9.)
+
+1. **Web app with several memberships (step 4).** `src/auth/AuthContext.tsx`
+   resolves `me` as the first member row and the web never sends `household`, so
+   for an account in several households the web shows the lists of all of them
+   mixed and every task create is refused with "choose one by sending
+   `household`". **After step 3 is deployed, a user with several memberships
+   cannot create tasks from the web app until step 4.** Fine while nobody has a
+   second household; step 4 adds the switcher and makes the web send `household`.
+2. **`logout` only finds the files of households that a context names.** The
+   cache, queue and seen stamp of a household whose context was removed stay on
+   disk until deleted by hand.
+3. **Realtime events carry no household filter at the server.** An account in
+   several households is sent the record events of all of them; the TUI drops the
+   other households' (`pbapi.OnlyHousehold`), but the bytes still arrive.

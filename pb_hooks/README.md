@@ -3,7 +3,14 @@
 vandag's PocketBase JSVM hooks. PocketBase only loads `*.pb.js` files from
 this folder; `test/` holds Go tests that run them in-process.
 
-- `stamp.pb.js` — M1 (§4.3 Hook 1): force `household` + `created_by` on create.
+- `stamp.pb.js` — M1 (§4.3 Hook 1): force `household` + `created_by` on create;
+  with several households (§11.9) a client-sent `household` is accepted only for
+  a household the caller is a member of, assignees must belong to the task's
+  household, and a task or member cannot be moved to another household.
+- `households.pb.js` — `POST /api/vandag/households` (users auth): create a
+  household plus the caller's member in one transaction, at most 10 per user
+  (§11.9.3). Suggested rate limit: label `/api/vandag/households`, 10 requests
+  per 60 s.
 - `recurrence.pb.js` — M2 (§4.3 Hook 2): generate the next occurrence when a
   recurring task is completed (skips the spawn if the series already has a
   later occurrence; rotates `assignee` through `rotation`).

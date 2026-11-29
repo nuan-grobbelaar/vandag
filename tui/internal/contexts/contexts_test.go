@@ -183,7 +183,10 @@ func TestUnknownFieldsArePreservedOnRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(s.Path)
-	for _, want := range []string{`"household": "hh0000000000001"`, `"note": "x"`, `"future"`, `"https://pb2.example.com"`, `"other"`} {
+	if strings.Contains(string(got), "hh0000000000001") {
+		t.Errorf("a household belongs to its server: it must go when the server changes:\n%s", got)
+	}
+	for _, want := range []string{`"note": "x"`, `"future"`, `"https://pb2.example.com"`, `"other"`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("rewritten file lost %s:\n%s", want, got)
 		}
@@ -357,5 +360,56 @@ func TestAddLocalKeepsNameAndTimezoneAndUnknownFields(t *testing.T) {
 	empty := File{}
 	if err := empty.AddLocal("solo", "", ""); err != nil || empty.Current != "solo" {
 		t.Fatalf("first local: %v current %q", err, empty.Current)
+	}
+}
+
+func TestHouseholdIsKeptWhileTheServerStaysAndSetHouseholdKeepsTheRest(t *testing.T) {
+	s := newStore(t)
+	writeFile(t, s, `{"version":1,"current":"home","contexts":{
+	  "home":{"kind":"server","server":"https://pb.example.com","note":"x"},
+	  "work":{"kind":"local"}}}`)
+	if err := s.Update(func(f *File) error { return f.SetHousehold("home", "hh0000000000002") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(f *File) error { return f.Set("home", "https://pb.example.com") }); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Load()
+	if err != nil || f.Contexts["home"].Household != "hh0000000000002" || f.Current != "home" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	raw, _ := os.ReadFile(s.Path)
+	if !strings.Contains(string(raw), `"note": "x"`) {
+		t.Fatalf("lost the other fields:\n%s", raw)
+	}
+	// Clearing, and the refusals.
+	if err := s.Update(func(f *File) error { return f.SetHousehold("home", "") }); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ = s.Load(); f.Contexts["home"].Household != "" {
+		t.Fatal("not cleared")
+	}
+	for name, fn := range map[string]func(*File) error{
+		"bad id":  func(f *File) error { return f.SetHousehold("home", "nope") },
+		"local":   func(f *File) error { return f.SetHousehold("work", "hh0000000000002") },
+		"unknown": func(f *File) error { return f.SetHousehold("zzz", "hh0000000000002") },
+	} {
+		if err := s.Update(fn); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func TestBadHouseholdInTheFileIsALoadError(t *testing.T) {
+	for name, body := range map[string]string{
+		"server id": `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","household":"short"}}}`,
+		"local":     `{"version":1,"contexts":{"work":{"kind":"local","household":"hh0000000000002"}}}`,
+		"not text":  `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","household":5}}}`,
+	} {
+		s := newStore(t)
+		writeFile(t, s, body)
+		if _, err := s.Load(); err == nil || !strings.Contains(err.Error(), s.Path) {
+			t.Errorf("%s: want a load error naming the file, got %v", name, err)
+		}
 	}
 }

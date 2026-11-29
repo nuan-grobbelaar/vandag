@@ -45,7 +45,7 @@ func newTokModel(t *testing.T, tf *tokenFake, withConnect bool) (*off8, Model, i
 	}
 	if withConnect {
 		cfg.Connect = newCfake().conn(srvURL, "")
-		cfg.Account = Identity{srvURL, "u1"}
+		cfg.Account = Identity{Server: srvURL, User: "u1"}
 	}
 	var cur tea.Model = New(cfg)
 	cur, _ = cur.Update(tea.WindowSizeMsg{Width: 80, Height: 24})

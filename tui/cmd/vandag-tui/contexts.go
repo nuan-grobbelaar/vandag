@@ -90,6 +90,9 @@ type target struct {
 	// what the Connect screen's field starts with (the remembered server when
 	// the context is unusable or there is none).
 	Base, Prefill string
+	// Household is the household the context works on (§11.9; "" = none
+	// chosen: the only one, or a choice to make).
+	Household string
 	// File is the contexts file as read (empty when it could not be, for an
 	// ad-hoc session, which never depends on it).
 	File contexts.File
@@ -178,7 +181,7 @@ func (t target) open(c contexts.Context, strict bool) (target, error) {
 	base, err := parseServer(c.Server)
 	switch {
 	case err == nil:
-		t.Base, t.Prefill = base, base
+		t.Base, t.Prefill, t.Household = base, base, c.Household
 	case strict:
 		return target{}, fmt.Errorf("context %q: server address %w", t.Name, err)
 	default:
@@ -207,7 +210,7 @@ func (t target) localOptions(c contexts.Context) (localstore.Options, error) {
 func contextUsage(w io.Writer) {
 	fmt.Fprint(w, `usage: vandag-tui context                      list contexts (* marks the current one)
        vandag-tui context use NAME             make NAME the current context
-       vandag-tui context add NAME --server URL
+       vandag-tui context add NAME --server URL [--household ID]
        vandag-tui context add NAME --local [--name N] [--timezone TZ]
                                                tasks in a file on this machine
        vandag-tui context rm NAME              (never signs out, never deletes a tasks file)
@@ -263,6 +266,9 @@ func (d tuiDeps) contextList(stdout io.Writer, fail func(error) int) int {
 		if c.Server != "" {
 			line += "  " + domain.SanitizeText(c.Server)
 		}
+		if c.Household != "" {
+			line += "  household " + domain.SanitizeText(c.Household)
+		}
 		if c.Kind == contexts.KindLocal {
 			if path, err := (target{localDir: d.localDir}).localPath(name); err == nil {
 				line += "  " + domain.SanitizeText(path)
@@ -280,10 +286,11 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 	name, rest := splitName(args)
 	fs := flag.NewFlagSet("context "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var server, member, zone *string
+	var server, member, zone, household *string
 	var local *bool
 	if verb == "add" {
 		server = fs.String("server", "", "PocketBase server URL")
+		household = fs.String("household", "", "with --server: the household of the account to work on (vandag-tui household list)")
 		local = fs.Bool("local", false, "keep the tasks in a file on this machine, with no server")
 		member = fs.String("name", "", "with --local: your name in it (default Me)")
 		zone = fs.String("timezone", "", "with --local: IANA time zone (default this machine's)")
@@ -312,12 +319,20 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 			return fail(usagef("%v", err))
 		}
 		if *local {
+			if *household != "" {
+				return fail(usagef("--household only goes with --server"))
+			}
 			set := map[string]bool{}
 			fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 			return d.contextAddLocal(store, name, localFlags{server: *server, member: *member, zone: *zone, memberSet: set["name"], zoneSet: set["timezone"]}, stdout, fail)
 		}
 		if *member != "" || *zone != "" {
 			return fail(usagef("--name and --timezone only go with --local"))
+		}
+		if *household != "" {
+			if err := contexts.ValidHousehold(*household); err != nil {
+				return fail(usagef("--household: %v", err))
+			}
 		}
 		if *server == "" {
 			return fail(usagef("add needs --server URL or --local"))
@@ -326,8 +341,17 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 		if err != nil {
 			return fail(usagef("%v", err))
 		}
-		if err := store.Update(func(f *contexts.File) error { return f.Add(name, base) }); err != nil {
+		err = store.Update(func(f *contexts.File) error {
+			if err := f.Add(name, base); err != nil {
+				return err
+			}
+			return f.SetHousehold(name, *household)
+		})
+		if err != nil {
 			return fail(err)
+		}
+		if *household != "" {
+			base += ", household " + *household
 		}
 		fmt.Fprintf(stdout, "Added context %s (%s). Switch to it with: vandag-tui context use %s\n", name, base, name)
 	case "rm":

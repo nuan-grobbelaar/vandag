@@ -182,11 +182,11 @@ onRecordAfterUpdateSuccess((e) => {
       if (seriesId) {
         const later = $app.findRecordsByFilter(
           "vandag_tasks",
-          "series_id = {:sid} && due > {:cur}",
+          "series_id = {:sid} && household = {:hh} && due > {:cur}",
           "",
           1,
           0,
-          { sid: seriesId, cur: curDueStored }
+          { sid: seriesId, hh: e.record.get("household"), cur: curDueStored }
         );
         if (later.length > 0) {
           e.next();
