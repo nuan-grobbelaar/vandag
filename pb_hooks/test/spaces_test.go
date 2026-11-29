@@ -10,13 +10,13 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// Tests of the several-households work (docs/tui-design.md §11.9): stamp.pb.js,
-// the update guards and households.pb.js, over HTTP against the real hooks and
+// Tests of the several-spaces work (docs/tui-design.md §11.9): stamp.pb.js,
+// the update guards and spaces.pb.js, over HTTP against the real hooks and
 // the imported schema.
 
 const pw = "correct-horse-battery"
 
-// hhEnv is an env plus helpers to build users, households and members.
+// hhEnv is an env plus helpers to build users, spaces and members.
 type hhEnv struct {
 	*env
 	n int
@@ -41,7 +41,7 @@ func (h *hhEnv) user(email string) (id, token string) {
 	return u.Id, r.Body["token"].(string)
 }
 
-func (h *hhEnv) household(name string) string {
+func (h *hhEnv) space(name string) string {
 	h.t.Helper()
 	c, _ := h.app.FindCollectionByNameOrId("vandag_households")
 	r := core.NewRecord(c)
@@ -103,7 +103,7 @@ func (h *hhEnv) world() world {
 	w.samID, w.samTok = h.user("sam@example.test")
 	leeID, leeTok := h.user("lee@example.test")
 	w.leeTok = leeTok
-	w.home, w.work, w.other = h.household("Home"), h.household("Work"), h.household("Other")
+	w.home, w.work, w.other = h.space("Home"), h.space("Work"), h.space("Other")
 	w.alexHome = h.member(w.home, w.alexID, "Alex")
 	w.samHome = h.member(w.home, w.samID, "Sam")
 	w.alexWork = h.member(w.work, w.alexID, "Alex (work)")
@@ -111,13 +111,13 @@ func (h *hhEnv) world() world {
 	return w
 }
 
-func TestStampExplicitHousehold(t *testing.T) {
+func TestStampExplicitSpace(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	for _, c := range []struct{ hh, member string }{{w.home, w.alexHome}, {w.work, w.alexWork}} {
 		r := h.createTask(w.alexTok, map[string]any{"household": c.hh, "created_by": w.samHome})
 		if r.Status != 200 || r.Body["household"] != c.hh || r.Body["created_by"] != c.member {
-			t.Fatalf("household %s: %d %s", c.hh, r.Status, r.Raw)
+			t.Fatalf("space %s: %d %s", c.hh, r.Status, r.Raw)
 		}
 	}
 }
@@ -126,7 +126,7 @@ func TestStampNotMemberForbidden(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	r := h.createTask(w.samTok, map[string]any{"household": w.work})
-	if r.Status != 403 || !strings.Contains(r.Raw, "not a member of that household") {
+	if r.Status != 403 || !strings.Contains(r.Raw, "not a member of that space") {
 		t.Fatalf("want 403, got %d %s", r.Status, r.Raw)
 	}
 	if n := len(h.ids(w.alexTok, "vandag_tasks")); n != 0 {
@@ -134,16 +134,16 @@ func TestStampNotMemberForbidden(t *testing.T) {
 	}
 }
 
-func TestStampSeveralWithoutHouseholdRejected(t *testing.T) {
+func TestStampSeveralWithoutSpaceRejected(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	r := h.createTask(w.alexTok, map[string]any{})
-	if r.Status != 400 || !strings.Contains(r.Raw, "several households") {
-		t.Fatalf("want 400 several households, got %d %s", r.Status, r.Raw)
+	if r.Status != 400 || !strings.Contains(r.Raw, "several spaces") {
+		t.Fatalf("want 400 several spaces, got %d %s", r.Status, r.Raw)
 	}
 }
 
-func TestStampOneWithoutHousehold(t *testing.T) {
+func TestStampOneWithoutSpace(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	r := h.createTask(w.samTok, map[string]any{"created_by": w.alexHome})
@@ -184,7 +184,7 @@ func TestStampSuperuserUntouched(t *testing.T) {
 	}
 }
 
-func TestPatchHouseholdRefused(t *testing.T) {
+func TestPatchSpaceRefused(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	c := h.createTask(w.alexTok, map[string]any{"household": w.home})
@@ -197,26 +197,26 @@ func TestPatchHouseholdRefused(t *testing.T) {
 	}
 	rec, _ := h.app.FindRecordById("vandag_tasks", id)
 	if rec.GetString("household") != w.home {
-		t.Fatal("household changed")
+		t.Fatal("space changed")
 	}
 	// A patch that repeats the same household is fine, and so is any other field.
 	r := h.do("PATCH", "/api/collections/vandag_tasks/records/"+id, w.alexTok, map[string]any{"household": w.home, "title": "x"})
 	if r.Status != 200 {
-		t.Fatalf("same household: %d %s", r.Status, r.Raw)
+		t.Fatalf("same space: %d %s", r.Status, r.Raw)
 	}
 }
 
-func TestAssigneeMustBeInTaskHousehold(t *testing.T) {
+func TestAssigneeMustBeInTaskSpace(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	// create
 	r := h.createTask(w.alexTok, map[string]any{"household": w.home, "assignee": []string{w.alexWork}})
 	if r.Status != 400 || !strings.Contains(r.Raw, "Assignee") {
-		t.Fatalf("cross-household assignee on create: %d %s", r.Status, r.Raw)
+		t.Fatalf("cross-space assignee on create: %d %s", r.Status, r.Raw)
 	}
 	r = h.createTask(w.alexTok, map[string]any{"household": w.home, "assignee": []string{w.samHome, w.alexHome}})
 	if r.Status != 200 {
-		t.Fatalf("own-household assignees: %d %s", r.Status, r.Raw)
+		t.Fatalf("own-space assignees: %d %s", r.Status, r.Raw)
 	}
 	id := r.Body["id"].(string)
 	// update
@@ -265,7 +265,7 @@ func TestMemberCannotBeRepointed(t *testing.T) {
 	}
 }
 
-func TestListRulesDoNotLeakHouseholds(t *testing.T) {
+func TestListRulesDoNotLeakSpaces(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	tHome := h.createTask(w.alexTok, map[string]any{"household": w.home}).Body["id"].(string)
@@ -294,7 +294,7 @@ func TestListRulesDoNotLeakHouseholds(t *testing.T) {
 	check("sam", w.samTok, "vandag_members", w.alexHome, w.samHome)
 	check("lee", w.leeTok, "vandag_members", w.leeOther)
 
-	// Direct reads and writes of another household's records are refused.
+	// Direct reads and writes of another space's records are refused.
 	if r := h.do("GET", "/api/collections/vandag_tasks/records/"+tWork, w.samTok, nil); r.Status != 404 {
 		t.Fatalf("sam view work task: %d", r.Status)
 	}
@@ -306,14 +306,14 @@ func TestListRulesDoNotLeakHouseholds(t *testing.T) {
 	}
 }
 
-func TestRecurrenceSpawnsIntoTheRightHousehold(t *testing.T) {
+func TestRecurrenceSpawnsIntoTheRightSpace(t *testing.T) {
 	h := newHH(t)
 	w := h.world()
 	body := func(hh string) map[string]any {
 		return map[string]any{"household": hh, "title": "Bins", "due": "2026-11-25 10:00:00.000Z", "type": "chore",
 			"status": "open", "recurrence": "FREQ=DAILY", "series_id": "shared-series"}
 	}
-	// Same series_id in both households: neither may block the other's spawn.
+	// Same series_id in both spaces: neither may block the other's spawn.
 	home := h.createTask(w.alexTok, body(w.home)).Body["id"].(string)
 	work := h.createTask(w.alexTok, body(w.work)).Body["id"].(string)
 	for _, id := range []string{home, work} {
@@ -324,25 +324,25 @@ func TestRecurrenceSpawnsIntoTheRightHousehold(t *testing.T) {
 	for hh, member := range map[string]string{w.home: w.alexHome, w.work: w.alexWork} {
 		open, err := h.app.FindRecordsByFilter("vandag_tasks", "household = {:h} && status = 'open'", "", 0, 0, map[string]any{"h": hh})
 		if err != nil || len(open) != 1 {
-			t.Fatalf("household %s: want 1 open spawn, got %d (%v)", hh, len(open), err)
+			t.Fatalf("space %s: want 1 open spawn, got %d (%v)", hh, len(open), err)
 		}
 		if open[0].GetString("created_by") != member {
-			t.Fatalf("household %s: created_by %s, want %s", hh, open[0].GetString("created_by"), member)
+			t.Fatalf("space %s: created_by %s, want %s", hh, open[0].GetString("created_by"), member)
 		}
 	}
 }
 
-// ---- POST /api/vandag/households --------------------------------------------
+// ---- POST /api/vandag/spaces --------------------------------------------
 
 func (h *hhEnv) create(tok string, body map[string]any) resp {
-	return h.do("POST", "/api/vandag/households", tok, body)
+	return h.do("POST", "/api/vandag/spaces", tok, body)
 }
 
 func goodBody() map[string]any {
 	return map[string]any{"name": "Work", "timezone": "Europe/London", "member_name": "Alex"}
 }
 
-func TestHouseholdsRouteCreatesBoth(t *testing.T) {
+func TestSpacesRouteCreatesBoth(t *testing.T) {
 	h := newHH(t)
 	id, tok := h.user("alex@example.test")
 	b := goodBody()
@@ -352,10 +352,16 @@ func TestHouseholdsRouteCreatesBoth(t *testing.T) {
 	if r.Status != 200 {
 		t.Fatalf("create: %d %s", r.Status, r.Raw)
 	}
-	hh := r.Body["household"].(map[string]any)
+	hh := r.Body["space"].(map[string]any)
 	m := r.Body["member"].(map[string]any)
+	if _, old := r.Body["household"]; old {
+		t.Fatalf("response still has a household key: %s", r.Raw)
+	}
+	if old := h.do("POST", "/api/vandag/households", tok, goodBody()); old.Status != 404 {
+		t.Fatalf("the old route should not exist: %d %s", old.Status, old.Raw)
+	}
 	if hh["name"] != "Work" || hh["timezone"] != "Europe/London" || len(hh["id"].(string)) != 15 {
-		t.Fatalf("household: %v", hh)
+		t.Fatalf("space: %v", hh)
 	}
 	if m["household"] != hh["id"] || m["user"] != id || m["name"] != "éva" || m["initial"] != "É" ||
 		m["role"] != "adult" || m["color"] != "#1a2b3c" {
@@ -364,14 +370,14 @@ func TestHouseholdsRouteCreatesBoth(t *testing.T) {
 	// The caller can use it straight away: it is the only membership.
 	tr := h.createTask(tok, map[string]any{})
 	if tr.Status != 200 || tr.Body["household"] != hh["id"] || tr.Body["created_by"] != m["id"] {
-		t.Fatalf("task in new household: %d %s", tr.Status, tr.Raw)
+		t.Fatalf("task in new space: %d %s", tr.Status, tr.Raw)
 	}
 	if got := h.ids(tok, "vandag_households"); !got[hh["id"].(string)] || len(got) != 1 {
-		t.Fatalf("households visible: %v", got)
+		t.Fatalf("spaces visible: %v", got)
 	}
 }
 
-func TestHouseholdsRouteValidation(t *testing.T) {
+func TestSpacesRouteValidation(t *testing.T) {
 	h := newHH(t)
 	_, tok := h.user("alex@example.test")
 	set := func(k string, v any) map[string]any { b := goodBody(); b[k] = v; return b }
@@ -409,11 +415,11 @@ func TestHouseholdsRouteValidation(t *testing.T) {
 	}
 	// Only the four good ones were created.
 	if n := len(h.ids(tok, "vandag_households")); n != 4 {
-		t.Fatalf("households after validation errors: %d", n)
+		t.Fatalf("spaces after validation errors: %d", n)
 	}
 }
 
-func TestHouseholdsRouteCap(t *testing.T) {
+func TestSpacesRouteCap(t *testing.T) {
 	h := newHH(t)
 	_, tok := h.user("alex@example.test")
 	_, other := h.user("sam@example.test")
@@ -425,11 +431,11 @@ func TestHouseholdsRouteCap(t *testing.T) {
 		}
 	}
 	r := h.create(tok, goodBody())
-	if r.Status != 400 || r.Body["error"] != "too_many_households" {
+	if r.Status != 400 || r.Body["error"] != "too_many_spaces" {
 		t.Fatalf("11th: %d %s", r.Status, r.Raw)
 	}
 	if n, _ := h.app.CountRecords("vandag_households"); n != 10 {
-		t.Fatalf("households: %d", n)
+		t.Fatalf("spaces: %d", n)
 	}
 	// The cap is per user.
 	if r := h.create(other, goodBody()); r.Status != 200 {
@@ -437,17 +443,17 @@ func TestHouseholdsRouteCap(t *testing.T) {
 	}
 }
 
-func TestHouseholdsRouteNeedsAuth(t *testing.T) {
+func TestSpacesRouteNeedsAuth(t *testing.T) {
 	h := newHH(t)
 	if r := h.create("", goodBody()); r.Status != 401 {
 		t.Fatalf("anonymous: %d %s", r.Status, r.Raw)
 	}
 	if n, _ := h.app.CountRecords("vandag_households"); n != 0 {
-		t.Fatalf("households: %d", n)
+		t.Fatalf("spaces: %d", n)
 	}
 }
 
-func TestHouseholdsRouteIsAtomic(t *testing.T) {
+func TestSpacesRouteIsAtomic(t *testing.T) {
 	h := newHH(t)
 	_, tok := h.user("alex@example.test")
 	h.app.OnRecordCreate("vandag_members").BindFunc(func(e *core.RecordEvent) error {
@@ -465,7 +471,7 @@ func TestHouseholdsRouteIsAtomic(t *testing.T) {
 	hs, _ := h.app.CountRecords("vandag_households")
 	ms, _ := h.app.CountRecords("vandag_members")
 	if hs != 0 || ms != 0 {
-		t.Fatalf("left behind: %d households, %d members", hs, ms)
+		t.Fatalf("left behind: %d spaces, %d members", hs, ms)
 	}
 }
 
@@ -476,14 +482,14 @@ func TestCompletedByAndRotationShapesAreChecked(t *testing.T) {
 		return []map[string]any{{"member": m, "done_at": "2026-11-25 10:00:00.000Z"}}
 	}
 	bad := map[string]map[string]any{
-		"completed_by other household": {"completed_by": done(w.alexWork)},
-		"completed_by not an array":    {"completed_by": map[string]any{"member": w.samHome}},
-		"completed_by string":          {"completed_by": "x"},
-		"completed_by no member":       {"completed_by": []map[string]any{{"done_at": "x"}}},
-		"completed_by ids":             {"completed_by": []string{w.samHome}},
-		"rotation string":              {"rotation": w.alexWork},
-		"rotation object":              {"rotation": map[string]any{"a": w.samHome}},
-		"rotation numbers":             {"rotation": []int{1, 2}},
+		"completed_by other space":  {"completed_by": done(w.alexWork)},
+		"completed_by not an array": {"completed_by": map[string]any{"member": w.samHome}},
+		"completed_by string":       {"completed_by": "x"},
+		"completed_by no member":    {"completed_by": []map[string]any{{"done_at": "x"}}},
+		"completed_by ids":          {"completed_by": []string{w.samHome}},
+		"rotation string":           {"rotation": w.alexWork},
+		"rotation object":           {"rotation": map[string]any{"a": w.samHome}},
+		"rotation numbers":          {"rotation": []int{1, 2}},
 	}
 	for name, extra := range bad {
 		body := map[string]any{"household": w.home}
@@ -527,7 +533,7 @@ func TestCompletedByAndRotationShapesAreChecked(t *testing.T) {
 	}
 }
 
-func TestHouseholdsRouteCapHoldsUnderConcurrency(t *testing.T) {
+func TestSpacesRouteCapHoldsUnderConcurrency(t *testing.T) {
 	h := newHH(t)
 	_, tok := h.user("alex@example.test")
 	var wg sync.WaitGroup

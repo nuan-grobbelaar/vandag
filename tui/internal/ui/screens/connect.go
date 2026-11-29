@@ -33,10 +33,10 @@ const (
 	StageWaiting                       // the code is shown; polling for approval
 	StageFinishing                     // approved: fetching who this is
 	StageFailed                        // an error, with a retry
-	StagePick                          // signed in; choosing which household to open (§11.9)
+	StagePick                          // signed in; choosing which space to open (§11.9)
 )
 
-// PickRow is one household on the picker.
+// PickRow is one space on the picker.
 type PickRow struct{ Name, ID string }
 
 // ConnectIntent is what a key press asks the root to do.
@@ -174,13 +174,13 @@ func (c Connect) ShowCode(userCode, uri, complete string, opened bool, expires t
 // Finishing says the browser approved and the app is loading who signed in.
 func (c Connect) Finishing() Connect { c.stage = StageFinishing; return c }
 
-// ShowPick shows the household picker with rows.
+// ShowPick shows the space picker with rows.
 func (c Connect) ShowPick(rows []PickRow) Connect {
 	c.stage, c.picks, c.sel = StagePick, append([]PickRow(nil), rows...), 0
 	return c
 }
 
-// BeginFinishing shows "opening…" while the chosen household's session is built.
+// BeginFinishing shows "opening…" while the chosen space's session is built.
 func (c Connect) BeginFinishing() (Connect, tea.Cmd) {
 	c.stage = StageFinishing
 	return c, c.spin.Tick
@@ -382,7 +382,7 @@ func (c Connect) View() string {
 		label = "SIGN IN"
 		body = pad(wrapped(c.spin.View()+"approved — signing you in…", tw, lipgloss.NewStyle(), 0))
 	case StagePick:
-		label, focused = "CHOOSE A HOUSEHOLD", true
+		label, focused = "CHOOSE A SPACE", true
 		for i, p := range c.picks {
 			line := "  " + th.Muted.Render("  ") + domain.SanitizeText(p.Name)
 			if i == c.sel {
@@ -392,7 +392,7 @@ func (c Connect) View() string {
 		}
 		body = append(body, blank)
 		body = append(body, pad(wrapped("enter  choose    esc  change server", tw, th.Muted, 3))...)
-		intro = wrapped("This account is in several households. The choice is kept for this context.", w-2, th.Muted, 6)
+		intro = wrapped("This account is in several spaces. The choice is kept for this context.", w-2, th.Muted, 6)
 	case StageFailed:
 		label = "SIGN-IN FAILED"
 		body = append(body, pad(wrapped(c.fail, tw, th.LateBadge, 0))...)

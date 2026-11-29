@@ -29,14 +29,14 @@ type Mode = 'view' | 'edit';
 export function TaskPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
-  const { householdTimezone, me } = useAuth();
+  const { spaceTimezone, me } = useAuth();
   const { members } = useMembers();
   const { tasks, loading } = useTasks();
   const { attempt, notify } = useToast();
   const stuck = usePendingTaskOps().stuck.has(taskId ?? '');
 
   const task = tasks.find((t) => t.id === taskId);
-  const tz = householdTimezone ?? 'UTC';
+  const tz = spaceTimezone ?? 'UTC';
 
   const [mode, setMode] = useState<Mode>('view');
   const [title, setTitle] = useState('');
@@ -140,7 +140,7 @@ export function TaskPage() {
     const viewerId = me?.id ?? '';
     const done = isTaskDoneFor(task, viewerId);
     // Everyone can toggle a single-assignee/unassigned task (unchanged,
-    // matches the household's "everyone can do everything" trust model).
+    // matches the space's "everyone can do everything" trust model).
     // A multi-assign task can only be toggled by an actual assignee — a
     // creator just watching, or anyone else, gets a read-only checkbox.
     const canToggle = task.assignee.length <= 1 || (!!me && task.assignee.includes(me.id));

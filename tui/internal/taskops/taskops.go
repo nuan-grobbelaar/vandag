@@ -34,7 +34,7 @@ type Writer interface {
 	// domain.ClaimPatch) to a task and returns the saved record.
 	UpdateTask(ctx context.Context, id string, patch map[string]any) (domain.Task, error)
 	// CreateTask POSTs a body from domain.QuickAddPayload / NewTaskPayload and
-	// returns the saved record. The client never sends household or
+	// returns the saved record. The client never sends space or
 	// created_by; the server stamps them.
 	CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error)
 	// DeleteTask removes a task.
@@ -238,7 +238,7 @@ func ReplayFunc(w Writer, saved map[string]domain.Task, check func(context.Conte
 // Overlay lays queued writes over tasks (useTasks.ts): queued creates add a
 // temporary task (old has the copy the user already sees, if any), queued
 // deletes hide the record, queued updates are applied, oldest first so a later
-// edit wins on the same field. It never modifies tasks. household and me
+// edit wins on the same field. It never modifies tasks. space and me
 // stamp a queued create, as the server will.
 func Overlay(tasks, old []domain.Task, entries []writequeue.Entry, household domain.HouseholdID, me domain.MemberID) []domain.Task {
 	if len(entries) == 0 {

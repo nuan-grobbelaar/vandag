@@ -29,9 +29,9 @@ export interface QueueEntry {
    */
   plainEdit?: boolean;
   /**
-   * Optional: the household the change was made in (set by mutations.ts).
-   * Only the active household's entries are replayed or shown. Absent on
-   * entries queued before several households existed (see queueScope.ts).
+   * Optional: the space the change was made in (set by mutations.ts).
+   * Only the active space's entries are replayed or shown. Absent on
+   * entries queued before several spaces existed (see queueScope.ts).
    */
   household?: string;
   /** Optional: the user (id) who made it; only that user's session replays or shows it. Absent on old entries. */

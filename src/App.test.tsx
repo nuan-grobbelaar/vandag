@@ -1,4 +1,4 @@
-// The shell with several households: the account link, the "choose" banner,
+// The shell with several spaces: the account link, the "choose" banner,
 // and the wall tablet (kiosk) staying as it was (docs/tui-design.md §11.10.2).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -32,8 +32,8 @@ beforeEach(() => {
     isAuthenticated: true,
     ready: true,
     isKiosk: false,
-    needsHouseholdChoice: false,
-    household: { id: 'h1', name: 'Home' },
+    needsSpaceChoice: false,
+    space: { id: 'h1', name: 'Home' },
   };
 });
 afterEach(cleanup);
@@ -46,26 +46,26 @@ describe('App shell', () => {
     expect(screen.getByRole('button', { name: /back/i })).toBeTruthy();
   });
 
-  it('one household, nothing pending: no choose banner', () => {
+  it('one space, nothing pending: no choose banner', () => {
     renderAt('/inbox');
     expect(screen.queryByText(/you are in several/i)).toBeNull();
   });
 
-  it('several households and no saved choice: a banner names the one shown and links to the account page', () => {
-    a.auth = { ...a.auth, needsHouseholdChoice: true };
+  it('several spaces and no saved choice: a banner names the one shown and links to the account page', () => {
+    a.auth = { ...a.auth, needsSpaceChoice: true };
     renderAt('/inbox');
     const banner = screen.getByText(/Showing Home — you are in several/);
     expect(banner.closest('a')?.getAttribute('href')).toBe('/account');
   });
 
   it('no banner on the account page itself (the switcher is right there)', () => {
-    a.auth = { ...a.auth, needsHouseholdChoice: true };
+    a.auth = { ...a.auth, needsSpaceChoice: true };
     renderAt('/account');
     expect(screen.queryByText(/you are in several/i)).toBeNull();
   });
 
   it('kiosk: no account link and no banner, the cycler still runs', () => {
-    a.auth = { ...a.auth, isKiosk: true, needsHouseholdChoice: true };
+    a.auth = { ...a.auth, isKiosk: true, needsSpaceChoice: true };
     renderAt('/inbox');
     expect(screen.queryByRole('link', { name: 'Account' })).toBeNull();
     expect(screen.queryByText(/you are in several/i)).toBeNull();

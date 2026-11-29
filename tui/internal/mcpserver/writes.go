@@ -28,7 +28,7 @@ type WriteResult struct {
 	Message string `json:"message"`
 	// Task is the task after the change (for "queued", as it will be).
 	Task *TaskView `json:"task,omitempty"`
-	// Date is the task's resolved due day (yyyy-MM-dd, household timezone),
+	// Date is the task's resolved due day (yyyy-MM-dd, space timezone),
 	// whatever relative form (today, tomorrow) was asked for; empty = no date.
 	Date string `json:"date,omitempty"`
 	// NextOccurrences, for a repeating chore: the server's next dates, the

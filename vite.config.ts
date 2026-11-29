@@ -23,7 +23,7 @@ export default defineConfig({
         id: '/',
         name: 'Vandag',
         short_name: 'Vandag',
-        description: 'Shared household day planner',
+        description: 'Shared day planner',
         start_url: '/',
         scope: '/',
         display: 'standalone',

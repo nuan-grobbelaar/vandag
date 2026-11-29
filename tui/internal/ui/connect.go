@@ -40,11 +40,11 @@ import (
 	"vandag/tui/internal/writequeue"
 )
 
-// Identity names an account: one user on one server, in the household the
+// Identity names an account: one user on one server, in the space the
 // context chose (§11.9; "" for a context that has not, which keeps the files
-// of before several households). The offline queue, the read cache and the
+// of before several spaces). The offline queue, the read cache and the
 // seen stamp are all kept per Identity.
-type Identity struct{ Server, User, Household string }
+type Identity struct{ Server, User, Space string }
 
 // Session is everything a signed-in account needs, built by Connector.Finish
 // (and by main at start). Queue, Cache and Seen are nil when Finish was told
@@ -91,8 +91,8 @@ type Connector struct {
 	// there is no usable token (then a device code follows).
 	Restore     func(ctx context.Context, base string, cur Identity) (Session, error)
 	RestoreBase string
-	// Choice, when set, opens the screen on the household picker: the stored
-	// sign-in works but the account is in several households (§11.9).
+	// Choice, when set, opens the screen on the space picker: the stored
+	// sign-in works but the account is in several spaces (§11.9).
 	Choice *ChoiceError
 }
 
@@ -112,28 +112,28 @@ func (e *UserError) Error() string { return e.Msg }
 func (e *UserError) Unwrap() error { return e.Err }
 
 // NoMemberError is Finish's answer when the login is not linked to a
-// household member (§5.1: the screen shows it and stops).
+// space member (§5.1: the screen shows it and stops).
 type NoMemberError struct{ Email string }
 
 func (e *NoMemberError) Error() string {
-	return fmt.Sprintf("this login (%s) is not linked to a household member; ask an admin to link it", e.Email)
+	return fmt.Sprintf("this login (%s) is not linked to a space member; ask an admin to link it", e.Email)
 }
 
-// HouseholdOption is one household an account can work on: its id and name
+// SpaceOption is one space an account can work on: its id and name
 // (server text: shown sanitised) and the account's member in it.
-type HouseholdOption struct {
+type SpaceOption struct {
 	ID, Name string
 	Member   domain.Member
 }
 
-// ChoiceError is the answer of a sign-in that cannot say which household to
+// ChoiceError is the answer of a sign-in that cannot say which space to
 // open (§11.9.6): the account is in several and the context names none. The
 // Connect screen shows the options; Pick builds the session on the chosen one
 // (and remembers the choice). CLI and MCP just report it.
 type ChoiceError struct {
-	Options []HouseholdOption
+	Options []SpaceOption
 	Email   string
-	Pick    func(ctx context.Context, opt HouseholdOption, cur Identity) (Session, error)
+	Pick    func(ctx context.Context, opt SpaceOption, cur Identity) (Session, error)
 }
 
 func (e *ChoiceError) Error() string {
@@ -141,7 +141,7 @@ func (e *ChoiceError) Error() string {
 	for i, o := range e.Options {
 		parts[i] = fmt.Sprintf("%s (%s)", domain.SanitizeText(o.Name), domain.SanitizeText(o.ID))
 	}
-	return "this account is in several households: " + strings.Join(parts, ", ")
+	return "this account is in several spaces: " + strings.Join(parts, ", ")
 }
 
 // WithSession returns c with the account-specific fields of s.
@@ -316,7 +316,7 @@ func pickRows(ce *ChoiceError) []screens.PickRow {
 	return rows
 }
 
-// startPick builds the session on household number i of the choice.
+// startPick builds the session on space number i of the choice.
 func (m Model) startPick(i int) (tea.Model, tea.Cmd) {
 	ce := m.choice
 	if ce == nil || ce.Pick == nil || i < 0 || i >= len(ce.Options) {
@@ -441,7 +441,7 @@ func (m Model) onConnect(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.err != nil {
 			var ce *ChoiceError
-			if errors.As(msg.err, &ce) { // signed in; several households and none chosen
+			if errors.As(msg.err, &ce) { // signed in; several spaces and none chosen
 				m.choice = ce
 				m.connect = m.connect.ShowPick(pickRows(ce))
 				return m.sync(), nil

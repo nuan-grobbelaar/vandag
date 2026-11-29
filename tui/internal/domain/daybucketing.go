@@ -7,7 +7,7 @@ package domain
 // Differences forced by the language, applied uniformly:
 //   - Everything that reads "now" (`new Date()` / Date.now() in TS) takes a
 //     `now time.Time` parameter instead.
-//   - The household timezone is an IANA name, resolved with
+//   - The space timezone is an IANA name, resolved with
 //     time.LoadLocation (never time.Local). date-fns-tz throws a RangeError
 //     on an unknown zone; here an unknown zone falls back to UTC. Use
 //     LoadHouseholdLocation first if you want to surface that error.
@@ -85,8 +85,8 @@ func isUTCMidnight(t time.Time) bool {
 // taskDayKey). An all-day task has no time of day: an `all_day` task's Due that
 // is exactly 00:00:00.000 UTC takes its date from the UTC date (older data and
 // other writers store UTC midnight, which reads a day early in zones behind
-// UTC); everything else uses the household-local date. Current writers store
-// all-day tasks at household-local midnight, which this leaves alone. Only
+// UTC); everything else uses the space-local date. Current writers store
+// all-day tasks at space-local midnight, which this leaves alone. Only
 // task.Due gets the rule; done_at etc. are real instants.
 func TaskDayKey(task Task, instant string, loc *time.Location) (string, bool) {
 	t, ok := ParsePBTime(instant)
@@ -240,8 +240,8 @@ func split(relevant []Task, instant func(Task) string) DayBuckets {
 // BucketTasksForDay ports bucketTasksForDay. `now` replaces new Date().
 // A task done for memberID shows on the day they finished it
 // (EffectiveDueFor), including their part of a still-open shared task.
-func BucketTasksForDay(tasks []Task, memberID MemberID, householdTimezone string, now time.Time) DayBuckets {
-	loc := mustLoc(householdTimezone)
+func BucketTasksForDay(tasks []Task, memberID MemberID, spaceTimezone string, now time.Time) DayBuckets {
+	loc := mustLoc(spaceTimezone)
 	todayKey := dayKey(now, loc)
 
 	var relevant []Task
@@ -265,9 +265,9 @@ func BucketTasksForDay(tasks []Task, memberID MemberID, householdTimezone string
 }
 
 // BucketAssignedTasksForTomorrow ports bucketAssignedTasksForTomorrow.
-// Tomorrow is today's household day key + 1 calendar day (AddDaysToKey).
-func BucketAssignedTasksForTomorrow(tasks []Task, memberID MemberID, householdTimezone string, now time.Time) DayBuckets {
-	loc := mustLoc(householdTimezone)
+// Tomorrow is today's space day key + 1 calendar day (AddDaysToKey).
+func BucketAssignedTasksForTomorrow(tasks []Task, memberID MemberID, spaceTimezone string, now time.Time) DayBuckets {
+	loc := mustLoc(spaceTimezone)
 	tomorrowKey := AddDaysToKey(dayKey(now, loc), 1)
 
 	var relevant []Task
@@ -282,24 +282,24 @@ func BucketAssignedTasksForTomorrow(tasks []Task, memberID MemberID, householdTi
 	return split(relevant, func(t Task) string { return t.Due })
 }
 
-// DaysOverdue: whole household-calendar days between due's day and today;
+// DaysOverdue: whole space-calendar days between due's day and today;
 // 0 if due today/future (or unparseable). Treats due as a timed instant; use
 // DaysOverdueFor for a task so the all-day UTC-midnight rule applies.
-func DaysOverdue(due string, householdTimezone string, now time.Time) int {
-	return daysOverdue(Task{Due: due}, householdTimezone, now)
+func DaysOverdue(due string, spaceTimezone string, now time.Time) int {
+	return daysOverdue(Task{Due: due}, spaceTimezone, now)
 }
 
 // DaysOverdueFor is DaysOverdue for a task (port of daysOverdueFor): 0 without
 // a due, and an all-day task at UTC midnight counts by its UTC date.
-func DaysOverdueFor(task Task, householdTimezone string, now time.Time) int {
+func DaysOverdueFor(task Task, spaceTimezone string, now time.Time) int {
 	if task.Due == "" {
 		return 0
 	}
-	return daysOverdue(task, householdTimezone, now)
+	return daysOverdue(task, spaceTimezone, now)
 }
 
-func daysOverdue(task Task, householdTimezone string, now time.Time) int {
-	loc := mustLoc(householdTimezone)
+func daysOverdue(task Task, spaceTimezone string, now time.Time) int {
+	loc := mustLoc(spaceTimezone)
 	todayKey := dayKey(now, loc)
 	dueKey, ok := TaskDayKey(task, task.Due, loc)
 	if !ok || dueKey >= todayKey {
@@ -310,18 +310,18 @@ func daysOverdue(task Task, householdTimezone string, now time.Time) int {
 	return int((today.Sub(d).Hours() + 12) / 24) // exact multiples of 24h; Round()
 }
 
-// FormatTaskTime formats due as "HH:mm" in the household zone. "" if unparseable.
-func FormatTaskTime(due string, householdTimezone string) string {
+// FormatTaskTime formats due as "HH:mm" in the space zone. "" if unparseable.
+func FormatTaskTime(due string, spaceTimezone string) string {
 	t, ok := ParsePBTime(due)
 	if !ok {
 		return ""
 	}
-	return t.In(mustLoc(householdTimezone)).Format("15:04")
+	return t.In(mustLoc(spaceTimezone)).Format("15:04")
 }
 
 // FormatTaskDueDateTime: "31 Jul, 13:00" for timed, "31 Jul" for all-day,
 // "" when no due. Month abbreviations are English (date-fns en-US default).
-func FormatTaskDueDateTime(task Task, householdTimezone string) string {
+func FormatTaskDueDateTime(task Task, spaceTimezone string) string {
 	if task.Due == "" {
 		return ""
 	}
@@ -331,10 +331,10 @@ func FormatTaskDueDateTime(task Task, householdTimezone string) string {
 	}
 	if task.AllDay {
 		// Format the (floating) day key itself, so the UTC-midnight rule holds.
-		key, _ := TaskDayKey(task, task.Due, mustLoc(householdTimezone))
+		key, _ := TaskDayKey(task, task.Due, mustLoc(spaceTimezone))
 		d, _ := time.Parse(dayKeyLayout, key)
 		return d.Format("2 Jan")
 	}
-	date := t.In(mustLoc(householdTimezone)).Format("2 Jan")
-	return date + ", " + FormatTaskTime(task.Due, householdTimezone)
+	date := t.In(mustLoc(spaceTimezone)).Format("2 Jan")
+	return date + ", " + FormatTaskTime(task.Due, spaceTimezone)
 }

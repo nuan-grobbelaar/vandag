@@ -451,7 +451,7 @@ func TestSignInDeniedAndNoLinkedMemberAreMessages(t *testing.T) {
 	t.Run("no linked member", func(t *testing.T) {
 		d, _, _ := run(t, func(a *e2eAPI) { a.user = "u9"; a.pending = 0 })
 		v := d.text()
-		if !strings.Contains(v, "u9@example.com") || !strings.Contains(v, "not linked to a household member") || strings.Contains(v, "ALEX'S DAY") {
+		if !strings.Contains(v, "u9@example.com") || !strings.Contains(v, "not linked to a space member") || strings.Contains(v, "ALEX'S DAY") {
 			t.Fatalf("\n%s", v)
 		}
 		if strings.Contains(v, testToken) {

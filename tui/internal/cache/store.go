@@ -1,5 +1,5 @@
 // Package cache keeps the last successfully loaded members, tasks and
-// household on disk, the TUI's counterpart of the web app's M5 read cache
+// space on disk, the TUI's counterpart of the web app's M5 read cache
 // (DataContext.tsx). It is read at cold start only when the load fails with a
 // network failure, so the app opens on what it knew last and says OFFLINE.
 //

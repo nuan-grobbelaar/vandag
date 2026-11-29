@@ -27,8 +27,8 @@ function task(over: Partial<Task>): Task {
   };
 }
 
-// An all-day task on `label` (the household day), as stored by the current
-// writers (household-local midnight) and by older data (UTC midnight).
+// An all-day task on `label` (the space day), as stored by the current
+// writers (space-local midnight) and by older data (UTC midnight).
 // `noon` is local noon of that day, as a UTC instant.
 const cases = [
   { name: 'New York', tz: 'America/New_York', label: '31 Jul', utcMid: '2025-07-31T00:00:00.000Z', localMid: '2025-07-31T04:00:00.000Z', noon: '2025-07-31T16:00:00.000Z' },
@@ -78,7 +78,7 @@ describe('UTC-midnight rule scope', () => {
     expect(formatTaskDueDateTime(task({ due: '2025-07-31 00:00:00.000Z', all_day: true }), NY)).toBe('31 Jul');
   });
 
-  it('a timed task at UTC midnight still uses the household-local date', () => {
+  it('a timed task at UTC midnight still uses the space-local date', () => {
     expect(formatTaskDueDateTime(task({ due: '2025-07-31 00:00:00.000Z' }), NY)).toBe('30 Jul, 20:00');
   });
 

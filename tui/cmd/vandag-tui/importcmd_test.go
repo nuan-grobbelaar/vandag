@@ -1,7 +1,7 @@
 package main
 
 // `vandag-tui import` (docs/tui-design.md §11.10.5): copying a local context
-// into a household on a fake server.
+// into a space on a fake server.
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 	"vandag/tui/internal/pbapi"
 )
 
-// impAPI is a server with user u1 in households A (with Kim) and B. Creating a
+// impAPI is a server with user u1 in spaces A (with Kim) and B. Creating a
 // task whose id exists answers PocketBase's validation_not_unique; titles in
 // refuse are answered 400, titles in boom 500.
 type impAPI struct {
@@ -126,7 +126,7 @@ func newImpAPI(t *testing.T) *impAPI {
 
 func (a *impAPI) postCount() int { a.mu.Lock(); defer a.mu.Unlock(); return a.posts }
 
-// importSetup: contexts "home" (server, household A, current) and "work" (local),
+// importSetup: contexts "home" (server, space A, current) and "work" (local),
 // the local file holding the given tasks.
 func importSetup(t *testing.T, a *impAPI, seed func(st *localstore.Store, me string)) tuiDeps {
 	t.Helper()
@@ -137,8 +137,8 @@ func importSetup(t *testing.T, a *impAPI, seed func(st *localstore.Store, me str
 		contextsPath: filepath.Join(dir, "contexts.json"), statePath: filepath.Join(dir, "state.json"),
 		seenPath: filepath.Join(dir, "seen.json"), localDir: filepath.Join(dir, "local")}
 	d.writeCtx(t, `{"version":1,"current":"home","contexts":{
-	  "home":{"kind":"server","server":"`+a.srv.URL+`","household":"`+hhA+`"},
-	  "other":{"kind":"server","server":"`+a.srv.URL+`","household":"`+hhB+`"},
+	  "home":{"kind":"server","server":"`+a.srv.URL+`","space":"`+hhA+`"},
+	  "other":{"kind":"server","server":"`+a.srv.URL+`","space":"`+hhB+`"},
 	  "work":{"kind":"local","name":"Sam"}}}`)
 	st, err := localstore.Open(localstore.Options{Path: localFile(d, "work"), Context: "work", Member: "Sam", Timezone: "UTC"})
 	if err != nil {
@@ -188,7 +188,7 @@ func TestImportCopiesTasksIntoTheCurrentHouseholdAndMapsTheMember(t *testing.T) 
 	for _, b := range a.bodies {
 		byID[b["id"].(string)] = b
 		if b["household"] != hhA {
-			t.Errorf("household %v", b["household"])
+			t.Errorf("space %v", b["household"])
 		}
 	}
 	plain, bins, inbox := byID["loc000000000001"], byID["loc000000000003"], byID["loc000000000002"]
@@ -228,16 +228,16 @@ func TestImportIsIdempotent(t *testing.T) {
 func TestImportIntoANamedContextAndAnIdTakenElsewhere(t *testing.T) {
 	a := newImpAPI(t)
 	d := importSetup(t, a, seedWork(t))
-	// one id is held by a record of household C: another household's, not "already imported"
+	// one id is held by a record of space C: another space's, not "already imported"
 	a.tasks = []domain.Task{{ID: "loc000000000002", Household: hhC, Title: "Not ours"}}
 	code, out, errOut := runImport(d, "--from", "work", "--into", "other")
 	if code != 1 || !strings.Contains(out, "Imported 2, skipped 0 (already there), failed 1") ||
-		!strings.Contains(errOut, "Inbox one: its id is taken by a record outside this household") {
+		!strings.Contains(errOut, "Inbox one: its id is taken by a record outside this space") {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)
 	}
 	for _, b := range a.bodies {
 		if b["household"] != hhB || (b["assignee"] != nil && len(b["assignee"].([]any)) > 0 && b["assignee"].([]any)[0] != "mem0000000000b1") {
-			t.Errorf("not household B / member b1: %v", b)
+			t.Errorf("not space B / member b1: %v", b)
 		}
 	}
 }
@@ -319,11 +319,11 @@ func TestImportNeedsASignInAndAHouseholdChoice(t *testing.T) {
 	// several memberships and the context names none: one line saying how to choose
 	d = importSetup(t, a, seedWork(t))
 	d.writeCtx(t, `{"version":1,"current":"home","contexts":{"home":{"kind":"server","server":"`+a.srv.URL+`"},"work":{"kind":"local"}}}`)
-	if code, _, errOut := runImport(d, "--from", "work"); code != 1 || !strings.Contains(errOut, "several households") {
+	if code, _, errOut := runImport(d, "--from", "work"); code != 1 || !strings.Contains(errOut, "several spaces") {
 		t.Fatalf("%d %q", code, errOut)
 	}
 	if a.postCount() != 0 {
-		t.Fatal("sent without a household")
+		t.Fatal("sent without a space")
 	}
 }
 
@@ -368,7 +368,7 @@ func TestImportIdTakenCheckOnlyBlamesAnotherHouseholdOnNotFound(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		want   string
-	}{{404, "outside this household"}, {500, "checking whether it is ours failed"}} {
+	}{{404, "outside this space"}, {500, "checking whether it is ours failed"}} {
 		a := newImpAPI(t)
 		d := importSetup(t, a, seedWork(t))
 		a.tasks = []domain.Task{{ID: "loc000000000002", Household: hhC, Title: "Not ours"}}
@@ -377,8 +377,8 @@ func TestImportIdTakenCheckOnlyBlamesAnotherHouseholdOnNotFound(t *testing.T) {
 		if !strings.Contains(errOut, "Inbox one: ") || !strings.Contains(errOut, tc.want) {
 			t.Errorf("GET %d: %q", tc.status, errOut)
 		}
-		if tc.status == 500 && (strings.Contains(errOut, "outside this household") || !strings.Contains(errOut, "HTTP 500")) {
-			t.Errorf("a 500 was blamed on another household: %q", errOut)
+		if tc.status == 500 && (strings.Contains(errOut, "outside this space") || !strings.Contains(errOut, "HTTP 500")) {
+			t.Errorf("a 500 was blamed on another space: %q", errOut)
 		}
 	}
 }

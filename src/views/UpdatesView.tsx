@@ -14,11 +14,11 @@ import { formatTaskDueDateTime } from '../data/dayBucketing';
 // list.
 export function UpdatesView() {
   const navigate = useNavigate();
-  const { householdTimezone } = useAuth();
+  const { spaceTimezone } = useAuth();
   const { members } = useMembers();
   const { newTasks } = useUpdates();
 
-  if (!householdTimezone) {
+  if (!spaceTimezone) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
@@ -31,7 +31,7 @@ export function UpdatesView() {
   return (
     <div className="mx-[18px] my-4 border-2 border-ink">
       {sorted.map((task) => {
-        const due = formatTaskDueDateTime(task, householdTimezone);
+        const due = formatTaskDueDateTime(task, spaceTimezone);
         const creatorName = members.find((m) => m.id === task.created_by)?.name ?? 'Someone';
         return (
           <div

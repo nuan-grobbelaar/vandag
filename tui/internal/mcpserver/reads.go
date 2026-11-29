@@ -18,17 +18,17 @@ import (
 
 type whoamiIn struct{}
 
-type householdOut struct {
+type spaceOut struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Timezone string `json:"timezone"`
 }
 
 type whoamiOut struct {
-	Member    memberOut    `json:"member"`
-	Household householdOut `json:"household"`
-	Server    string       `json:"server,omitempty"`
-	// Today is the date now in the household's timezone.
+	Member memberOut `json:"member"`
+	Space  spaceOut  `json:"space"`
+	Server string    `json:"server,omitempty"`
+	// Today is the date now in the space's timezone.
 	Today string `json:"today"`
 	// QueuedWrites are changes waiting on this machine to sync.
 	QueuedWrites int `json:"queued_writes"`
@@ -44,7 +44,7 @@ func (s *Service) whoami(ctx context.Context, l *live, _ whoamiIn) (whoamiOut, e
 	me, _ := memberOrMe(d, l, "")
 	return whoamiOut{
 		Member:       memberRow(me, l.Me.ID),
-		Household:    householdOut{ID: safeID(d.Household.ID), Name: d.Household.Name, Timezone: d.tz},
+		Space:        spaceOut{ID: safeID(d.Household.ID), Name: d.Household.Name, Timezone: d.tz},
 		Server:       s.cfg.Server,
 		Today:        domain.TodayKey(s.cfg.Now(), d.tz),
 		QueuedWrites: l.queued(),
@@ -159,7 +159,7 @@ type listTasksIn struct {
 }
 
 type dayGroup struct {
-	// Day is yyyy-MM-dd in the household timezone, or "no-date".
+	// Day is yyyy-MM-dd in the space timezone, or "no-date".
 	Day     string     `json:"day"`
 	Weekday string     `json:"weekday,omitempty"`
 	Tasks   []TaskView `json:"tasks"`
@@ -317,7 +317,7 @@ func (s *Service) getTask(ctx context.Context, l *live, in getTaskIn) (getTaskOu
 		// a task created offline is not on the server yet
 		for _, e := range queued {
 			if e.Action == writequeue.Create && e.TempID == in.ID {
-				t, err = taskops.TempTask(in.ID, l.Household, l.Me.ID, e.Data), nil
+				t, err = taskops.TempTask(in.ID, l.Space, l.Me.ID, e.Data), nil
 			}
 		}
 		if err != nil {

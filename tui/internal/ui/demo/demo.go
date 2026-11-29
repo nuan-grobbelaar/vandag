@@ -130,7 +130,7 @@ func (s *Store) spawnNext(d *ui.Data, done domain.Task) {
 }
 
 // CreateTask implements ui.Writer: it stores the task like the server would
-// (new id, created_by = Me, the household, timestamps) so it survives a
+// (new id, created_by = Me, the space, timestamps) so it survives a
 // reload, and returns the saved record.
 func (s *Store) CreateTask(_ context.Context, payload map[string]any) (domain.Task, error) {
 	s.mu.Lock()
@@ -158,7 +158,7 @@ func (s *Store) DeleteTask(_ context.Context, id string) error {
 	return fmt.Errorf("demo: no task %q", id)
 }
 
-// Data builds a small household around the Amsterdam calendar day of now.
+// Data builds a small space around the Amsterdam calendar day of now.
 func Data(now time.Time) ui.Data {
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -171,7 +171,7 @@ func Data(now time.Time) ui.Data {
 	at := func(offset, hh, mm int) string {
 		return pb(day.AddDate(0, 0, offset).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute))
 	}
-	// allDay is an all-day due on day+offset, stored at household-local
+	// allDay is an all-day due on day+offset, stored at space-local
 	// midnight of that day, which is what the web form and quick add send.
 	allDay := func(offset int) string {
 		d := day.AddDate(0, 0, offset)

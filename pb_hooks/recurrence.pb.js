@@ -11,7 +11,7 @@
 //
 // This runs via $app.save(), not the HTTP API, so stamp.pb.js's
 // onRecordCreateRequest hook does NOT fire for the new record — household
-// and created_by are copied from the completed record directly instead.
+// (the task's space) and created_by are copied from the completed record directly instead.
 //
 // Every helper is nested INSIDE the onRecordAfterUpdateSuccess callback on
 // purpose: PocketBase's goja VM doesn't keep this file's top-level
@@ -37,7 +37,7 @@ onRecordAfterUpdateSuccess((e) => {
       interval: parts.INTERVAL ? parseInt(parts.INTERVAL, 10) || 1 : 1,
       byday: parts.BYDAY ? parts.BYDAY.split(",").map((s) => s.trim().toUpperCase()) : null,
       bymonthday: parts.BYMONTHDAY ? parseInt(parts.BYMONTHDAY, 10) : null,
-      // Household's UTC offset in minutes at creation time (§ client
+      // Space's UTC offset in minutes at creation time (§ client
       // QuickAdd.tsx) — goja has no Intl support (confirmed: typeof Intl
       // is "undefined"), so this hook can't resolve an IANA tz name itself.
       tzOffsetMin: parts.TZOFFSET !== undefined ? parseInt(parts.TZOFFSET, 10) || 0 : 0,
@@ -150,12 +150,12 @@ onRecordAfterUpdateSuccess((e) => {
         throw new Error("unsupported FREQ: " + freq);
       }
 
-      // Shift into "household-local-as-if-UTC" space before doing any
+      // Shift into "space-local-as-if-UTC" space before doing any
       // weekday/day-of-month math, then shift back at the end — the real
       // stored `due` is a UTC instant, but BYDAY/BYMONTHDAY must match the
-      // household's own calendar day, not whatever day that UTC instant
+      // space's own calendar day, not whatever day that UTC instant
       // happens to fall on (see the QuickAdd.tsx comment on floatingDtstart
-      // for the concrete bug this fixes: TH selected + UTC+2 household
+      // for the concrete bug this fixes: TH selected + UTC+2 space
       // produced Friday occurrences).
       const tzOffsetMs = tzOffsetMin * 60 * 1000;
       const currentDueMs = e.record.getDateTime("due").unix() * 1000;

@@ -31,7 +31,7 @@ import (
 //
 // and needs a date. See rrule.go for the string.
 //
-// So an all-day task is stored as household-local midnight of its day (not
+// So an all-day task is stored as space-local midnight of its day (not
 // UTC midnight), with all_day true; a task with no date sends due null and
 // leaves all_day out.
 
@@ -40,8 +40,8 @@ type When int
 
 const (
 	WhenNone     When = iota // no date: due null (the web form's empty date)
-	WhenToday                // today in the household zone
-	WhenTomorrow             // tomorrow in the household zone
+	WhenToday                // today in the space zone
+	WhenTomorrow             // tomorrow in the space zone
 	WhenDate                 // QuickAddInput.Date
 )
 
@@ -117,7 +117,7 @@ func atoiDigits(s string) (int, bool) {
 
 func pad2(n int) string { return string([]byte{byte('0' + n/10), byte('0' + n%10)}) }
 
-// TodayKey is today's yyyy-MM-dd in the household zone (unknown zone: UTC).
+// TodayKey is today's yyyy-MM-dd in the space zone (unknown zone: UTC).
 func TodayKey(now time.Time, tz string) string { return dayKey(now, mustLoc(tz)) }
 
 // DateKey resolves a When to a yyyy-MM-dd day ("" for WhenNone). Tomorrow is
@@ -186,7 +186,7 @@ func ZonedInstant(date, clock string, loc *time.Location) (time.Time, error) {
 }
 
 // QuickAddPayload builds the POST body for a quick-add task, as
-// NewTaskPage.tsx's handleSubmit does. The client never sends household or
+// NewTaskPage.tsx's handleSubmit does. The client never sends space or
 // created_by (stamp.pb.js sets them). It returns an error for an empty
 // title, a bad Clock, or a bad Date.
 func QuickAddPayload(in QuickAddInput, tz string, now time.Time) (map[string]any, error) {
@@ -252,7 +252,7 @@ func QuickAddPayload(in QuickAddInput, tz string, now time.Time) (map[string]any
 
 // NewTaskFromPayload is the local twin of the server creating a task from a
 // QuickAddPayload: the optimistic record shown before the server answers.
-// household and createdBy are what stamp.pb.js adds server-side.
+// space and createdBy are what stamp.pb.js adds server-side.
 func NewTaskFromPayload(id TaskID, household HouseholdID, createdBy MemberID, payload map[string]any) Task {
 	t := ApplyPatch(Task{ID: id, Household: household, CreatedBy: createdBy, Status: StatusOpen}, payload)
 	if v, ok := payload["type"].(TaskType); ok {

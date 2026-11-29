@@ -51,7 +51,7 @@ func isoTime(s string) string {
 	return ""
 }
 
-// MemberRef names a household member. Name is written by a household member:
+// MemberRef names a space member. Name is written by a space member:
 // untrusted text (sanitised).
 type MemberRef struct {
 	ID   string `json:"id"`
@@ -59,23 +59,23 @@ type MemberRef struct {
 }
 
 // TaskView is a task as the tools return it. Title and Notes (and the member
-// names) are untrusted text written by household members; they are sanitised
+// names) are untrusted text written by space members; they are sanitised
 // and only ever appear in these fields.
 type TaskView struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	// Notes are only returned by get_task and the write tools.
 	Notes string `json:"notes,omitempty"`
-	// Date is the household day the task is due (yyyy-MM-dd); empty = no date.
+	// Date is the space day the task is due (yyyy-MM-dd); empty = no date.
 	Date string `json:"date,omitempty"`
-	// Time is HH:MM in the household timezone; empty for an "anytime" task.
+	// Time is HH:MM in the space timezone; empty for an "anytime" task.
 	Time string `json:"time,omitempty"`
 	// For is who it is assigned to; empty = unclaimed (the inbox).
 	For []MemberRef `json:"for"`
 	// Done is from the viewer's side: for a shared task, whether their own
 	// part is done.
 	Done bool `json:"done"`
-	// DaysOverdue counts whole household days past due (0 = not overdue or done).
+	// DaysOverdue counts whole space days past due (0 = not overdue or done).
 	DaysOverdue int `json:"days_overdue,omitempty"`
 	// Progress is "x/y" for a shared task its creator is looking at.
 	Progress  string     `json:"progress,omitempty"`
@@ -88,7 +88,7 @@ type TaskView struct {
 	Pending bool `json:"pending_sync,omitempty"`
 }
 
-// viewCtx renders tasks for one viewer in the household's timezone.
+// viewCtx renders tasks for one viewer in the space's timezone.
 type viewCtx struct {
 	members map[string]domain.Member
 	loc     *time.Location
@@ -149,14 +149,14 @@ func (v viewCtx) tasks(ts []domain.Task) []TaskView {
 	return out
 }
 
-// data is what a tool works on: sanitised copies of the household's records.
+// data is what a tool works on: sanitised copies of the space's records.
 type data struct {
 	Members   []domain.Member
 	Tasks     []domain.Task
 	Household domain.Household
 	tz        string
 	loc       *time.Location
-	// offline: Members and Household come from the read cache.
+	// offline: Members and Space come from the read cache.
 	offline bool
 	// queued are the offline writes laid over Tasks (see loadAll).
 	queued []writequeue.Entry
@@ -194,9 +194,9 @@ var errUnreachable = errors.New("cannot reach the vandag server")
 var errOffline = fmt.Errorf("%w (offline)", errUnreachable)
 
 // errNoTask is a 404 for a task id.
-var errNoTask = errors.New("no such task (it may have been deleted, or it is not in your household)")
+var errNoTask = errors.New("no such task (it may have been deleted, or it is not in your space)")
 
-// loadAll reads members, tasks and the household.
+// loadAll reads members, tasks and the space.
 func (s *Service) loadAll(ctx context.Context, l *live) (*data, error) {
 	if l.Offline {
 		return nil, errOffline
@@ -210,7 +210,7 @@ func (s *Service) loadAll(ctx context.Context, l *live) (*data, error) {
 		if d.Tasks, err = l.Client.ListTasks(ctx); err != nil {
 			return err
 		}
-		d.Household, err = l.Client.GetHousehold(ctx, l.Household)
+		d.Household, err = l.Client.GetHousehold(ctx, l.Space)
 		return err
 	})
 	if err != nil {
@@ -237,7 +237,7 @@ func (s *Service) wrapNet(err error) error {
 	return errors.New(describe(err))
 }
 
-// loadMeta reads members and the household, which is all a write needs. When
+// loadMeta reads members and the space, which is all a write needs. When
 // the server cannot be reached the TUI's read cache stands in, so a write can
 // still be queued.
 func (s *Service) loadMeta(ctx context.Context, l *live) (*data, error) {
@@ -249,7 +249,7 @@ func (s *Service) loadMeta(ctx context.Context, l *live) (*data, error) {
 			if d.Members, e = l.Client.ListMembers(ctx); e != nil {
 				return e
 			}
-			d.Household, e = l.Client.GetHousehold(ctx, l.Household)
+			d.Household, e = l.Client.GetHousehold(ctx, l.Space)
 			return e
 		})
 	} else {
@@ -266,7 +266,7 @@ func (s *Service) loadMeta(ctx context.Context, l *live) (*data, error) {
 	}
 	snap := s.snapshot(l)
 	if snap == nil || snap.Household.ID == "" || len(snap.Members) == 0 {
-		return nil, errors.New("cannot reach the vandag server and there is no cached household to work from")
+		return nil, errors.New("cannot reach the vandag server and there is no cached space to work from")
 	}
 	d = data{Members: domain.SanitizeMembers(snap.Members), Household: domain.SanitizeHousehold(snap.Household), offline: true}
 	d.setZone()
@@ -370,7 +370,7 @@ func resolveMember(members []domain.Member, ref string) (domain.Member, error) {
 			names = append(names, m.Name)
 		}
 		sort.Strings(names)
-		return domain.Member{}, userError("unknown member %q; the household has: %s", ref, strings.Join(names, ", "))
+		return domain.Member{}, userError("unknown member %q; the space has: %s", ref, strings.Join(names, ", "))
 	}
 	var opts []string
 	for _, m := range hits {

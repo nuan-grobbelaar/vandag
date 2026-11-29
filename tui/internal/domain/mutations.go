@@ -12,7 +12,7 @@ import "time"
 //   - Due is **string so it can also be sent as null (JS `due: null`, meaning
 //     "no date"): nil = omit, *nil = null, **v = the string.
 
-// NewTaskInput mirrors the TS NewTaskInput. It has no household or created_by
+// NewTaskInput mirrors the TS NewTaskInput. It has no space or created_by
 // on purpose: stamp.pb.js sets both server-side (§4.4).
 type NewTaskInput struct {
 	Title      string

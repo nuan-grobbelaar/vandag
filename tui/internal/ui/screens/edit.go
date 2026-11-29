@@ -54,7 +54,7 @@ type EditScreen struct {
 	now  time.Time
 
 	notes     string
-	origDate  string // the task's due as the form shows it: yyyy-MM-dd in the household zone, "" = none
+	origDate  string // the task's due as the form shows it: yyyy-MM-dd in the space zone, "" = none
 	origClock string // HH:MM, "" = all day
 	forInit   []int  // the `for` chips' click order as loaded; assignee is sent only when it differs
 	recurring bool
@@ -67,7 +67,7 @@ type EditScreen struct {
 }
 
 // NewEditScreen loads the form from the task (loadFieldsFromTask in
-// TaskPage.tsx): the date in the household zone as a TODAY / TOMORROW chip
+// TaskPage.tsx): the date in the space zone as a TODAY / TOMORROW chip
 // when it is one of those, else the date chip set to that day, the time as
 // HH:MM or blank for an all-day task.
 func NewEditScreen(p EditProps) EditScreen {
@@ -136,7 +136,7 @@ func NewEditScreen(p EditProps) EditScreen {
 }
 
 // dueParts is the task's due as the form's date and time inputs hold it: the
-// household day (domain.TaskDayKey) and, unless all-day, 'HH:mm'.
+// space day (domain.TaskDayKey) and, unless all-day, 'HH:mm'.
 func dueParts(tk domain.Task, loc *time.Location) (date, clock string) {
 	due, ok := domain.ParsePBTime(tk.Due)
 	if tk.Due == "" || !ok {

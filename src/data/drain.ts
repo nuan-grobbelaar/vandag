@@ -97,8 +97,8 @@ function isLegacyClaim(entry: QueueEntry): boolean {
 async function replay(entry: QueueEntry, sentValid: boolean): Promise<void> {
   if (entry.action === 'create') {
     try {
-      // A create queued before entries carried a household has none in its body:
-      // it belongs to the household that adopted it (writeQueue.adoptLegacyEntries).
+      // A create queued before entries carried a space has none in its body:
+      // it belongs to the space that adopted it (writeQueue.adoptLegacyEntries).
       const body = entry.household && !entry.data.household ? { ...entry.data, household: entry.household } : entry.data;
       await tasksCollection.create(body);
     } catch (err) {
@@ -186,7 +186,7 @@ async function drainLoop(hooks: DrainHooks, run: Run): Promise<void> {
   const blocked = new Set<string>();
 
   for (;;) {
-    // Only the active household's entries: the others wait until it is active again.
+    // Only the active space's entries: the others wait until it is active again.
     const entries = entriesFor(await list()).filter(
       (e) => !skipped.has(e.id) && !(e.recordId && blocked.has(e.recordId)),
     );

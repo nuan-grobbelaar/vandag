@@ -1,6 +1,6 @@
 package main
 
-// `vandag-tui import`: copy the tasks of a local context into a household on a
+// `vandag-tui import`: copy the tasks of a local context into a space on a
 // server (docs/tui-design.md §11.10.5). It is a command line tool because the
 // browser cannot read the local file. Ids are kept, so a rerun skips what a
 // first run already copied.
@@ -25,10 +25,10 @@ import (
 func importUsage(w io.Writer) {
 	fmt.Fprint(w, `usage: vandag-tui import --from LOCALCTX [--into SERVERCTX] [--dry-run]
 
-Copies every task of the local context LOCALCTX into the household of the
+Copies every task of the local context LOCALCTX into the space of the
 server context SERVERCTX (default: the current context), keeping their ids, so
 running it again skips what is already there. Your local member becomes you in
-that household. The local file is never changed or deleted. --dry-run prints
+that space. The local file is never changed or deleted. --dry-run prints
 what would happen and sends nothing. Needs a stored sign-in (vandag-tui login).
 `)
 }
@@ -65,7 +65,7 @@ func (d tuiDeps) importCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if src.Local == nil {
-		return fail(usagef("--from %q is a server context: import copies a local context into a server household", *from))
+		return fail(usagef("--from %q is a server context: import copies a local context into a server space", *from))
 	}
 	dstReq := envRequest()
 	if *into != "" {
@@ -76,7 +76,7 @@ func (d tuiDeps) importCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if dst.Local != nil {
-		return fail(usagef("--into %q is a local context: import copies into a server household, not into a file", dst.Name))
+		return fail(usagef("--into %q is a local context: import copies into a server space, not into a file", dst.Name))
 	}
 	if dst.Base == "" {
 		return fail(usagef("no server context to import into: use --into SERVERCTX"))
@@ -106,7 +106,7 @@ func (d tuiDeps) importCmd(args []string, stdout, stderr io.Writer) int {
 	case err != nil:
 		return fail(err)
 	}
-	me, _, err := identify(ctx, client, record, dst.Household)
+	me, _, err := identify(ctx, client, record, dst.Space)
 	var choice *ui.ChoiceError
 	if errors.As(err, &choice) {
 		return fail(errors.New(chooseAdvice(choice)))
@@ -120,7 +120,7 @@ func (d tuiDeps) importCmd(args []string, stdout, stderr io.Writer) int {
 	if h, err := scoped.GetHousehold(ctx, me.Household); err == nil && h.Name != "" {
 		hname = domain.SanitizeText(h.Name) + " (" + me.Household + ")"
 	}
-	fmt.Fprintf(stdout, "%s %d task%s from local context %q into household %s on %s, as %q.\n",
+	fmt.Fprintf(stdout, "%s %d task%s from local context %q into space %s on %s, as %q.\n",
 		map[bool]string{true: "Would copy", false: "Copying"}[*dry], len(tasks), plural(len(tasks)),
 		src.Name, hname, dst.Base, domain.SanitizeText(me.Name))
 
@@ -172,7 +172,7 @@ func unauthorized(err error) bool {
 }
 
 // importPayload is the create body for local task t, with the local member
-// replaced by the member of the household. Fields a task does not use are left
+// replaced by the member of the space. Fields a task does not use are left
 // out, so the server applies its own defaults.
 func importPayload(t domain.Task, localMe, serverMe domain.MemberID) map[string]any {
 	swap := func(id domain.MemberID) domain.MemberID {
@@ -227,7 +227,7 @@ func importPayload(t domain.Task, localMe, serverMe domain.MemberID) map[string]
 
 // importTasks copies tasks one by one and counts them. A task with a member
 // that is not the local one is refused up front and nothing is sent for it. A
-// task the server already has (its id taken, and visible in this household) is
+// task the server already has (its id taken, and visible in this space) is
 // skipped; any other refusal is a failure that is reported and does not stop the
 // rest. A 401 does stop it (the second result says why; the tasks not reached
 // are not counted). dry only reads.
@@ -278,8 +278,8 @@ func importTasks(ctx context.Context, c backend.Tasks, tasks []domain.Task, loca
 			return n, errNotSignedIn
 		case errors.As(err, &ae) && ae.IDExists():
 			// Taken: ours from an earlier run, or someone else's. Only a copy
-			// visible in this household counts as imported; "not there" means the
-			// id belongs to another household; any other answer is reported as it is.
+			// visible in this space counts as imported; "not there" means the
+			// id belongs to another space; any other answer is reported as it is.
 			_, gerr := c.GetTask(ctx, t.ID)
 			var ge *pbapi.APIError
 			switch {
@@ -289,7 +289,7 @@ func importTasks(ctx context.Context, c backend.Tasks, tasks []domain.Task, loca
 			case unauthorized(gerr):
 				return n, errNotSignedIn
 			case errors.As(gerr, &ge) && ge.Status == 404:
-				failed(t, errors.New("its id is taken by a record outside this household"))
+				failed(t, errors.New("its id is taken by a record outside this space"))
 			default:
 				failed(t, errors.New("its id is taken, and checking whether it is ours failed: "+importReason(gerr)))
 			}

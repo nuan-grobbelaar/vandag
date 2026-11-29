@@ -76,7 +76,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// mcpAPI is a tiny PocketBase: refresh, members, household, tasks.
+// mcpAPI is a tiny PocketBase: refresh, members, space, tasks.
 type mcpAPI struct {
 	srv       *httptest.Server
 	mu        sync.Mutex
@@ -241,6 +241,10 @@ func TestMCPUsesAndRefreshesTheStoredSignIn(t *testing.T) {
 	msg, isErr := toolText(t, cs, "whoami", nil)
 	if isErr || !strings.Contains(msg, `"name":"Alex"`) || !strings.Contains(msg, `"timezone":"Europe/Amsterdam"`) || !strings.Contains(msg, `"today":"2026-11-26"`) {
 		t.Fatalf("whoami: %v %s", isErr, msg)
+	}
+	// What a model reads names the space, not the household (the database's word).
+	if !strings.Contains(msg, `"space":{`) || strings.Contains(msg, "household") {
+		t.Errorf("whoami should carry a space key and no household: %s", msg)
 	}
 	today, isErr := toolText(t, cs, "today", nil)
 	if isErr || !strings.Contains(today, "Dentist") {

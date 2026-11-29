@@ -23,7 +23,7 @@ import { SERIALISE_TIMEOUT_MS, createTask } from './mutations';
 import { ClaimConflictError, claimConflictMessage } from './claim';
 import { compareEntries } from './queueOrder';
 import type { Task } from '../types';
-import { setActiveHousehold } from './queueScope';
+import { setActiveSpace } from './queueScope';
 
 const err = (status: number, message = 'nope') =>
   new ClientResponseError({ status, response: { message } });
@@ -47,7 +47,7 @@ beforeEach(() => {
   auth.isValid = true;
   resetMemoryQueue();
   resumeDrain();
-  setActiveHousehold('hhhhhhhhhhhhhh0'); // writes need a household (queueScope.ts)
+  setActiveSpace('hhhhhhhhhhhhhh0'); // writes need a space (queueScope.ts)
 });
 
 describe('error classification', () => {

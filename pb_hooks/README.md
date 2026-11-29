@@ -3,13 +3,19 @@
 vandag's PocketBase JSVM hooks. PocketBase only loads `*.pb.js` files from
 this folder; `test/` holds Go tests that run them in-process.
 
+**Naming.** The UI, the CLI and error messages call a group of people and their
+tasks a *space*. The database keeps its original names: a space is stored as a
+`vandag_households` record; tasks and members point at it through `household`.
+The hooks therefore still read and write `household` on `vandag_tasks` and
+`vandag_members`.
+
 - `stamp.pb.js` — M1 (§4.3 Hook 1): force `household` + `created_by` on create;
-  with several households (§11.9) a client-sent `household` is accepted only for
-  a household the caller is a member of, assignees must belong to the task's
-  household, and a task or member cannot be moved to another household.
-- `households.pb.js` — `POST /api/vandag/households` (users auth): create a
-  household plus the caller's member in one transaction, at most 10 per user
-  (§11.9.3). Suggested rate limit: label `/api/vandag/households`, 10 requests
+  with several spaces (§11.9) a client-sent `household` is accepted only for
+  a space the caller is a member of, assignees must belong to the task's
+  space, and a task or member cannot be moved to another space.
+- `spaces.pb.js` — `POST /api/vandag/spaces` (users auth): create a
+  space plus the caller's member in one transaction, at most 10 per user
+  (§11.9.3). Suggested rate limit: label `/api/vandag/spaces`, 10 requests
   per 60 s.
 - `recurrence.pb.js` — M2 (§4.3 Hook 2): generate the next occurrence when a
   recurring task is completed (skips the spawn if the series already has a
@@ -23,6 +29,9 @@ this folder; `test/` holds Go tests that run them in-process.
 
 Deploy: `scripts/copy-files-to-pi.sh user@host` copies only the `*.pb.js`
 files, then restart PocketBase (its file-watch reload is unreliable).
+`spaces.pb.js` was never deployed under its earlier name `households.pb.js`, so
+there is nothing to remove; if you did deploy that file, delete it from the Pi
+by hand (otherwise both register routes and PocketBase may refuse to start).
 
 Dev loop: run `./pocketbase serve` from repo root with this directory present;
 PocketBase reloads `.pb.js` files on change. See §6 of the design doc.

@@ -1,4 +1,4 @@
-// Package contexts keeps the named places tasks live in (§11): a household on
+// Package contexts keeps the named places tasks live in (§11): a space on
 // a server, or (later) a file on this machine. The file is JSON in
 // os.UserConfigDir()/vandag/contexts.json, written atomically with mode 0600
 // in a 0700 directory (the same pattern as serverstate). It holds names and
@@ -61,15 +61,15 @@ func DefaultPath() (string, error) {
 
 // Context is one entry. Server is set for the server kind; Name and Timezone
 // are the optional settings of a local one (§11.8): the member's display name
-// and the household's IANA zone. Household (server kind, optional) is the id
-// of the household of the account this context works on (§11.9).
+// and the space's IANA zone. Space (server kind, optional) is the id
+// of the space of the account this context works on (§11.9).
 type Context struct {
-	Kind      string
-	Server    string
-	Name      string
-	Timezone  string
-	Household string
-	extra     map[string]json.RawMessage // fields this version ignores, kept on rewrite
+	Kind     string
+	Server   string
+	Name     string
+	Timezone string
+	Space    string                     // JSON key "space"; files written by v0.3.0 call it "household" (read, never written)
+	extra    map[string]json.RawMessage // fields this version ignores, kept on rewrite
 }
 
 // MarshalJSON writes the known fields and the kept ones.
@@ -80,7 +80,7 @@ func (c Context) MarshalJSON() ([]byte, error) {
 	}
 	kind, _ := json.Marshal(c.Kind)
 	m["kind"] = kind
-	for k, v := range map[string]string{"server": c.Server, "name": c.Name, "timezone": c.Timezone, "household": c.Household} {
+	for k, v := range map[string]string{"server": c.Server, "name": c.Name, "timezone": c.Timezone, "space": c.Space} {
 		if v != "" {
 			raw, _ := json.Marshal(v)
 			m[k] = raw
@@ -99,12 +99,26 @@ func (c *Context) UnmarshalJSON(data []byte) error {
 	for _, f := range []struct {
 		key string
 		dst *string
-	}{{"kind", &c.Kind}, {"server", &c.Server}, {"name", &c.Name}, {"timezone", &c.Timezone}, {"household", &c.Household}} {
+	}{{"kind", &c.Kind}, {"server", &c.Server}, {"name", &c.Name}, {"timezone", &c.Timezone}, {"space", &c.Space}} {
 		if raw, ok := m[f.key]; ok {
 			if err := json.Unmarshal(raw, f.dst); err != nil {
 				return fmt.Errorf("%q must be a string", f.key)
 			}
 			delete(m, f.key)
+		}
+	}
+	// v0.3.0 wrote the key as "household": accept it, and never write it back.
+	if raw, ok := m["household"]; ok {
+		var old string
+		if err := json.Unmarshal(raw, &old); err != nil {
+			return fmt.Errorf("%q must be a string", "household")
+		}
+		delete(m, "household")
+		if c.Space != "" && old != "" && old != c.Space {
+			return fmt.Errorf("has both %q and %q (the old name of %q) and they differ", "space", "household", "space")
+		}
+		if c.Space == "" {
+			c.Space = old
 		}
 	}
 	if len(m) > 0 {
@@ -207,8 +221,8 @@ func (f *File) Set(name, server string) error {
 	if c.Kind == KindLocal {
 		return fmt.Errorf("context %q is a local context, not a server one", name)
 	}
-	if c.Server != server { // a household belongs to its server
-		c.Household = ""
+	if c.Server != server { // a space belongs to its server
+		c.Space = ""
 	}
 	c.Kind, c.Server = KindServer, server
 	f.Contexts[name] = c
@@ -218,38 +232,38 @@ func (f *File) Set(name, server string) error {
 	return nil
 }
 
-var householdRE = regexp.MustCompile(`^[a-z0-9]{15}$`)
+var spaceRE = regexp.MustCompile(`^[a-z0-9]{15}$`)
 
-// ValidHousehold checks a household id (a PocketBase record id).
-func ValidHousehold(id string) error {
-	if !householdRE.MatchString(id) {
-		return fmt.Errorf("invalid household id %q: expected 15 lowercase letters and digits (see: vandag-tui household list)", id)
+// ValidSpace checks a space id (a PocketBase record id).
+func ValidSpace(id string) error {
+	if !spaceRE.MatchString(id) {
+		return fmt.Errorf("invalid space id %q: expected 15 lowercase letters and digits (see: vandag-tui space list)", id)
 	}
 	return nil
 }
 
-// SetHousehold records the household a server context works on, keeping every
+// SetSpace records the space a server context works on, keeping every
 // other field. An empty id clears it.
-func (f *File) SetHousehold(name, id string) error {
+func (f *File) SetSpace(name, id string) error {
 	c, err := f.Lookup(name)
 	if err != nil {
 		return err
 	}
 	if c.Kind != KindServer {
-		return fmt.Errorf("context %q is a local context: it has no household to choose", name)
+		return fmt.Errorf("context %q is a local context: it has no space to choose", name)
 	}
 	if id != "" {
-		if err := ValidHousehold(id); err != nil {
+		if err := ValidSpace(id); err != nil {
 			return err
 		}
 	}
-	c.Household = id
+	c.Space = id
 	f.Contexts[name] = c
 	return nil
 }
 
 // AddLocal creates a local context for a name that is not taken yet. name is
-// the member's display name and timezone the household's zone; both may be
+// the member's display name and timezone the space's zone; both may be
 // empty (defaults apply when it is opened). The first context of an empty file
 // becomes current.
 func (f *File) AddLocal(name, member, timezone string) error {
@@ -392,14 +406,14 @@ func (f File) check() error {
 			if c.Server == "" {
 				return fmt.Errorf("context %q has no server", name)
 			}
-			if c.Household != "" {
-				if err := ValidHousehold(c.Household); err != nil {
+			if c.Space != "" {
+				if err := ValidSpace(c.Space); err != nil {
 					return fmt.Errorf("context %q: %w", name, err)
 				}
 			}
 		case KindLocal:
-			if c.Household != "" {
-				return fmt.Errorf("context %q is local and cannot have a household", name)
+			if c.Space != "" {
+				return fmt.Errorf("context %q is local and cannot have a space", name)
 			}
 		default:
 			return fmt.Errorf("context %q has an unknown kind %q", name, c.Kind)

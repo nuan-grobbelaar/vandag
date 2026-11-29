@@ -9,7 +9,7 @@ import { useMembers } from '../data/useMembers';
 import { createTask } from '../data/mutations';
 import { newTaskId } from '../data/taskId';
 import { useToast } from '../data/ToastContext';
-import { NoHouseholdError } from '../data/queueScope';
+import { NoSpaceError } from '../data/queueScope';
 import { MARKDOWN_OPTIONS } from './markdownOptions';
 
 function describeError(err: ClientResponseError): string {
@@ -44,7 +44,7 @@ const RRULE_FREQ: Record<FreqOption, Frequency> = {
 // TaskPage's edit mode rather than as a popup/modal.
 export function NewTaskPage() {
   const navigate = useNavigate();
-  const { householdTimezone } = useAuth();
+  const { spaceTimezone } = useAuth();
   const { members } = useMembers();
   const { notify } = useToast();
   const [title, setTitle] = useState('');
@@ -69,7 +69,7 @@ export function NewTaskPage() {
   // succeeded or was queued.
   const taskIdRef = useRef<string | null>(null);
 
-  const tz = householdTimezone ?? 'UTC';
+  const tz = spaceTimezone ?? 'UTC';
 
   const due = useMemo(() => {
     if (!date) return null;
@@ -77,17 +77,17 @@ export function NewTaskPage() {
     return fromZonedTime(`${date}T${hasTime ? time : '00:00'}`, tz);
   }, [date, time, tz]);
 
-  // A "floating" version of the picked date/time — the household-local wall
+  // A "floating" version of the picked date/time — the space-local wall
   // clock numbers encoded via UTC methods, NOT converted through `tz`. RRule
   // (and recurrence.pb.js, which has no Intl/timezone support at all — goja
   // doesn't implement Intl) do weekday/day-of-month math on whatever Date
   // they're given using UTC getters. If we fed them the real `due` instant,
-  // a household ahead of UTC would see its local-midnight due date land on
+  // a space ahead of UTC would see its local-midnight due date land on
   // the PREVIOUS UTC calendar day, silently shifting which weekday BYDAY
-  // matches against — reproduced this exactly: TH selected + UTC+2 household
+  // matches against — reproduced this exactly: TH selected + UTC+2 space
   // produced Friday occurrences, not Thursday. Computing on the floating
   // date keeps weekday/day-of-month checks aligned with what the user
-  // actually clicked, regardless of household tz.
+  // actually clicked, regardless of space tz.
   const floatingDtstart = useMemo(() => {
     if (!date) return null;
     const [y, m, d] = date.split('-').map(Number);
@@ -100,13 +100,13 @@ export function NewTaskPage() {
     let rule = `FREQ=${freq}`;
     if (interval > 1) rule += `;INTERVAL=${interval}`;
     if (freq === 'WEEKLY' && byday.length > 0) rule += `;BYDAY=${byday.join(',')}`;
-    // Anchor the day-of-month (in household-local terms, via the floating
+    // Anchor the day-of-month (in space-local terms, via the floating
     // date) once at creation so recurrence.pb.js can bounce back to it in
     // longer months instead of permanently drifting after a short month
     // (e.g. 31st -> Feb 28th -> stuck on the 28th forever).
     if (freq === 'MONTHLY') rule += `;BYMONTHDAY=${floatingDtstart.getUTCDate()}`;
     // recurrence.pb.js can't resolve `tz` itself (no Intl in goja) — hand it
-    // the household's UTC offset in minutes so it can do the same floating-
+    // the space's UTC offset in minutes so it can do the same floating-
     // date trick server-side. Fixed at creation; doesn't track DST changes
     // after the fact, which matches this hook's stated "pragmatic subset"
     // scope (§4.3) rather than a full RFC 5545 engine.
@@ -124,7 +124,7 @@ export function NewTaskPage() {
         bymonthday: freq === 'MONTHLY' ? floatingDtstart.getUTCDate() : undefined,
         dtstart: floatingDtstart,
       });
-      // Format in "UTC" — the dates are already floating household-local
+      // Format in "UTC" — the dates are already floating space-local
       // values, so no further tz conversion should be applied.
       return rule.all((_, i) => i < 4).map((d) => formatInTimeZone(d, 'UTC', 'EEE d MMM, HH:mm'));
     } catch {
@@ -180,7 +180,7 @@ export function NewTaskPage() {
       if (result === null) notify('Will add once back online');
       navigate(-1);
     } catch (err) {
-      setError(err instanceof ClientResponseError ? describeError(err) : err instanceof NoHouseholdError ? `${err.message}.` : 'Could not add the task.');
+      setError(err instanceof ClientResponseError ? describeError(err) : err instanceof NoSpaceError ? `${err.message}.` : 'Could not add the task.');
     } finally {
       setSubmitting(false);
     }

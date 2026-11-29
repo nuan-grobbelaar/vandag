@@ -29,11 +29,11 @@ type connector struct {
 	// ctxName is the running context ("" for an ad-hoc --server session): a
 	// sign-in to another server typed on the Connect screen moves it there.
 	ctxName string
-	// household is the running context's household (§11.9; "" = not chosen):
+	// space is the running context's space (§11.9; "" = not chosen):
 	// a pick on the Connect screen sets it.
-	household string
-	// server is the server household belongs to ("" = whichever the first
-	// sign-in is on): a sign-in on another one starts without a household.
+	space string
+	// server is the server space belongs to ("" = whichever the first
+	// sign-in is on): a sign-in on another one starts without a space.
 	server string
 
 	mu      sync.Mutex
@@ -142,34 +142,34 @@ func (c *connector) finish(ctx context.Context, base string, res *pbapi.AuthResu
 	return s, nil
 }
 
-// hh is the household the running context works on ("" = not chosen yet).
+// hh is the space the running context works on ("" = not chosen yet).
 func (c *connector) hh() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.household
+	return c.space
 }
 
-// hhOn is hh for a sign-in on base: the household of another server is none.
+// hhOn is hh for a sign-in on base: the space of another server is none.
 func (c *connector) hhOn(base string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.server != "" && c.server != base {
 		return ""
 	}
-	return c.household
+	return c.space
 }
 
-// movedTo records that the context now works on base: a household chosen
+// movedTo records that the context now works on base: a space chosen
 // before belonged to the old server.
 func (c *connector) movedTo(base string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.server != base {
-		c.server, c.household = base, ""
+		c.server, c.space = base, ""
 	}
 }
 
-// attachPickErr gives a household choice (§11.9.6) its way forward.
+// attachPickErr gives a space choice (§11.9.6) its way forward.
 func (c *connector) attachPickErr(err error, base string) {
 	var ce *ui.ChoiceError
 	if errors.As(err, &ce) {
@@ -177,35 +177,35 @@ func (c *connector) attachPickErr(err error, base string) {
 	}
 }
 
-// attachPick sets what choosing one of ce's households does: remember it in
+// attachPick sets what choosing one of ce's spaces does: remember it in
 // the context (an ad-hoc session has none: the choice then lasts for the run),
 // and build the session on it.
 func (c *connector) attachPick(ce *ui.ChoiceError, base string) {
-	ce.Pick = func(ctx context.Context, opt ui.HouseholdOption, cur ui.Identity) (ui.Session, error) {
+	ce.Pick = func(ctx context.Context, opt ui.SpaceOption, cur ui.Identity) (ui.Session, error) {
 		c.movedTo(base)
 		c.mu.Lock()
-		c.household = opt.ID
+		c.space = opt.ID
 		c.mu.Unlock()
 		client := c.sessionClient(base)
 		s := c.d.buildSession(c.ctx, base, opt.ID, client, opt.Member, cur)
 		s.Email = ce.Email
 		err := c.followContext(base) // a sign-in on a server typed on the Connect screen
 		if err == nil {
-			err = c.saveHousehold(opt.ID)
+			err = c.saveSpace(opt.ID)
 		}
 		if err != nil && s.Notice == "" {
-			s.Notice = "could not remember the household: " + domain.SanitizeText(err.Error())
+			s.Notice = "could not remember the space: " + domain.SanitizeText(err.Error())
 		}
 		return s, nil
 	}
 }
 
-// saveHousehold writes the chosen household into the running context.
-func (c *connector) saveHousehold(id string) error {
+// saveSpace writes the chosen space into the running context.
+func (c *connector) saveSpace(id string) error {
 	if c.ctxName == "" {
 		return nil
 	}
-	return c.d.contextStore().Update(func(f *contexts.File) error { return f.SetHousehold(c.ctxName, id) })
+	return c.d.contextStore().Update(func(f *contexts.File) error { return f.SetSpace(c.ctxName, id) })
 }
 
 // liveParts is what belongs to a session's client: the stream, the token
@@ -220,25 +220,25 @@ type liveParts struct {
 }
 
 // live wires it up. The stream ends when the program does, or on stop. Only
-// the events of household reach the UI (§11.9.6).
-func (d tuiDeps) live(ctx context.Context, base string, client *pbapi.Client, household domain.HouseholdID) liveParts {
+// the events of space reach the UI (§11.9.6).
+func (d tuiDeps) live(ctx context.Context, base string, client *pbapi.Client, space domain.HouseholdID) liveParts {
 	sctx, cancel := context.WithCancel(ctx)
 	rf := &refresher{base: base, client: client, store: d.store, now: d.clock()}
 	return liveParts{
 		realtime: func() <-chan pbapi.Event {
-			return pbapi.OnlyHousehold(client.NewDataRealtime().WithRefresh(rf.force).Run(sctx), household)
+			return pbapi.OnlyHousehold(client.NewDataRealtime().WithRefresh(rf.force).Run(sctx), space)
 		},
 		refresh: rf.maybe, valid: rf.valid, renew: rf.force,
 		stop: func() { cancel(); rf.halt() },
 	}
 }
 
-// buildSession is everything the UI needs for me on base. keyHousehold is the
-// context's household (§11.9.5; "" = the files kept before several households
+// buildSession is everything the UI needs for me on base. keySpace is the
+// context's space (§11.9.5; "" = the files kept before several spaces
 // existed). The queue, cache and seen stores are opened only when the account
 // differs from cur, the one already running (that one keeps its own).
-func (d tuiDeps) buildSession(ctx context.Context, base, keyHousehold string, client *pbapi.Client, me domain.Member, cur ui.Identity) ui.Session {
-	id := ui.Identity{Server: base, User: me.User, Household: keyHousehold}
+func (d tuiDeps) buildSession(ctx context.Context, base, keySpace string, client *pbapi.Client, me domain.Member, cur ui.Identity) ui.Session {
+	id := ui.Identity{Server: base, User: me.User, Space: keySpace}
 	scoped := pbapi.NewScoped(client, me.Household)
 	s := ui.Session{Identity: id, Me: me.ID,
 		Load: ui.APILoader(scoped, me.Household), Write: ui.APIWriter{C: scoped}}
@@ -247,8 +247,8 @@ func (d tuiDeps) buildSession(ctx context.Context, base, keyHousehold string, cl
 	if cur == id {
 		return s
 	}
-	scope := scopeKey(base, keyHousehold)
-	adopted := d.adoptLegacy(base, me.User, keyHousehold)
+	scope := scopeKey(base, keySpace)
+	adopted := d.adoptLegacy(base, me.User, keySpace)
 	var cfg ui.Config
 	d.offlineFiles(&cfg, scope, me.User)
 	s.Queue, s.Cache, s.Notice = cfg.Queue, cfg.Cache, cfg.Notice

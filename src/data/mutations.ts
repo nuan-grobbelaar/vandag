@@ -1,5 +1,5 @@
 // createTask, assign/claim, toggleDone (§3.4 flows). Wired in M1.
-// A create carries the active household (queueScope.ts): stamp.pb.js requires it when the account
+// A create carries the active space (queueScope.ts): stamp.pb.js requires it when the account
 // has several memberships and checks it always (docs/tui-design.md §11.9.1).
 import { tasksCollection } from '../pb';
 import { enqueue, hasPendingFor, type QueueEntry } from './writeQueue';
@@ -75,9 +75,9 @@ async function sendOrQueue<T>(
   entry: Omit<QueueEntry, 'id' | 'queuedAt'>,
   live: () => Promise<T>,
 ): Promise<SendResult<T>> {
-  // Read once, now: the household may be switched while this write waits or is
+  // Read once, now: the space may be switched while this write waits or is
   // in flight, and it must be queued for the one it was made in. Refuses
-  // (NoHouseholdError) when none is known, so no entry exists without one.
+  // (NoSpaceError) when none is known, so no entry exists without one.
   const scope = writeScope();
   const run = async (timedOut = false): Promise<SendResult<T>> => {
     if (entry.recordId && (timedOut || (await hasPendingFor(entry.recordId)))) {
@@ -95,7 +95,7 @@ async function sendOrQueue<T>(
   return entry.recordId ? serialise(entry.recordId, run) : run();
 }
 
-/** Queue an entry, marked with the household and user it was made for. */
+/** Queue an entry, marked with the space and user it was made for. */
 const enqueueHere = (entry: Omit<QueueEntry, 'id' | 'queuedAt'>, scope: { household: string; owner: string | null }) =>
   enqueue({ ...entry, household: scope.household, ...(scope.owner ? { owner: scope.owner } : {}) });
 
@@ -150,7 +150,7 @@ function sameValue(key: string, a: unknown, b: unknown): boolean {
 async function adoptWithEdits(saved: Task, sent: Record<string, unknown>): Promise<Task> {
   const patch: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(sent)) {
-    if (key === 'id' || key === 'household' || value === undefined) continue; // a household is never patched on
+    if (key === 'id' || key === 'household' || value === undefined) continue; // a space is never patched on
     if (!sameValue(key, (saved as unknown as Record<string, unknown>)[key], value)) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return saved;

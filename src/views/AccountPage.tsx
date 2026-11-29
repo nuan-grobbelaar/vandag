@@ -8,10 +8,10 @@ import { usePendingCounts } from '../data/usePendingCounts';
 import { clearQueue } from '../data/writeQueue';
 
 // The account page (docs/tui-design.md §11.10.2): who is signed in, which
-// household is active (and a switcher when there are several), the connection,
-// unsent changes, sign out, and a form to start another household.
+// space is active (and a switcher when there are several), the connection,
+// unsent changes, sign out, and a form to start another space.
 
-// What the server's POST /api/vandag/households accepts (§11.9.3): the zone by shape only.
+// What the server's POST /api/vandag/spaces accepts (§11.9.3): the zone by shape only.
 const ZONE_SHAPE = /^(UTC|[A-Z][A-Za-z_]*(\/[A-Za-z0-9_+-]+){1,2})$/;
 const MAX_NAME = 64;
 
@@ -41,7 +41,7 @@ function describeFailure(err: unknown): string {
     const message = (err.response as { message?: unknown } | undefined)?.message;
     if (typeof message === 'string' && message) return message;
   }
-  return 'Could not create the household.';
+  return 'Could not create the space.';
 }
 
 const labelClass = 'text-[11px] font-extrabold uppercase tracking-wide text-ink/50';
@@ -60,7 +60,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function AccountPage() {
   const navigate = useNavigate();
-  const { isKiosk, email, household, households, needsHouseholdChoice, switchHousehold, createHousehold, logout, me } = useAuth();
+  const { isKiosk, email, space, spaces, needsSpaceChoice, switchSpace, createSpace, logout, me } = useAuth();
   const { members, offline } = useMembers();
   const { notify } = useToast();
   const pending = usePendingCounts();
@@ -73,13 +73,13 @@ export function AccountPage() {
   const [submitting, setSubmitting] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
-  // The wall tablet has no account page: it uses whatever household it resolved.
+  // The wall tablet has no account page: it uses whatever space it resolved.
   if (isKiosk) return <Navigate to="/" replace />;
 
   async function handleSwitch(id: string) {
-    if (id === household?.id && !needsHouseholdChoice) return;
-    await switchHousehold(id);
-    navigate('/'); // the old household's day page does not exist in the new one
+    if (id === space?.id && !needsSpaceChoice) return;
+    await switchSpace(id);
+    navigate('/'); // the old space's day page does not exist in the new one
   }
 
   async function handleSignOut() {
@@ -105,7 +105,7 @@ export function AccountPage() {
     const n = name.trim();
     const m = memberName.trim();
     const z = zone.trim();
-    const problem = checkName(n, 'a household name') ?? checkName(m, 'your name') ?? (validZone(z) ? null : 'Enter a time zone such as Europe/London.');
+    const problem = checkName(n, 'a space name') ?? checkName(m, 'your name') ?? (validZone(z) ? null : 'Enter a time zone such as Europe/London.');
     if (problem) {
       setError(problem);
       return;
@@ -113,7 +113,7 @@ export function AccountPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await createHousehold({ name: n, member_name: m, timezone: z });
+      await createSpace({ name: n, member_name: m, timezone: z });
       notify(`Created “${n}”`);
       navigate('/');
     } catch (err) {
@@ -126,31 +126,31 @@ export function AccountPage() {
     <div className="flex flex-col gap-6 p-[18px]">
       <dl>
         <Row label="Signed in as">{email ?? '—'}</Row>
-        <Row label="Household">
-          {household ? `${household.name} · ${members.length} ${members.length === 1 ? 'member' : 'members'}` : '—'}
+        <Row label="Space">
+          {space ? `${space.name} · ${members.length} ${members.length === 1 ? 'member' : 'members'}` : '—'}
         </Row>
         <Row label="Connection">{offline ? 'Offline' : 'Live'}</Row>
         <Row label="Pending writes">
           {pending.active}
           {pending.total > pending.active && (
             <span className="block text-[11px] font-extrabold uppercase text-ink/50">
-              +{pending.total - pending.active} in other households
+              +{pending.total - pending.active} in other spaces
             </span>
           )}
         </Row>
       </dl>
 
-      {households.length > 1 && (
-        <section aria-label="Households" className="flex flex-col gap-2">
-          <h2 className={labelClass}>Switch household</h2>
-          {needsHouseholdChoice && (
+      {spaces.length > 1 && (
+        <section aria-label="Spaces" className="flex flex-col gap-2">
+          <h2 className={labelClass}>Switch space</h2>
+          {needsSpaceChoice && (
             <p role="status" className="border-2 border-ink bg-accent px-[14px] py-[10px] text-[13px] font-bold text-ink">
-              You are in several households. Pick the one to use; it is remembered on this device.
+              You are in several spaces. Pick the one to use; it is remembered on this device.
             </p>
           )}
           <ul className="flex flex-col border-2 border-ink">
-            {households.map((h) => {
-              const isActive = h.id === household?.id && !needsHouseholdChoice;
+            {spaces.map((h) => {
+              const isActive = h.id === space?.id && !needsSpaceChoice;
               return (
                 <li key={h.id} className="border-b-2 border-ink last:border-b-0">
                   <button
@@ -172,9 +172,9 @@ export function AccountPage() {
 
       {creating ? (
         <form onSubmit={handleCreate} className="flex flex-col gap-4 border-2 border-ink p-[14px]">
-          <h2 className={labelClass}>New household</h2>
+          <h2 className={labelClass}>New space</h2>
           <label className="flex flex-col gap-1">
-            <span className={labelClass}>Household name</span>
+            <span className={labelClass}>Space name</span>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={MAX_NAME} autoFocus className={inputClass} />
           </label>
           <label className="flex flex-col gap-1">
@@ -198,7 +198,7 @@ export function AccountPage() {
           )}
           <div className="flex gap-3">
             <button type="submit" disabled={submitting} className={`flex-1 ${buttonClass}`}>
-              {submitting ? 'Creating…' : 'Create household'}
+              {submitting ? 'Creating…' : 'Create space'}
             </button>
             <button
               type="button"
@@ -215,7 +215,7 @@ export function AccountPage() {
         </form>
       ) : (
         <button type="button" onClick={() => setCreating(true)} className={quietButtonClass}>
-          + Create household
+          + Create space
         </button>
       )}
 

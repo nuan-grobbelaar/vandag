@@ -424,7 +424,7 @@ func TestRunTUIConnect(t *testing.T) {
 	t.Run("no linked member", func(t *testing.T) {
 		srv := refreshAPI(t, 200, `[{"id":"m2","household":"h1","name":"Kid"}]`)
 		code, stderr, started := run(srv.URL, newMemStore(srv.URL, "OLD"))
-		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "not linked to a household member") {
+		if code != 0 || started == nil || !started.ConnectFirst || !strings.Contains(started.Connect.Notice, "not linked to a space member") {
 			t.Fatalf("code=%d stderr=%q started=%+v", code, stderr, started)
 		}
 	})

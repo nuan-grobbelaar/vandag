@@ -190,7 +190,7 @@ func RelativeAge(created string, now time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
 }
 
-// dueText is the task's due in the household zone, lower case as in the
+// dueText is the task's due in the space zone, lower case as in the
 // wireframe: `thu 26 nov 09:00`, or `fri 27 nov` for an all-day task. "" when
 // it has no due.
 func (u Updates) dueText(tk domain.Task) string {

@@ -63,7 +63,7 @@ func usage(w io.Writer) {
        vandag-tui <command> [flags]
 
 With no command, opens the day planner on one context: a named place your tasks
-live in (a household on a server, or a file on this machine). It comes from --server URL (a one-off
+live in (a space on a server, or a file on this machine). It comes from --server URL (a one-off
 server, $VANDAG_SERVER) or --context NAME ($VANDAG_CONTEXT), else the current
 context (vandag-tui context), else the last server signed in to. Without a
 stored sign-in it opens on a sign-in screen (approve a code in your browser).
@@ -71,13 +71,13 @@ stored sign-in it opens on a sign-in screen (approve a code in your browser).
 Inside, press , for the account screen: switch context or sign out.
 
 commands:
-  context [use NAME | add NAME --server URL [--household ID] | add NAME --local | rm NAME]
+  context [use NAME | add NAME --server URL [--space ID] | add NAME --local | rm NAME]
                        list and change contexts (rm never signs out); a local
                        context keeps tasks in a file, with no server at all
-  household list | create NAME --member-name N
-                       the households your account is in; make another one
+  space list | create NAME --member-name N
+                       the spaces your account is in; make another one
   import --from LOCALCTX [--into SERVERCTX] [--dry-run]
-                       copy a local context's tasks into a server household
+                       copy a local context's tasks into a server space
                        (ids kept, so a rerun is harmless; the file is kept)
   login [--context NAME] [--server URL]
                        sign in with a code approved in your browser; with
@@ -123,13 +123,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return tuiDeps{store: store}.logoutCmd(args[1:], stdout, stderr)
 	case "context":
 		return tuiDeps{}.contextCmd(args[1:], stdout, stderr)
-	case "household":
-		store, err := authstore.New()
-		if err != nil {
-			fmt.Fprintln(stderr, "household:", domain.SanitizeText(err.Error()))
-			return 1
-		}
-		return tuiDeps{store: store, newClient: pbapi.New}.householdCmd(args[1:], stdout, stderr)
+	case "space", "household": // `household` is v0.3.0's name: works, not in the usage
+		return spaceEntry(args[0], args[1:], func() (tuiDeps, error) {
+			store, err := authstore.New()
+			return tuiDeps{store: store, newClient: pbapi.New}, err
+		}, stdout, stderr)
 	case "import":
 		store, err := authstore.New()
 		if err != nil {
@@ -314,7 +312,7 @@ func (d tuiDeps) stateFile() string {
 }
 
 // offlineFiles opens the write queue and the read cache of (scope, user), the
-// scope being scopeKey(server, household) (§11.9.5). A queue file that was
+// scope being scopeKey(server, space) (§11.9.5). A queue file that was
 // corrupt is set aside and said so in cfg.Notice; one that cannot be used at
 // all leaves the queue in memory for this run.
 func (d tuiDeps) offlineFiles(cfg *ui.Config, scope, user string) {
@@ -355,7 +353,7 @@ func jwtUserID(token string) string {
 // sign-in and a usable cache from an earlier run the app opens on that data
 // (marked OFFLINE) and keeps trying. ok is false when there is nothing to
 // show; the caller then opens the Connect screen with an offline notice.
-func (d tuiDeps) offlineStart(base, household string, client *pbapi.Client) (ui.Config, domain.HouseholdID, bool) {
+func (d tuiDeps) offlineStart(base, space string, client *pbapi.Client) (ui.Config, domain.HouseholdID, bool) {
 	creds, err := d.store.Load(base)
 	if err != nil {
 		return ui.Config{}, "", false
@@ -364,9 +362,9 @@ func (d tuiDeps) offlineStart(base, household string, client *pbapi.Client) (ui.
 	if user == "" {
 		return ui.Config{}, "", false
 	}
-	adopted := d.adoptLegacy(base, user, household)
+	adopted := d.adoptLegacy(base, user, space)
 	var cfg ui.Config
-	d.offlineFiles(&cfg, scopeKey(base, household), user)
+	d.offlineFiles(&cfg, scopeKey(base, space), user)
 	if cfg.Notice == "" {
 		cfg.Notice = adopted
 	}
@@ -375,7 +373,7 @@ func (d tuiDeps) offlineStart(base, household string, client *pbapi.Client) (ui.
 		return ui.Config{}, "", false
 	}
 	snap, err := c.Load()
-	if err != nil || snap.Me == "" || snap.Household.ID == "" || (household != "" && snap.Household.ID != household) {
+	if err != nil || snap.Me == "" || snap.Household.ID == "" || (space != "" && snap.Household.ID != space) {
 		return ui.Config{}, "", false
 	}
 	client.SetToken(creds.Token) // not refreshed: the server could not be asked
@@ -383,7 +381,7 @@ func (d tuiDeps) offlineStart(base, household string, client *pbapi.Client) (ui.
 	scoped := pbapi.NewScoped(client, snap.Household.ID)
 	cfg.Load = ui.APILoader(scoped, snap.Household.ID)
 	cfg.Write = ui.APIWriter{C: scoped}
-	cfg.Account.Household = household
+	cfg.Account.Space = space
 	return cfg, snap.Household.ID, true
 }
 
@@ -481,7 +479,7 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 			return 1, nil
 		}
 	} else {
-		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name, household: t.Household, server: t.Base}
+		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name, space: t.Space, server: t.Base}
 		var ok bool
 		if cfg, ok = d.startConfig(ctx, cn, t.Prefill, t.Base); !ok {
 			return 1, nil
@@ -587,7 +585,7 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 		return connectFirst(""), true
 	}
 	client := cn.sessionClient(base)
-	me, email, err := connect(ctx, base, d.store, client, cn.household)
+	me, email, err := connect(ctx, base, d.store, client, cn.space)
 	var cfg ui.Config
 	var user string
 	var hh domain.HouseholdID
@@ -597,15 +595,15 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 		hh = me.Household
 		scoped := pbapi.NewScoped(client, me.Household)
 		cfg = ui.Config{Me: me.ID, Email: email, Load: ui.APILoader(scoped, me.Household), Write: ui.APIWriter{C: scoped}}
-		adopted := d.adoptLegacy(base, me.User, cn.household)
-		d.offlineFiles(&cfg, scopeKey(base, cn.household), me.User)
+		adopted := d.adoptLegacy(base, me.User, cn.space)
+		d.offlineFiles(&cfg, scopeKey(base, cn.space), me.User)
 		if cfg.Notice == "" {
 			cfg.Notice = adopted
 		}
 		user = me.User
 	case errors.As(err, &choice):
-		// Signed in, in several households and none chosen: the Connect screen
-		// opens on the household picker (§11.9.6).
+		// Signed in, in several spaces and none chosen: the Connect screen
+		// opens on the space picker (§11.9.6).
 		cfg := connectFirst("")
 		cn.attachPick(choice, base)
 		cfg.Connect.Choice = choice
@@ -615,7 +613,7 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 	case errors.Is(err, errSignedOut):
 		return connectFirst("signed out — your sign-in expired; sign in again"), true
 	case pbapi.IsNetworkFailure(err):
-		off, ohh, ok := d.offlineStart(base, cn.household, client)
+		off, ohh, ok := d.offlineStart(base, cn.space, client)
 		if !ok {
 			cfg := connectFirst("offline — cannot reach " + base + "; check the connection, then continue to try again")
 			// A stored sign-in exists: enter retries it, a device code only follows if it is gone.
@@ -634,9 +632,9 @@ func (d tuiDeps) startConfig(ctx context.Context, cn *connector, prefill, base s
 	// another account takes over (Stop).
 	lv := d.live(ctx, base, client, hh)
 	cfg.Realtime, cfg.Refresh, cfg.TokenOK, cfg.Renew, cfg.Stop = lv.realtime, lv.refresh, lv.valid, lv.renew, lv.stop
-	cfg.Account = ui.Identity{Server: base, User: user, Household: cn.household}
+	cfg.Account = ui.Identity{Server: base, User: user, Space: cn.space}
 	if path := d.seenFile(); path != "" && user != "" {
-		cfg.Seen = seenstore.New(path, scopeKey(base, cn.household), user) // per server, household and user, apart from the sign-in file
+		cfg.Seen = seenstore.New(path, scopeKey(base, cn.space), user) // per server, space and user, apart from the sign-in file
 	}
 	cfg.Connect = cn.connector(prefill, "")
 	return cfg, true
@@ -649,20 +647,20 @@ var (
 )
 
 // connect restores the saved sign-in for base, refreshes the token and
-// resolves the member linked to the login in household (or the only one it has
-// when household is empty; several is a *ui.ChoiceError), and the email it is for (shown on
+// resolves the member linked to the login in space (or the only one it has
+// when space is empty; several is a *ui.ChoiceError), and the email it is for (shown on
 // the Account screen; "" when the server did not say). errNoToken: nothing stored.
 // errSignedOut: the server rejected the token (it is deleted, §5.1). A network
 // failure is returned as is (pbapi.IsNetworkFailure). Anything else is a
 // message for the Connect screen.
-func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client, household string) (domain.Member, string, error) {
+func connect(ctx context.Context, base string, store authstore.Store, client *pbapi.Client, space string) (domain.Member, string, error) {
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	record, err := refreshSignIn(rctx, base, store, client)
 	if err != nil {
 		return domain.Member{}, "", err
 	}
-	return identify(rctx, client, record, household)
+	return identify(rctx, client, record, space)
 }
 
 // refreshSignIn restores the saved sign-in for base onto client, refreshes the

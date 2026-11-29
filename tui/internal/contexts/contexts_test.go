@@ -184,7 +184,7 @@ func TestUnknownFieldsArePreservedOnRewrite(t *testing.T) {
 	}
 	got, _ := os.ReadFile(s.Path)
 	if strings.Contains(string(got), "hh0000000000001") {
-		t.Errorf("a household belongs to its server: it must go when the server changes:\n%s", got)
+		t.Errorf("a space belongs to its server: it must go when the server changes:\n%s", got)
 	}
 	for _, want := range []string{`"note": "x"`, `"future"`, `"https://pb2.example.com"`, `"other"`} {
 		if !strings.Contains(string(got), want) {
@@ -368,14 +368,14 @@ func TestHouseholdIsKeptWhileTheServerStaysAndSetHouseholdKeepsTheRest(t *testin
 	writeFile(t, s, `{"version":1,"current":"home","contexts":{
 	  "home":{"kind":"server","server":"https://pb.example.com","note":"x"},
 	  "work":{"kind":"local"}}}`)
-	if err := s.Update(func(f *File) error { return f.SetHousehold("home", "hh0000000000002") }); err != nil {
+	if err := s.Update(func(f *File) error { return f.SetSpace("home", "hh0000000000002") }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Update(func(f *File) error { return f.Set("home", "https://pb.example.com") }); err != nil {
 		t.Fatal(err)
 	}
 	f, err := s.Load()
-	if err != nil || f.Contexts["home"].Household != "hh0000000000002" || f.Current != "home" {
+	if err != nil || f.Contexts["home"].Space != "hh0000000000002" || f.Current != "home" {
 		t.Fatalf("%+v %v", f, err)
 	}
 	raw, _ := os.ReadFile(s.Path)
@@ -383,16 +383,16 @@ func TestHouseholdIsKeptWhileTheServerStaysAndSetHouseholdKeepsTheRest(t *testin
 		t.Fatalf("lost the other fields:\n%s", raw)
 	}
 	// Clearing, and the refusals.
-	if err := s.Update(func(f *File) error { return f.SetHousehold("home", "") }); err != nil {
+	if err := s.Update(func(f *File) error { return f.SetSpace("home", "") }); err != nil {
 		t.Fatal(err)
 	}
-	if f, _ = s.Load(); f.Contexts["home"].Household != "" {
+	if f, _ = s.Load(); f.Contexts["home"].Space != "" {
 		t.Fatal("not cleared")
 	}
 	for name, fn := range map[string]func(*File) error{
-		"bad id":  func(f *File) error { return f.SetHousehold("home", "nope") },
-		"local":   func(f *File) error { return f.SetHousehold("work", "hh0000000000002") },
-		"unknown": func(f *File) error { return f.SetHousehold("zzz", "hh0000000000002") },
+		"bad id":  func(f *File) error { return f.SetSpace("home", "nope") },
+		"local":   func(f *File) error { return f.SetSpace("work", "hh0000000000002") },
+		"unknown": func(f *File) error { return f.SetSpace("zzz", "hh0000000000002") },
 	} {
 		if err := s.Update(fn); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -400,16 +400,75 @@ func TestHouseholdIsKeptWhileTheServerStaysAndSetHouseholdKeepsTheRest(t *testin
 	}
 }
 
-func TestBadHouseholdInTheFileIsALoadError(t *testing.T) {
-	for name, body := range map[string]string{
-		"server id": `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","household":"short"}}}`,
-		"local":     `{"version":1,"contexts":{"work":{"kind":"local","household":"hh0000000000002"}}}`,
-		"not text":  `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","household":5}}}`,
-	} {
-		s := newStore(t)
-		writeFile(t, s, body)
-		if _, err := s.Load(); err == nil || !strings.Contains(err.Error(), s.Path) {
-			t.Errorf("%s: want a load error naming the file, got %v", name, err)
+func TestBadSpaceInTheFileIsALoadError(t *testing.T) {
+	// The new key and v0.3.0's old name are checked the same way.
+	for _, key := range []string{"space", "household"} {
+		for name, body := range map[string]string{
+			"server id": `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","` + key + `":"short"}}}`,
+			"local":     `{"version":1,"contexts":{"work":{"kind":"local","` + key + `":"hh0000000000002"}}}`,
+			"not text":  `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","` + key + `":5}}}`,
+		} {
+			s := newStore(t)
+			writeFile(t, s, body)
+			if _, err := s.Load(); err == nil || !strings.Contains(err.Error(), s.Path) {
+				t.Errorf("%s %s: want a load error naming the file, got %v", key, name, err)
+			}
 		}
+	}
+}
+
+func TestOldHouseholdKeyIsReadAndRewrittenAsSpace(t *testing.T) {
+	const id = "hh0000000000001"
+	old := `{"version":1,"current":"home","contexts":{
+	  "home":{"kind":"server","server":"https://pb.example.com","household":"` + id + `","note":"x"},
+	  "work":{"kind":"local"}}}`
+
+	// reading accepts the old name
+	s := newStore(t)
+	writeFile(t, s, old)
+	f, err := s.Load()
+	if err != nil || f.Contexts["home"].Space != id {
+		t.Fatalf("old key not read: %+v %v", f.Contexts["home"], err)
+	}
+	// reading alone never rewrites the file
+	if raw, _ := os.ReadFile(s.Path); !strings.Contains(string(raw), `"household"`) {
+		t.Fatal("Load rewrote the file")
+	}
+	// any rewrite writes the new key and drops the old one, keeping the value
+	if err := s.Update(func(f *File) error { return f.Add("other", "https://o.example.com") }); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(s.Path)
+	if strings.Contains(string(raw), `"household"`) || !strings.Contains(string(raw), `"space": "`+id+`"`) || !strings.Contains(string(raw), `"note": "x"`) {
+		t.Fatalf("rewrite should say space, not household:\n%s", raw)
+	}
+	if f, err = s.Load(); err != nil || f.Contexts["home"].Space != id {
+		t.Fatalf("reload: %+v %v", f.Contexts["home"], err)
+	}
+
+	// both keys, same value: fine, written once as space
+	s = newStore(t)
+	writeFile(t, s, `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","space":"`+id+`","household":"`+id+`"}}}`)
+	if err := s.Update(func(f *File) error { return f.Add("x", "https://x.example.com") }); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(s.Path)
+	if strings.Contains(string(raw), `"household"`) || strings.Count(string(raw), `"space"`) != 1 {
+		t.Fatalf("both keys, same value:\n%s", raw)
+	}
+
+	// both keys, different values: a load error that names the file, never a guess
+	s = newStore(t)
+	writeFile(t, s, `{"version":1,"contexts":{"home":{"kind":"server","server":"https://pb.example.com","space":"`+id+`","household":"hh0000000000002"}}}`)
+	before, _ := os.ReadFile(s.Path)
+	_, err = s.Load()
+	if err == nil || !strings.Contains(err.Error(), s.Path) || !strings.Contains(err.Error(), "space") || !strings.Contains(err.Error(), "household") {
+		t.Fatalf("want a conflict error naming the file, got %v", err)
+	}
+	if err := s.Update(func(f *File) error { return nil }); err == nil {
+		t.Error("Update must refuse a conflicting file too")
+	}
+	if after, _ := os.ReadFile(s.Path); string(after) != string(before) {
+		t.Error("a conflicting file must not be rewritten")
 	}
 }

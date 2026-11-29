@@ -61,7 +61,7 @@ type Data struct {
 // Loader fetches Data. It is injected so tests never touch the network.
 type Loader func(ctx context.Context) (Data, error)
 
-// APILoader loads members, tasks and the household through the backend seam:
+// APILoader loads members, tasks and the space through the backend seam:
 // a server client or the local file store.
 func APILoader(c backend.Tasks, household domain.HouseholdID) Loader {
 	return func(ctx context.Context) (Data, error) {
@@ -368,7 +368,7 @@ type Model struct {
 	// generation this model takes an answer from (a switch of account
 	// leaves the old account's loads behind).
 	connect    screens.Connect
-	choice     *ChoiceError // the household picker's options, while it is up (§11.9)
+	choice     *ChoiceError // the space picker's options, while it is up (§11.9)
 	connGen    int64
 	connCtx    context.Context
 	connCancel context.CancelFunc
@@ -1247,7 +1247,7 @@ func (m Model) sync() Model {
 	return m
 }
 
-// location is the household's zone (UTC if it does not load).
+// location is the space's zone (UTC if it does not load).
 func (m Model) location() *time.Location {
 	loc, err := domain.LoadHouseholdLocation(m.household.Timezone)
 	if err != nil || loc == nil {

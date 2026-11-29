@@ -80,59 +80,59 @@ func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout,
 // a local one (§11.8), else the stored sign-in.
 func (d tuiDeps) mcpConnectFor(t target) func(ctx context.Context) (mcpserver.Session, error) {
 	if t.Local == nil {
-		return d.mcpConnect(t.Base, t.Household)
+		return d.mcpConnect(t.Base, t.Space)
 	}
 	return func(context.Context) (mcpserver.Session, error) {
 		store, err := d.openLocal(t) // read each time: a file that was bad may be fixed
 		if err != nil {
 			return mcpserver.Session{}, errors.New(domain.SanitizeText(err.Error()))
 		}
-		return mcpserver.Session{Client: store, Me: store.Me(), Household: store.HouseholdID(), Local: true, Key: "local/" + t.Name}, nil
+		return mcpserver.Session{Client: store, Me: store.Me(), Space: store.HouseholdID(), Local: true, Key: "local/" + t.Name}, nil
 	}
 }
 
-// mcpConnect is mcpserver.Config.Connect for base and the context's household:
+// mcpConnect is mcpserver.Config.Connect for base and the context's space:
 // the stored sign-in, refreshed and resolved to a member by connect, the same
 // call the TUI starts with. It never starts a device sign-in. With the server
 // unreachable it falls back to the TUI's read cache for identity, so writes can
-// still be queued. An account in several households with none chosen is an
+// still be queued. An account in several spaces with none chosen is an
 // error that says how to choose (§11.9.6).
-func (d tuiDeps) mcpConnect(base, household string) func(ctx context.Context) (mcpserver.Session, error) {
+func (d tuiDeps) mcpConnect(base, space string) func(ctx context.Context) (mcpserver.Session, error) {
 	return func(ctx context.Context) (mcpserver.Session, error) {
 		if base == "" {
 			return mcpserver.Session{}, mcpserver.ErrNotSignedIn
 		}
 		client := d.newClient(base)
 		rf := &refresher{base: base, client: client, store: d.store, now: d.clock()}
-		sess := mcpserver.Session{Maybe: rf.maybe, Renew: rf.force, Valid: rf.valid, Scope: scopeKey(base, household)}
-		me, _, err := connect(ctx, base, d.store, client, household)
+		sess := mcpserver.Session{Maybe: rf.maybe, Renew: rf.force, Valid: rf.valid, Scope: scopeKey(base, space)}
+		me, _, err := connect(ctx, base, d.store, client, space)
 		var choice *ui.ChoiceError
 		switch {
 		case err == nil:
-			_ = d.adoptLegacy(base, me.User, household) // no notice channel here; the queue is kept either way
+			_ = d.adoptLegacy(base, me.User, space) // no notice channel here; the queue is kept either way
 			sess.Client = pbapi.NewScoped(client, me.Household)
-			sess.Me, sess.Household = me, me.Household
+			sess.Me, sess.Space = me, me.Household
 			return sess, nil
 		case errors.As(err, &choice):
 			return mcpserver.Session{}, errors.New(domain.SanitizeText(chooseAdvice(choice)))
 		case errors.Is(err, errNoToken), errors.Is(err, errSignedOut):
 			return mcpserver.Session{}, mcpserver.ErrNotSignedIn
 		case pbapi.IsNetworkFailure(err):
-			m, snap, ok := d.mcpOffline(base, household, client)
+			m, snap, ok := d.mcpOffline(base, space, client)
 			if !ok {
 				return mcpserver.Session{}, err
 			}
 			sess.Client = pbapi.NewScoped(client, snap.Household.ID)
-			sess.Me, sess.Household, sess.Snapshot, sess.Offline = m, snap.Household.ID, &snap, true
+			sess.Me, sess.Space, sess.Snapshot, sess.Offline = m, snap.Household.ID, &snap, true
 			return sess, nil
 		}
 		return mcpserver.Session{}, errors.New(domain.SanitizeText(err.Error()))
 	}
 }
 
-// mcpOffline is the identity and cached household of the last online run (the
+// mcpOffline is the identity and cached space of the last online run (the
 // TUI's offlineStart, without the UI).
-func (d tuiDeps) mcpOffline(base, household string, client *pbapi.Client) (me domain.Member, snap cache.Snapshot, ok bool) {
+func (d tuiDeps) mcpOffline(base, space string, client *pbapi.Client) (me domain.Member, snap cache.Snapshot, ok bool) {
 	creds, err := d.store.Load(base)
 	if err != nil {
 		return me, snap, false
@@ -141,16 +141,16 @@ func (d tuiDeps) mcpOffline(base, household string, client *pbapi.Client) (me do
 	if user == "" {
 		return me, snap, false
 	}
-	_ = d.adoptLegacy(base, user, household)
+	_ = d.adoptLegacy(base, user, space)
 	cpath := d.cachePath
 	if cpath == "" {
-		cpath, _ = cache.DefaultPath(scopeKey(base, household), user)
+		cpath, _ = cache.DefaultPath(scopeKey(base, space), user)
 	}
 	if cpath == "" {
 		return me, snap, false
 	}
 	snap, err = cache.New(cpath).Load()
-	if err != nil || snap.Me == "" || snap.Household.ID == "" || (household != "" && snap.Household.ID != household) {
+	if err != nil || snap.Me == "" || snap.Household.ID == "" || (space != "" && snap.Household.ID != space) {
 		return me, snap, false
 	}
 	client.SetToken(creds.Token) // not refreshed: the server could not be asked

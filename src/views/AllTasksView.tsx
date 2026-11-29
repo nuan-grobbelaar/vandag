@@ -25,7 +25,7 @@ import type { Task } from '../types';
 export function AllTasksView() {
   const navigate = useNavigate();
   const { memberId } = useParams<{ memberId: string }>();
-  const { householdTimezone } = useAuth();
+  const { spaceTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
   const { members } = useMembers();
   const { attempt } = useToast();
@@ -52,7 +52,7 @@ export function AllTasksView() {
     }
   });
 
-  if ((loading && !offline) || !householdTimezone || !memberId) {
+  if ((loading && !offline) || !spaceTimezone || !memberId) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
@@ -74,17 +74,17 @@ export function AllTasksView() {
         new Date(effectiveDueFor(a, memberId)!).getTime() - new Date(effectiveDueFor(b, memberId)!).getTime(),
     );
 
-  const todayKey = formatInTimeZone(new Date(), householdTimezone, 'yyyy-MM-dd');
+  const todayKey = formatInTimeZone(new Date(), spaceTimezone, 'yyyy-MM-dd');
   const yesterdayKey = addDaysToKey(todayKey, -1);
   const tomorrowKey = addDaysToKey(todayKey, 1);
 
-  // Grouped by household-local calendar day, oldest -> newest — reasonable
+  // Grouped by space-local calendar day, oldest -> newest — reasonable
   // default since no ordering was specified; flip the sort above if newest
   // first reads better in practice.
   const dateGroups: { key: string; label: string; tasks: Task[] }[] = [];
   for (const task of dated) {
     const due = effectiveDueFor(task, memberId)!;
-    const key = taskDayKey(task, due, householdTimezone);
+    const key = taskDayKey(task, due, spaceTimezone);
     let group = dateGroups[dateGroups.length - 1];
     if (!group || group.key !== key) {
       const label =
@@ -126,7 +126,7 @@ export function AllTasksView() {
           </div>
           <div className="mx-[18px] mb-4 border-2 border-ink">
             {group.tasks.map((task) => {
-              const time = task.due && !task.all_day ? formatTaskTime(effectiveDueFor(task, memberId)!, householdTimezone) : '';
+              const time = task.due && !task.all_day ? formatTaskTime(effectiveDueFor(task, memberId)!, spaceTimezone) : '';
               const done = isTaskDoneFor(task, memberId);
               const isObserver = isObserverRow(task, memberId);
               const progress = taskProgressFor(task, memberId);

@@ -1,3 +1,5 @@
+> Note: the UI now calls a household a "space" (the database keeps the name `household`). See `docs/tui-design.md` §11.11.
+
 # Family Day Planner — Design Document
 
 **Audience:** a Claude coding agent (Claude Code / Cowork) implementing the app.

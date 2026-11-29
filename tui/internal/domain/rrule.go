@@ -14,10 +14,10 @@ import (
 // ported from is src/views/NewTaskPage.tsx (builder and preview) and
 // pb_hooks/recurrence.pb.js (what actually happens when a task is done).
 //
-// "Floating" below is NewTaskPage's floatingDtstart: the household-local
+// "Floating" below is NewTaskPage's floatingDtstart: the space-local
 // wall clock numbers carried in a UTC time, NOT converted through the
-// household zone. RRule and the hook both do weekday and day-of-month maths
-// with UTC getters, so a household ahead of UTC would otherwise see its
+// space zone. RRule and the hook both do weekday and day-of-month maths
+// with UTC getters, so a space ahead of UTC would otherwise see its
 // local midnight land on the previous UTC day.
 
 // Freq is a frequency the UI offers (the web's Day / Week / Month select).
@@ -70,7 +70,7 @@ func FloatingDtstart(date, clock string) (time.Time, error) {
 //
 //	FREQ=x[;INTERVAL=n (n>1)][;BYDAY=a,b (weekly, any picked)][;BYMONTHDAY=d (monthly)];TZOFFSET=m
 //
-// TZOFFSET is the household's UTC offset in minutes at the due instant
+// TZOFFSET is the space's UTC offset in minutes at the due instant
 // (Math.round(getTimezoneOffset(tz, due) / 60000)), fixed at creation: the
 // hook has no Intl and so cannot follow DST afterwards.
 func BuildRRule(r Repeat, date, clock string, loc *time.Location) (string, error) {
@@ -374,7 +374,7 @@ func HookNextDue(rrule string, due time.Time) (time.Time, error) {
 }
 
 // HookSequence is the n dates a repeating task will really have, as the
-// household wall clock (floating): the task itself on dtstart, then what the
+// space wall clock (floating): the task itself on dtstart, then what the
 // hook generates each time the previous one is completed. It is what the
 // `next` row shows, since that is what will happen.
 //

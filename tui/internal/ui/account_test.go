@@ -122,7 +122,7 @@ func TestAccountRows(t *testing.T) {
 		"Context       home  (server)  [3 contexts]",
 		"Signed in as  alex@example.com",
 		"Server        https://pb.example.com",
-		"Household     Home · 2 members",
+		"Space         Home · 2 members",
 		"Status        Live",
 		"Pending       none",
 		"Last synced   14:02",

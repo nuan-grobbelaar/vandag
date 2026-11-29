@@ -54,7 +54,7 @@ type APIError struct {
 	Status int
 	Code   string
 	// Message is the "message" of the body (PocketBase's own errors and the
-	// households route say what was wrong there). It is server text: sanitise
+	// spaces route say what was wrong there). It is server text: sanitise
 	// it before showing it.
 	Message string
 	// Fields are the per-field validation errors of a 400, from PocketBase's

@@ -536,7 +536,7 @@ func TestConnectNoLinkedMemberShowsTheErrorAndStays(t *testing.T) {
 	m := p.key(newConnectModel(f, clk, srvURL, "", 80, 24), kEnter)
 	v := view(m)
 	if m.screen != ScreenConnect || m.connect.Stage() != screens.StageFailed ||
-		!strings.Contains(v, "pat@example.com") || !strings.Contains(v, "not linked to a household member") {
+		!strings.Contains(v, "pat@example.com") || !strings.Contains(v, "not linked to a space member") {
 		t.Fatalf("\n%s", v)
 	}
 	if m.loaded || f.rtStarts.Load() != 0 {
@@ -547,11 +547,11 @@ func TestConnectNoLinkedMemberShowsTheErrorAndStays(t *testing.T) {
 func TestConnectFinishErrorsNeverContainTheToken(t *testing.T) {
 	f, clk := newCfake(), newClock(noon)
 	f.finishFn = func(string, Identity) (Session, error) {
-		return Session{}, &UserError{Msg: "could not load household members", Err: errors.New("HTTP 500 " + secretToken)}
+		return Session{}, &UserError{Msg: "could not load space members", Err: errors.New("HTTP 500 " + secretToken)}
 	}
 	close(f.gate)
 	m := newPump().key(newConnectModel(f, clk, srvURL, "", 80, 24), kEnter)
-	if v := view(m); !strings.Contains(v, "Sign-in failed: could not load household members") || strings.Contains(v, secretToken) {
+	if v := view(m); !strings.Contains(v, "Sign-in failed: could not load space members") || strings.Contains(v, secretToken) {
 		t.Fatalf("\n%s", v)
 	}
 	// an error nobody wrote a message for: its class, never its text

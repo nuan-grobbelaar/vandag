@@ -12,17 +12,17 @@ import type { Member, Task } from '../types';
 // entirely, not just a single reload).
 const MEMBERS_CACHE_KEY = 'vandag_cache_members';
 const TASKS_CACHE_KEY = 'vandag_cache_tasks';
-// Whose cache it is: `<user>:<household>`. Hydrating needs the same scope the
-// cache was saved with, so a different user or household never sees it.
+// Whose cache it is: `<user>:<space>`. Hydrating needs the same scope the
+// cache was saved with, so a different user or space never sees it.
 const CACHE_SCOPE_KEY = 'vandag_cache_scope';
 
-function cacheScope(userId: string | null | undefined, householdId: string | null | undefined): string {
-  return `${userId ?? ''}:${householdId ?? ''}`;
+function cacheScope(userId: string | null | undefined, spaceId: string | null | undefined): string {
+  return `${userId ?? ''}:${spaceId ?? ''}`;
 }
 
-/** The cached list, but only when it is this user's, for this household. With no household known nothing is shown. */
-function loadScopedCache<T>(key: string, scope: string, householdId: string | null): T[] {
-  if (!householdId) return [];
+/** The cached list, but only when it is this user's, for this space. With no space known nothing is shown. */
+function loadScopedCache<T>(key: string, scope: string, spaceId: string | null): T[] {
+  if (!spaceId) return [];
   try {
     if (localStorage.getItem(CACHE_SCOPE_KEY) !== scope) return [];
   } catch {
@@ -59,10 +59,10 @@ function saveCache<T>(key: string, value: T[]): void {
  * held here and shared via context — components must NOT each open their own
  * (that produced N WebSocket subscriptions and inconsistent copies, e.g. the
  * shell's member list lagging the tab bar's). An account can be in several
- * households, so everything here is scoped to the active one
+ * spaces, so everything here is scoped to the active one
  * (docs/tui-design.md §11.10): the list calls filter on `household`, and
- * records and realtime events of another household are dropped client-side
- * (the server sends an account the events of all its households).
+ * records and realtime events of another space are dropped client-side
+ * (the server sends an account the events of all its spaces).
  */
 interface DataContextValue {
   members: Member[];
@@ -76,22 +76,22 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, ready, householdId, userId } = useAuth();
-  const scope = cacheScope(userId, householdId);
-  // Hydrated from the last-synced cache (M5) once the household is known (see
-  // the effect below), so another household's cached data is never shown.
+  const { isAuthenticated, ready, spaceId, userId } = useAuth();
+  const scope = cacheScope(userId, spaceId);
+  // Hydrated from the last-synced cache (M5) once the space is known (see
+  // the effect below), so another space's cached data is never shown.
   const [members, setMembers] = useState<Member[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [offline, setOffline] = useState(false);
-  // The household the lists were last loaded for: until it is the active one, we are loading.
+  // The space the lists were last loaded for: until it is the active one, we are loading.
   const [loadedFor, setLoadedFor] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
     // Subscriptions require auth (the rules reference @request.auth); don't
     // fetch/subscribe until logged in, and reset on logout. Also clear the
-    // cache on logout — a different household could log in next on the same
+    // cache on logout — a different space could log in next on the same
     // device, and shouldn't see the previous one's cached data even briefly.
     if (!isAuthenticated) {
       setMembers([]);
@@ -103,16 +103,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setLoadedFor(undefined);
       return;
     }
-    // Signed in, but which household is not known yet: wait, never fetch unscoped.
+    // Signed in, but which space is not known yet: wait, never fetch unscoped.
     if (!ready) return;
 
-    // `householdId` null = none could be resolved (an account with no member,
-    // or offline on a very first load): behaves as before several households.
-    const inHousehold = <T extends { household?: string }>(r: T) => !householdId || r.household === householdId;
-    const filter = householdId ? pb.filter('household = {:id}', { id: householdId }) : undefined;
-    // A different household (or first start): drop what the old one left in memory.
-    setMembers(loadScopedCache<Member>(MEMBERS_CACHE_KEY, scope, householdId).filter(inHousehold));
-    setTasks(loadScopedCache<Task>(TASKS_CACHE_KEY, scope, householdId).filter(inHousehold));
+    // `spaceId` null = none could be resolved (an account with no member,
+    // or offline on a very first load): behaves as before several spaces.
+    const inSpace = <T extends { household?: string }>(r: T) => !spaceId || r.household === spaceId;
+    const filter = spaceId ? pb.filter('household = {:id}', { id: spaceId }) : undefined;
+    // A different space (or first start): drop what the old one left in memory.
+    setMembers(loadScopedCache<Member>(MEMBERS_CACHE_KEY, scope, spaceId).filter(inSpace));
+    setTasks(loadScopedCache<Task>(TASKS_CACHE_KEY, scope, spaceId).filter(inSpace));
     setLoadedFor(undefined);
     setLoadingMembers(true);
     setLoadingTasks(true);
@@ -158,8 +158,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
             if (cancelled) return;
             const tm = touchedMembers;
             const tt = touchedTasks;
-            setMembers((prev) => sortMembers(mergeResync(prev, memberList.filter(inHousehold), tm)));
-            setTasks((prev) => mergeResync(prev, taskList.filter(inHousehold), tt));
+            setMembers((prev) => sortMembers(mergeResync(prev, memberList.filter(inSpace), tm)));
+            setTasks((prev) => mergeResync(prev, taskList.filter(inSpace), tt));
             setOffline(false);
           } catch {
             fetching = false;
@@ -206,14 +206,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
 
     function onMemberEvent(e: { action: string; record: Member & RecordModel }) {
-      if (cancelled || !inHousehold(e.record)) return;
+      if (cancelled || !inSpace(e.record)) return;
       if (fetching) touchedMembers.set(e.record.id, e.action === 'delete' ? 'deleted' : 'present');
       setOffline(false);
       setMembers((prev) => sortMembers(reconcile(prev, e.action, e.record)));
     }
 
     function onTaskEvent(e: { action: string; record: Task & RecordModel }) {
-      if (cancelled || !inHousehold(e.record)) return;
+      if (cancelled || !inSpace(e.record)) return;
       if (fetching) touchedTasks.set(e.record.id, e.action === 'delete' ? 'deleted' : 'present');
       setOffline(false);
       setTasks((prev) => reconcile(prev, e.action, e.record));
@@ -278,7 +278,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       setLoadingMembers(false);
       setLoadingTasks(false);
-      setLoadedFor(householdId);
+      setLoadedFor(spaceId);
       await connectRealtime();
       // StrictMode / fast unmount: cleanup may have run while subscribing.
       if (cancelled) await Promise.allSettled(unsubs.splice(0).map((u) => u()));
@@ -314,13 +314,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       wakeRetry?.();
       void Promise.allSettled(unsubs.splice(0).map((u) => u()));
     };
-  }, [isAuthenticated, ready, householdId, scope]);
+  }, [isAuthenticated, ready, spaceId, scope]);
 
   // Persist what's on screen (M5 read cache). Not while logged out / still
   // loading, so the cache is never overwritten with the empty initial state.
   useEffect(() => {
     if (!isAuthenticated || loadingMembers || loadingTasks) return;
-    if (loadedFor !== householdId) return; // the lists still belong to the household we left
+    if (loadedFor !== spaceId) return; // the lists still belong to the space we left
     try {
       localStorage.setItem(CACHE_SCOPE_KEY, scope);
     } catch {
@@ -328,13 +328,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     }
     saveCache(MEMBERS_CACHE_KEY, members);
     saveCache(TASKS_CACHE_KEY, tasks);
-  }, [isAuthenticated, loadingMembers, loadingTasks, loadedFor, householdId, scope, members, tasks]);
+  }, [isAuthenticated, loadingMembers, loadingTasks, loadedFor, spaceId, scope, members, tasks]);
 
   // For the one commit between a switch and the effect that clears the lists,
-  // the old household's records must not show: filter at render too.
-  const shownMembers = useMemo(() => (householdId ? members.filter((m) => m.household === householdId) : members), [members, householdId]);
-  const shownTasks = useMemo(() => (householdId ? tasks.filter((t) => t.household === householdId) : tasks), [tasks, householdId]);
-  const switching = loadedFor !== householdId;
+  // the old space's records must not show: filter at render too.
+  const shownMembers = useMemo(() => (spaceId ? members.filter((m) => m.household === spaceId) : members), [members, spaceId]);
+  const shownTasks = useMemo(() => (spaceId ? tasks.filter((t) => t.household === spaceId) : tasks), [tasks, spaceId]);
+  const switching = loadedFor !== spaceId;
 
   return (
     <DataContext.Provider

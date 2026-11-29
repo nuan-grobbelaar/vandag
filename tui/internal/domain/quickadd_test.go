@@ -147,7 +147,7 @@ func TestQuickAddPayloadErrors(t *testing.T) {
 	}
 }
 
-// "Today" and "tomorrow" follow the household zone, not the clock's zone,
+// "Today" and "tomorrow" follow the space zone, not the clock's zone,
 // and tomorrow is a calendar step across a DST change.
 func TestDateKey(t *testing.T) {
 	late := time.Date(2025, 11, 26, 23, 30, 0, 0, time.UTC) // 00:30 on the 27th in Amsterdam

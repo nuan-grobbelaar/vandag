@@ -222,7 +222,7 @@ func TestUpdatesRowWordingForOddTasks(t *testing.T) {
 		"inbox · by Someone", // no due part when there is no due; unknown creator
 		"just now",           // newest first: x4
 		"10m ago",            // x1
-		"sun 30 nov 15:05 · for you · by Kimberly", // timed, in the household zone
+		"sun 30 nov 15:05 · for you · by Kimberly", // timed, in the space zone
 		"1d ago", "6d ago",
 	} {
 		if !strings.Contains(v, want) {

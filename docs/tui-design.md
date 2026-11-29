@@ -1,6 +1,6 @@
 # Vandag TUI — design
 
-A terminal client for the same household/task model as the web app
+A terminal client for the same space/task model as the web app
 (`family-day-planner-design.md`), talking to the same PocketBase backend.
 Stack: `charmbracelet/bubbletea` (Elm-architecture runtime), `lipgloss`
 (styling), `bubbles` (textinput/help/viewport primitives). Go module, single
@@ -14,7 +14,7 @@ the wireframes win.
 
 Non-goals for v1: push notifications (M4 isn't done in the web app either),
 kiosk-cycling mode, PWA-specific concerns. Realtime sync and the offline
-write queue *are* in scope — they're cheap in Go and the household-shared-
+write queue *are* in scope — they're cheap in Go and the space-shared-
 device use case (multiple people, same PocketBase) needs them.
 
 ## 1. Why these libraries
@@ -58,7 +58,7 @@ internal/
     deviceauth.go  # device-code sign-in client (§9)
     realtime.go    # SSE subscription -> chan Event
   domain/
-    types.go        # Household, Member, Task — mirrors src/types.ts exactly
+    types.go        # Space, Member, Task — mirrors src/types.ts exactly
     daybucketing.go # port of src/data/dayBucketing.ts (pure, unit-testable)
     mutations.go    # port of src/data/mutations.ts
     rrule.go        # RRULE + TZOFFSET builder, port of NewTaskPage.tsx's floatingDtstart logic
@@ -141,7 +141,7 @@ Messages:
 - `tasksLoadedMsg` / `taskSavedMsg` / `apiErrorMsg{retryable bool}` — results
   of `tea.Cmd`s wrapping HTTP calls. A retryable error (network failure, not
   a 400) enqueues instead of surfacing, exactly like `isNetworkFailure`.
-- `tickMsg` (1/min) — re-checks "household-local hour ≥ 18" for the
+- `tickMsg` (1/min) — re-checks "space-local hour ≥ 18" for the
   Tomorrow drawer and tries a write-queue flush.
 - `editorFinishedMsg` — returned by `tea.ExecProcess` after `ctrl+e` hands
   the notes to `$EDITOR`.
@@ -163,7 +163,7 @@ j/k move  space done  e edit  1-3 person  a add  A all tasks  w/t drawers  ? hel
 
 - **Header**: screen title left (`ALEX'S DAY`, `ALEX'S TASKS`, `INBOX`).
   Right: `● N NEW u` in accent when `len(newSince) > 0` (the web app's
-  shaking "New" link), the household-local date, and the `A` toggle between
+  shaking "New" link), the space-local date, and the `A` toggle between
   Today and All tasks. Pushed screens (Updates, Task, Edit) swap the tabs
   for a breadcrumb title (`ALEX'S DAY / TASK`) and show `[esc] ← BACK`.
 - **Tabs**: one per member plus `INBOX·N` (unassigned open count, same
@@ -254,7 +254,7 @@ Port of `DayView.tsx`, top to bottom:
    `▾ TOMORROW` (key `t`), shown in the box's top-right corner. Watching =
    tasks this member created that are assigned elsewhere, with the assignee
    (or `INBOX`) where the checkbox would be — read-only, as in the web app.
-   Tomorrow lists tomorrow's tasks from 18:00 household-local time (before
+   Tomorrow lists tomorrow's tasks from 18:00 space-local time (before
    that it shows `after 18:00`). `w`/`t` move the cursor into that drawer;
    `esc` goes back to the main list.
 4. Quick-add bar + footer (§4).
@@ -391,7 +391,7 @@ var (
   queuedAt}`, flushed in order on `tickMsg` or reconnect. Same three actions
   as `writeQueue.ts`. `pendingWrites` drives the `SYNC` badge.
 - **Realtime**: subscribe to `/api/realtime` for `vandag_tasks` and
-  `vandag_members` once authenticated. Two terminals in one household stay
+  `vandag_members` once authenticated. Two terminals in one space stay
   in sync, and `● N NEW` lights up without a refresh.
 
 ## 8. Build order
@@ -605,7 +605,7 @@ printed. It's the end-to-end demo until the Connect screen exists.
 
 PocketBase JWTs are stateless. Revoking means rotating the user's `tokenKey`
 in the admin UI, which signs out every device. That's acceptable for a
-household. Per-device revoke (a `vandag_cli_sessions` collection checked by a
+space. Per-device revoke (a `vandag_cli_sessions` collection checked by a
 hook) is deferred.
 
 ### 9.7 Deploy notes
@@ -650,11 +650,20 @@ never replays it.
 
 ## 11. Contexts, local mode and the account screen
 
-A **context** is a named place where tasks live: a household on a PocketBase
+A **context** is a named place where tasks live: a space on a PocketBase
 server ("home"), or a file on this machine ("work"). The TUI, the MCP server
 and every subcommand work on exactly one context at a time. Contexts let one
 person keep a shared family context and a solo work context side by side, and
 the local kind runs with no server at all, which suits a work machine.
+
+**Naming: a space, stored as a household.** The UI, the CLI, the MCP tools and
+every message call a group of people and their tasks a *space*. The database
+keeps its original names, and so does any code that builds a PocketBase filter
+or body: a space is stored as a `vandag_households` record; tasks and members
+point at it through `household`. Where this section says "`household`" in code
+formatting it means that field or collection; prose says "space". (Steps 3 and 4
+were first built and shipped as v0.3.0 under the name "household"; §11.11 lists
+what the rename changed and what it left alone.)
 
 Built in four steps (§11.6). Only step 1 is specified in full here; the later
 sections fix the shape so step 1 does not paint them into a corner.
@@ -685,7 +694,7 @@ rename) with mode 0600 in a 0700 directory, the same pattern as
   open it, with "local contexts are not supported in this version yet". An
   unknown kind, a missing server or an unknown version is a load error that
   names the file; the file is never rewritten to "fix" it.
-- **`household`** (optional, server kind) is reserved for step 3. Step 1 keeps
+- **`space`** (optional, server kind; v0.3.0 called the key `household`, still read, §11.11) is reserved for step 3. Step 1 keeps
   it when rewriting the file and otherwise ignores it.
 - **No file** is not an error. Until something writes the file, the contexts
   are derived: if `serverstate` has a `last_server`, there is one context,
@@ -750,7 +759,7 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
  Context        home  (server)            [2 contexts]
  Signed in as   alex@example.com
  Server         https://pb.example.com
- Household      Home · 3 members
+ Space      Home · 3 members
  Status         Live | Offline | Reconnecting
  Pending        2 changes waiting to send
  Last synced    14:02
@@ -783,15 +792,15 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
   atomic rename, the same record shape and 15-character ids as the server).
   Recurrence runs in Go, ported from `recurrence.pb.js` and tested against
   the same cases. The local member is "you"; no realtime, no queue.
-- **Step 3, several households per account.** `stamp.pb.js` accepts a
+- **Step 3, several spaces per account.** `stamp.pb.js` accepts a
   client-sent `household` only if the caller has a member in it, and sets
   `created_by` to that member; with none sent it keeps today's behaviour for
-  one membership and rejects for several. A `POST /api/vandag/households`
-  route creates a household plus the caller's owner member. Clients filter
-  lists and subscriptions by the context's `household`.
+  one membership and rejects for several. A `POST /api/vandag/spaces`
+  route creates a space plus the caller's owner member. Clients filter
+  lists and subscriptions by the context's `space`.
 - **Step 4, web.** An `/account` page with the same rows and sign out, a
-  household switcher, and a one-time "import local tasks" that copies a local
-  context into a household, keeping ids so a rerun is harmless.
+  space switcher, and a one-time "import local tasks" that copies a local
+  context into a space, keeping ids so a rerun is harmless.
 
 ### 11.6 Build order
 
@@ -799,7 +808,7 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
    subcommands, `--context` on the TUI and `mcp`, and the account screen.
    No server changes.
 2. Local backend.
-3. Several households per account (server hooks; deployed by hand).
+3. Several spaces per account (server hooks; deployed by hand).
 4. Web account page, switcher and import.
 
 ### 11.7 Step 1 as built
@@ -893,7 +902,7 @@ assertion). `ui.APILoader`, `ui.APIWriter` and `mcpserver.Session.Client` take a
 or `mcpserver` changes its logic for the data path.
 
 Error semantics are the server's: `localstore` returns `*pbapi.APIError`. A
-missing task, or a household id that is not the file's, is status 404; a refused
+missing task, or a space id that is not the file's, is status 404; a refused
 body is status 400 with `Fields` (`title` `validation_required`, a bad `status`,
 `type` or `source` `validation_invalid_option`, an unknown assignee
 `validation_missing_rel_records`, an unreadable date `validation_invalid_date`,
@@ -920,7 +929,7 @@ Records have the same field names and value formats as the server's
 PocketBase does, `2026-11-26 09:15:04.123Z`, whatever form the client sent.
 
 - **Reads never create anything.** With no file, the store shows an empty
-  household with its one member (below); the first write creates the
+  space with its one member (below); the first write creates the
   directory, the lock file and the file.
 - **Every write** takes an exclusive flock on `<file>.lock` (plus an in-process
   mutex, for platforms without flock: `lock_other.go` is a no-op as for the
@@ -931,15 +940,15 @@ PocketBase does, `2026-11-26 09:15:04.123Z`, whatever form the client sent.
   or a document with no member is an error that names the file
   (`local tasks file <path>: ...`), on reads and on writes; the file is not
   rewritten, set aside or "fixed". A newer version is the same refusal.
-- **The one member and the household.** The local member's id and the
-  household's id are valid 15-character ids that are fixed for the life of the
+- **The one member and the space.** The local member's id and the
+  space's id are valid 15-character ids that are fixed for the life of the
   file. Because the TUI needs the member id before the first write and reads
   must not create the file, they are derived, not random: the first 15
   characters of `[a-z0-9]` taken from SHA-256 of `vandag-local:member:<name>`
-  and `vandag-local:household:<name>`. They are written into the file on
+  and `vandag-local:space:<name>`. They are written into the file on
   creation, and from then on the file's ids win. The member's display name is
   the optional `name` field of the context in `contexts.json` (default `Me`);
-  the household name is the context name; the timezone is the optional
+  the space name is the context name; the timezone is the optional
   `timezone` field (an IANA name), default the machine's (`$TZ`, else the
   target of `/etc/localtime`, else `UTC`). Reads show these three from
   `contexts.json` (so editing it takes effect at once) and each write stores
@@ -1008,16 +1017,16 @@ error; `ui` keeps its in-memory queue empty), no SSE.
   (one minute is far too slow to notice the MCP server writing) and the tick
   does nothing else that costs anything: a `stat`.
 - **Account screen.** Rows are `Context  work  (local)`, `File  <path>`,
-  `Status  Local` and nothing else: no Signed in, Server, Household, Pending or
+  `Status  Local` and nothing else: no Signed in, Server, Space, Pending or
   Last synced. `o` is not offered (nothing to sign out of). `s` lists local
   contexts as selectable; choosing one restarts the session on it as for a
   server context. The header is unchanged (context name when the file has more
   than one).
 - **MCP.** `vandag-tui mcp --context work` builds a `mcpserver.Session` with
-  `Client` the store, `Me` the local member, `Household` its id and
+  `Client` the store, `Me` the local member, `Space` its id and
   `Local: true` (no queue, no cache; the seen stamp is kept as above), so
   every tool runs the server path against the file. `whoami` returns the local
-  member and the household; `server` is empty. Each call re-reads the file, so
+  member and the space; `server` is empty. Each call re-reads the file, so
   a running TUI's changes are seen at once. `--read-only` registers the read
   tools only and nothing it does creates a file. A file that cannot be read is
   the error of every tool.
@@ -1042,21 +1051,21 @@ error; `ui` keeps its in-memory queue empty), no SSE.
 
 ### 11.8.6 Deviations from the brief
 
-- The member and household ids are derived from the context name (not random)
+- The member and space ids are derived from the context name (not random)
   until the file exists, for the reason given in 11.8.2.
-- The Account screen of a local context has no Household row (it would repeat
+- The Account screen of a local context has no Space row (it would repeat
   the context name).
 - An MCP refusal from the file is worded "the local file refused it: ...", not
   "the server refused it (HTTP 400)".
 
-## 11.9 Step 3: several households
+## 11.9 Step 3: several spaces
 
-One PocketBase user can be a member of several households (a shared "home" and
+One PocketBase user can be a member of several spaces (a shared "home" and
 a solo "work", say). A server context in `contexts.json` names the one it works
-on in its `household` field. The TUI and `vandag-tui mcp` read and write that
-household only. The web app learns about several households in step 4 (§11.10).
-Out of scope here: web changes, importing a local context into a household,
-inviting other users into a household.
+on in its `space` field. The TUI and `vandag-tui mcp` read and write that
+space only. The web app learns about several spaces in step 4 (§11.10).
+Out of scope here: web changes, importing a local context into a space,
+inviting other users into a space.
 
 ### 11.9.1 Server: `pb_hooks/stamp.pb.js`
 
@@ -1066,53 +1075,53 @@ comment, nothing shared at top level). The caller's memberships are
 `vandag_members` rows with `user = caller`.
 
 - **`household` sent**: accepted only when the caller has a member in it,
-  else `403` "You are not a member of that household." `created_by` is that
+  else `403` "You are not a member of that space." `created_by` is that
   member's id (a client-sent `created_by` is always overwritten).
 - **Nothing sent**: one membership is today's behaviour; none is `400` "No
   member profile linked to this account."; several is `400` "This account
-  belongs to several households: choose one by sending `household`."
+  belongs to several spaces: choose one by sending `household`."
 - **Assignees and member ids in JSON.** Every `assignee` id must be a member of
-  the task's household, else `400` ("Assignee is not a member of this
-  household."). `rotation` must be null, empty or an array of member-id strings
-  (what the web and the TUI write), each in the household; `completed_by` must be
+  the task's space, else `400` ("Assignee is not a member of this
+  space."). `rotation` must be null, empty or an array of member-id strings
+  (what the web and the TUI write), each in the space; `completed_by` must be
   null, empty or an array of `{member, done_at}` objects, each `member` in the
-  household. Any other shape (a string, an object, numbers, ids without the
+  space. Any other shape (a string, an object, numbers, ids without the
   object) is refused with `400` too, so these fields cannot carry another
-  household's ids. None of this was enforced before. It is checked after the
+  space's ids. None of this was enforced before. It is checked after the
   stamp, on create.
 
 ### 11.9.2 Server: other rules and hooks, checked
 
 - **Task update** (`onRecordUpdateRequest`, users auth only, new in
   `stamp.pb.js`): the rule only looks at the stored `household`, so a PATCH
-  could move a task to any household. The hook refuses a changed `household`
-  (`400` "A task cannot be moved to another household."), and applies the
+  could move a task to any space. The hook refuses a changed `household`
+  (`400` "A task cannot be moved to another space."), and applies the
   assignee/rotation/`completed_by`/`created_by` membership and shape rules above
   to ids that are new compared with the stored record (an unchanged value is not
   looked at) (so an old record that already holds a bad id
   can still be edited).
 - **Member update** (new in `stamp.pb.js`, `vandag_members`): the rule lets any
-  member of a household update any member of it, including `household` and
-  `user`. With several households that would let a member re-point a profile at
-  a household they do not belong to. The hook refuses a changed `household` or
+  member of a space update any member of it, including `household` and
+  `user`. With several spaces that would let a member re-point a profile at
+  a space they do not belong to. The hook refuses a changed `household` or
   `user` (`400`). Name, colour, initial, role and sort stay editable.
 - **Task create rule** stays the bare auth check; the hook is the tenancy
-  check. **Delete rule** is membership of the stored household: correct.
+  check. **Delete rule** is membership of the stored space: correct.
 - **List/view rules** (`me.user ?= auth && me.household ?= household`): both
   conditions use one alias, so they are matched on the same `vandag_members` row.
-  A user sees records of exactly the households they have a member in, and
-  never others (tested with two users, three households). Members of a shared
-  household are visible to each other, which is the point.
+  A user sees records of exactly the spaces they have a member in, and
+  never others (tested with two users, three spaces). Members of a shared
+  space are visible to each other, which is the point.
 - **`recurrence.pb.js`** copies `household` and `created_by` from the completed
   task and saves with `$app.save`, so the request hooks do not run: the spawn
-  lands in the same household. One change: the "later occurrence in this series"
+  lands in the same space. One change: the "later occurrence in this series"
   lookup is now also filtered by `household`, so a `series_id` shared with
-  another household cannot suppress a spawn.
+  another space cannot suppress a spawn.
 - **`device_auth.pb.js`** deals with the user only: unaffected.
-- **Households and members** have no create rule for users (null): the new route
-  is the only way they create them. Household update/delete stay null.
+- **Spaces and members** have no create rule for users (null): the new route
+  is the only way they create them. Space update/delete stay null.
 
-### 11.9.3 Server: `POST /api/vandag/households`
+### 11.9.3 Server: `POST /api/vandag/spaces`
 
 Authenticated `users` only (`$apis.requireAuth("users")`), JSON body:
 
@@ -1131,15 +1140,15 @@ device zone for one they cannot load. The Go client checks with
 `time.LoadLocation` before it sends.
 
 One transaction (`$app.runInTransaction`): count the caller's members and refuse
-the 11th household (`400` `too_many_households`, cap 10), create the household
+the 11th space (`400` `too_many_spaces`, cap 10), create the space
 (auto id, `name`, `timezone`), create the caller's member (`household`, `user`
 = caller, `name` = `member_name`, `initial` = first character of the name
 upper-cased, `role` `adult`, `sort` 1, `color` if given). A failure at any step
-rolls both back. Success is `200 {"household": {...}, "member": {...}}` with
+rolls both back. Success is `200 {"space": {...}, "member": {...}}` with
 the records as the API shows them. Validation errors are `400`
 `{"error": "<code>", "message": "..."}` with codes `invalid_name`,
 `invalid_timezone`, `invalid_member_name`, `invalid_color`,
-`too_many_households`; no auth is the router's `401`.
+`too_many_spaces`; no auth is the router's `401`.
 
 The count is read inside the transaction. PocketBase runs a transaction on its
 single write connection, so concurrent creates by one user are serialised and
@@ -1152,167 +1161,172 @@ and `vandag_tasks` as they are.
 
 ### 11.9.5 The contexts file and the scope key
 
-- `household` on a server context is a 15-character `[a-z0-9]` id, checked when
+- `space` on a server context is a 15-character `[a-z0-9]` id, checked when
   the file is loaded (a bad one is a load error naming the file; on a local
   context it is one too). `File.Set` keeps it while the server stays the same and
   clears it when the server changes (it belongs to the old server);
-  `File.SetHousehold(name, id)` sets it and keeps every other field.
-- **Scope key.** A context with a household keys its files by
-  `scope = server + "\x01" + household`; one without (`household` unset) keeps the
+  `File.SetSpace(name, id)` sets it and keeps every other field.
+- **Scope key.** A context with a space keys its files by
+  `scope = server + "\x01" + household`; one without (`space` unset) keeps the
   plain server, so every file written before this step is still read by such a
   context and nobody loses a queue. The cache, the write queue and the seen
   store hash `scope` where they hashed the server. A context that gains a
-  household (picker, `context add --household`) starts on its keyed files,
+  space (picker, `context add --space`) starts on its keyed files,
   adopting the legacy ones once: when the keyed cache file does not exist and the
-  legacy cache's household is this one, the cache is copied, the seen entry is
+  legacy cache's space is this one, the cache is copied, the seen entry is
   copied and the queue file is moved (so queued changes are replayed against the
-  household they were made in). The household that adopts is the one the old
+  space they were made in). The space that adopts is the one the old
   cache is *of*, not necessarily the one picked: picking B while the old files
   are A's moves them to A's scope and shows a notice ("N changes queued from
-  before are waiting for household A: open its context to send them"). With no
+  before are waiting for space A: open its context to send them"). With no
   old cache nobody can say whose a queue is: it is kept where it is, with a
-  notice giving the count and what to do (open a context with no household, or
+  notice giving the count and what to do (open a context with no space, or
   `logout --force`). A queue is never dropped or left unannounced.
 
 ### 11.9.6 TUI and MCP
 
 **Resolving "me".** After the sign-in the client lists the members the server
-shows it (every household it is in) and takes those with `user = me`:
+shows it (every space it is in) and takes those with `user = me`:
 
-- the context has a `household`: the member in it; none is an error "you are not
-  a member of household ID" naming the households the account is in;
-- no `household`, one membership: that household, nothing is written to the file;
-- no `household`, several: a `ChoiceError` carrying `{id, name}` for each
+- the context has a `space`: the member in it; none is an error "you are not
+  a member of space ID" naming the spaces the account is in;
+- no `space`, one membership: that space, nothing is written to the file;
+- no `space`, several: a `ChoiceError` carrying `{id, name}` for each
   (the name is read from `vandag_households`, sanitised).
-- none at all is the existing "not linked to a household member" error.
+- none at all is the existing "not linked to a space member" error.
 
 **Scoping (`pbapi.Scoped`).** Every data call of a session goes through a
-`backend.Tasks` that wraps the client and the resolved household: members and
+`backend.Tasks` that wraps the client and the resolved space: members and
 tasks are listed with the filter `household = "ID"` AND each returned record is
-checked client-side (a record of another household is dropped); `GetTask` /
-`UpdateTask` refuse a record of another household; `CreateTask` adds
-`household` to the body (so a queued create replays into the right household);
+checked client-side (a record of another space is dropped); `GetTask` /
+`UpdateTask` refuse a record of another space; `CreateTask` adds
+`household` to the body (so a queued create replays into the right space);
 `UpdateTask` removes `household` from a patch. Realtime events whose record has
-another household are dropped before the UI sees them (`pbapi.OnlyHousehold`).
+another space are dropped before the UI sees them (`pbapi.OnlyHousehold`).
 
-**Picker.** With several memberships and no `household`, the Connect screen shows
-a stage "CHOOSE A HOUSEHOLD" after sign-in, or straight away at start-up when a
+**Picker.** With several memberships and no `space`, the Connect screen shows
+a stage "CHOOSE A SPACE" after sign-in, or straight away at start-up when a
 stored sign-in works (arrow keys / `j` `k`, `enter`, `esc` goes back to the server
-field). The choice is saved to the context (`File.SetHousehold`; an ad-hoc
+field). The choice is saved to the context (`File.SetSpace`; an ad-hoc
 `--server` session has no context, so the choice lasts for the run) and the
 session starts on it.
 
-**MCP and the CLI** never prompt. With several memberships and no `household`
-they fail with one line: `this account is in several households: NAME (ID), NAME
-(ID); choose one: vandag-tui context add NAME --server URL --household ID (or
+**MCP and the CLI** never prompt. With several memberships and no `space`
+they fail with one line: `this account is in several spaces: NAME (ID), NAME
+(ID); choose one: vandag-tui context add NAME --server URL --space ID (or
 open vandag-tui and pick one)`. The MCP tools return that error on each call.
 
 **Commands.**
 
 ```
-vandag-tui context add NAME --server URL [--household ID]
-vandag-tui household list   [--context NAME | --server URL]
-vandag-tui household create NAME --member-name N [--timezone TZ] [--context NAME | --server URL] [--add-context CTX]
+vandag-tui context add NAME --server URL [--space ID]
+vandag-tui space list   [--context NAME | --server URL]
+vandag-tui space create NAME --member-name N [--timezone TZ] [--context NAME | --server URL] [--add-context CTX]
 ```
 
-- `household list` prints the households the account has a member in, `*`
+- `space list` prints the spaces the account has a member in, `*`
   marking the resolved context's, and the account's member name there.
-- `household create` calls the new route (timezone default: this machine's, as
+- `space create` calls the new route (timezone default: this machine's, as
   for local contexts), prints the new id and the exact `context add` command for
   it. It adds a context only with `--add-context CTX`, which writes a server
-  context on the same server with that household (an existing name is an error
-  reported after the household was made, with the command to run).
+  context on the same server with that space (an existing name is an error
+  reported after the space was made, with the command to run).
 - Both need a stored sign-in (`vandag-tui login`), never start a device flow, and
   work against a server context (a local one: "context is local").
 
-**Account screen.** The Household row shows the household's name, as before; it
-is now the context's household. Nothing else changes.
+**Account screen.** The Space row shows the space's name, as before; it
+is now the context's space. Nothing else changes.
 
 ### 11.9.7 Deploy notes (by hand, never by an agent)
 
 - Copy `pb_hooks/stamp.pb.js`, `pb_hooks/recurrence.pb.js` and the new
-  `pb_hooks/households.pb.js` (`scripts/copy-files-to-pi.sh user@host`), then
+  `pb_hooks/spaces.pb.js` (`scripts/copy-files-to-pi.sh user@host`), then
   restart PocketBase.
+  (The route's file was written as `households.pb.js` and renamed before it was
+  ever deployed, so there is nothing to remove. Had it been copied to the Pi,
+  delete it there by hand: two files registering the same route is a start-up
+  error, and the old path would linger. `scripts/copy-files-to-pi.sh` copies
+  every `*.pb.js` and never deletes.)
 - No schema import.
-- Rate limit (Settings, Application, Rate limiting), label `/api/vandag/households`,
-  suggested 10 requests per 60 s. The cap of 10 households per user is in the
+- Rate limit (Settings, Application, Rate limiting), label `/api/vandag/spaces`,
+  suggested 10 requests per 60 s. The cap of 10 spaces per user is in the
   route.
-- **Deploy these hooks before creating a second household for any user.** The
-  route and the guards are what make a second household safe; and once someone
+- **Deploy these hooks before creating a second space for any user.** The
+  route and the guards are what make a second space safe; and once someone
   has two memberships the web app cannot create tasks for them until step 4.
 - Order: hooks first, then the new `vandag-tui`. An old `vandag-tui` keeps
   working against the new hooks for a one-membership account; for a
-  several-membership one it gets the "choose a household" refusal on create.
+  several-membership one it gets the "choose one by sending `household`" refusal on create.
 
 ### 11.9.8 Deviations
 
-The route lives in its own file, `households.pb.js`, rather than `stamp.pb.js`
+The route lives in its own file, `spaces.pb.js`, rather than `stamp.pb.js`
 (it is a different concern; the update-request hooks stay in `stamp.pb.js`
-beside the create hook). The context's `household` is set with
-`File.SetHousehold`, not by passing it to `File.Set` (its signature is the
+beside the create hook). The context's `space` is set with
+`File.SetSpace`, not by passing it to `File.Set` (its signature is the
 server's). See the end of this section for anything the build had to change.
 
 Built as specified, with these differences and additions:
 
-- `File.Set` also clears a context's `household` when the server changes (it
+- `File.Set` also clears a context's `space` when the server changes (it
   belongs to the old server), which an earlier test had pinned the other way; the
   test now says so. A connector whose context moves to another server starts
-  without a household.
+  without a space.
 - `pbapi.Scoped` also looks a task up before `UpdateTask` and `DeleteTask` (one
-  extra GET per write) so a task of another household that the account is also a
+  extra GET per write) so a task of another space that the account is also a
   member of (an id from a model or a stale queue entry) is never touched.
-- `ui.Identity` gained `Household` (the key household: empty for a context that
-  has none) so "same account" means same server, user and household.
+- `ui.Identity` gained `Space` (the key space: empty for a context that
+  has none) so "same account" means same server, user and space.
 - A server answer's `message` is kept on `pbapi.APIError` (`Message`), used for
-  the households route's refusals.
-- `logout` removes the files of every household that a context on the server
+  the spaces route's refusals.
+- `logout` removes the files of every space that a context on the server
   names, plus the unkeyed ones; others are not found (docs/LATER.md).
 
 
-## 11.10 Step 4: web account page, household switcher, import
+## 11.10 Step 4: web account page, space switcher, import
 
-The web app learns about several households (§11.9), gets an account page, and
+The web app learns about several spaces (§11.9), gets an account page, and
 `vandag-tui` gets an `import` command that copies a local context into a
-household. Out of scope: inviting other users into a household, editing a
-household's name or timezone, leaving a household.
+space. Out of scope: inviting other users into a space, editing a
+space's name or timezone, leaving a space.
 
-### 11.10.1 Web: choosing the active household (`src/auth/AuthContext.tsx`)
+### 11.10.1 Web: choosing the active space (`src/auth/AuthContext.tsx`)
 
 `AuthContext` lists the caller's member rows (`vandag_members`, filter
 `user = {:id}` through `pb.filter`; the list rule already limits them to the
-households the account is in) and the households they point at, then picks the
+spaces the account is in) and the spaces they point at, then picks the
 active one:
 
-1. an explicit choice made now (a switch, a created household);
+1. an explicit choice made now (a switch, a created space);
 2. else the saved choice, `localStorage["vandag_household_<userId>"]`, when it
    is still one of the memberships (per user, so two people on one browser do not
    share it);
 3. else the only membership;
-4. else the first by household name (then id), with `needsHouseholdChoice`
+4. else the first by space name (then id), with `needsSpaceChoice`
    true: the shell shows a banner and the account page explains, until the user
    picks one. Only an explicit choice is saved, so this stays true until they do.
 
-The context value gains `householdId`, `household` (`{id, name, timezone}`),
-`households`, `needsHouseholdChoice`, `email`, `switchHousehold(id)` and
-`createHousehold(input)`. `me` and `householdTimezone` are those of the active
-household. A household whose record cannot be read keeps the old fallbacks (its
+The context value gains `spaceId`, `space` (`{id, name, timezone}`),
+`spaces`, `needsSpaceChoice`, `email`, `switchSpace(id)` and
+`createSpace(input)`. `me` and `spaceTimezone` are those of the active
+space. A space whose record cannot be read keeps the old fallbacks (its
 id as name, the device timezone, a console warning).
 
 - **Switching** needs no network (the memberships are already listed): it saves
   the choice, updates the module-level scope (below) and re-renders; the account
-  page then navigates to `/`, since the old household's `/day/:memberId` does not
+  page then navigates to `/`, since the old space's `/day/:memberId` does not
   exist in the new one.
 - **`ready`** is false until the first resolution has finished, and again while a
   different user's resolution runs after a sign-in, so nothing is ever fetched
-  unscoped for an account with several households. `isAuthenticated` is as before.
+  unscoped for an account with several spaces. `isAuthenticated` is as before.
 - **Offline or failed refresh.** A failed first load keeps the saved choice, else
-  the household last resolved for this user (`vandag_household_last_<userId>`,
+  the space last resolved for this user (`vandag_household_last_<userId>`,
   written on every resolution, used for nothing else), active: its cache is the
   right one to show, writes can still queue, `me` stays null as before. A failed refresh never forgets memberships already known.
-- **No membership, or offline on a first load with nothing saved**: `householdId`
+- **No membership, or offline on a first load with nothing saved**: `spaceId`
   is null and the data layer behaves exactly as before this step (unscoped lists),
-  which is only ever reachable by an account with at most one household.
-- **Module scope** (`src/data/queueScope.ts`): the active household and user, for
+  which is only ever reachable by an account with at most one space.
+- **Module scope** (`src/data/queueScope.ts`): the active space and user, for
   the code that is not React (`mutations.ts`, `drain.ts`). `AuthContext` sets them
   synchronously, before its own state, because a child's effect runs before its
   parent's.
@@ -1330,27 +1344,27 @@ rows, `bg-ink` active state, `text-danger` errors).
 | Row | Value |
 |---|---|
 | Signed in as | the user's email |
-| Household | name and member count (`N members`); the active household's members |
+| Space | name and member count (`N members`); the active space's members |
 | Connection | `Live`, or `Offline` (the same flag as the lists' offline marker) |
-| Pending writes | queued writes of the active household; a second line "+N in other households" when others have some |
+| Pending writes | queued writes of the active space; a second line "+N in other spaces" when others have some |
 
 Below the rows:
 
-- **Switch household** (only with more than one): one button per household
+- **Switch space** (only with more than one): one button per space
   (`aria-pressed` marks the active one; none is marked while the choice is
   pending, and a note says so). Clicking the active one does nothing.
-- **+ Create household**: a form with the household name, your name there
-  (default: your name in the active household) and the time zone (default
+- **+ Create space**: a form with the space name, your name there
+  (default: your name in the active space) and the time zone (default
   `Intl.DateTimeFormat().resolvedOptions().timeZone`). Checked before sending
   as the route will: names 1 to 64 characters without control characters, the
-  zone against the route's pattern and `Intl`. Then `POST /api/vandag/households`
+  zone against the route's pattern and `Intl`. Then `POST /api/vandag/spaces`
   (`pb.send`) with `{name, member_name, timezone}`, the memberships are listed
-  again, the new household becomes the active one (saved), a toast says so and the
-  app goes to `/`. A refusal shows the server's `message` (`too_many_households`
+  again, the new space becomes the active one (saved), a toast says so and the
+  app goes to `/`. A refusal shows the server's `message` (`too_many_spaces`
   and the rest); no connection and anything else get one generic line each.
   The form stays filled.
 - **Sign out.** With nothing pending it signs out. With writes pending (in any
-  household: the queue is per browser) it asks first, inline: "N unsent changes
+  space: the queue is per browser) it asks first, inline: "N unsent changes
   will be lost." with "Sign out anyway" and "Cancel". "Sign out anyway" deletes
   the queue (`clearQueue`) and then signs out, so the sentence is true. If the
   queue cannot be deleted it stays signed in and says so. A sign-out that is
@@ -1359,66 +1373,66 @@ Below the rows:
   401 path is different and unchanged: an expired session keeps the queue and
   asks the user to sign in again.)
 
-Shell (`App.tsx`): the footer link; when `needsHouseholdChoice` (and not kiosk,
+Shell (`App.tsx`): the footer link; when `needsSpaceChoice` (and not kiosk,
 not on `/account`) a yellow strip under the header, "Showing NAME — you are in
 several. Choose →", linking to `/account`.
 
 ### 11.10.3 Web: scoping data and the write queue
 
-Everything below follows the active household.
+Everything below follows the active space.
 
 - **Lists** (`DataContext.tsx`): `getFullList` for members and tasks carry
   `filter: pb.filter('household = {:id}', {id})`, and every fetched record is
   also checked client-side. **Realtime** events whose record has another
-  household are dropped (the server sends an account the events of all its
-  households), for create, update and delete alike. Nothing is fetched or
-  subscribed until `ready`. With `householdId` null nothing is filtered.
+  space are dropped (the server sends an account the events of all its
+  spaces), for create, update and delete alike. Nothing is fetched or
+  subscribed until `ready`. With `spaceId` null nothing is filtered.
 - **Caches.** The in-memory lists and the `localStorage` read cache
   (`vandag_cache_members` / `_tasks`, still one pair, plus `vandag_cache_scope`)
-  are scoped: the cache records `<userId>:<householdId>` and is hydrated only
-  when that is the current scope, so another household's, or another user's (a
-  direct re-login), cached data is never shown; with no household known nothing is
+  are scoped: the cache records `<userId>:<spaceId>` and is hydrated only
+  when that is the current scope, so another space's, or another user's (a
+  direct re-login), cached data is never shown; with no space known nothing is
   hydrated. The effect re-runs on a switch, clears the lists and the first
-  successful load rewrites the cache (not before: the lists of the household just
+  successful load rewrites the cache (not before: the lists of the space just
   left are never saved under the new scope). The provider also filters by the
-  active household when it hands out the lists, and reports loading until the
-  lists have been loaded for the active household, so the commit between a switch
+  active space when it hands out the lists, and reports loading until the
+  lists have been loaded for the active space, so the commit between a switch
   and that effect shows nothing of the old one.
 - **Creates** send `household` (`createTask`; harmless with one membership,
   required with several, §11.9.1), also in a queued create's body. Updates never
   send it (the server refuses a changed `household`; the adopt-and-patch path of a
-  retried create skips it). **A write is refused while no household is known**
-  (`NoHouseholdError`, "Choose a household first": the new-task form says so, the
-  retry toast says so), so a new queue entry always has a household. The household
+  retried create skips it). **A write is refused while no space is known**
+  (`NoSpaceError`, "Choose a space first": the new-task form says so, the
+  retry toast says so), so a new queue entry always has a space. The space
   and user are read **once, when the write starts** (`writeScope`), before any
   await, and used for the body and the queue entry: a switch while the write is in
-  flight or waiting behind another cannot move it to the other household.
+  flight or waiting behind another cannot move it to the other space.
 - **Queue entries** (`writeQueue.ts`) carry `household` and `owner` (the user's
   id). The provider's badges and retry timer, and the drain (`drain.ts`), see only
-  `entriesFor(entries)`: the signed-in user's entries of the active household.
-  Everything else stays in IndexedDB untouched until that user and household are
+  `entriesFor(entries)`: the signed-in user's entries of the active space.
+  Everything else stays in IndexedDB untouched until that user and space are
   active again. So an entry queued by one user is never shown, replayed or counted
   for another user on the same browser (an expired session keeps the queue, §11.10.2;
   the next sign-in is not necessarily the same person).
 - **Old entries** (queued before these fields existed) have neither. The first
-  user to open the app after the upgrade, in whichever household is active then,
+  user to open the app after the upgrade, in whichever space is active then,
   adopts them: the provider stamps `owner` and `household` on every entry that has
   no owner (`adoptLegacyEntries`, one IndexedDB transaction). An entry that has an
   owner is never touched, so a second user cannot take them. A create replayed
   from such an entry gets `household` in its body from the entry. The first user to
   mount is whoever signs in first, which on a shared browser can be the wrong
-  person; before this step only one household existed per account, and the queue
+  person; before this step only one space existed per account, and the queue
   was already per browser, so this is no worse than before.
-- Switching mid-drain: the provider's effect re-runs (`householdId` is a
+- Switching mid-drain: the provider's effect re-runs (`spaceId` is a
   dependency), the old drain's `shouldStop` fires between entries and the new one
-  starts on the new household's entries.
+  starts on the new space's entries.
 
 ### 11.10.4 Web: users with one membership
 
 Nothing visible changes except the footer's Account link: no switcher, no banner,
 the same lists (now filtered, which returns the same records), creates that carry
-the one household. The suite from before this step passes unmodified apart from
-three test mocks of `useAuth` gaining `ready` and `householdId`.
+the one space. The suite from before this step passes unmodified apart from
+three test mocks of `useAuth` gaining `ready` and `spaceId`.
 
 ### 11.10.5 TUI: `vandag-tui import`
 
@@ -1427,13 +1441,13 @@ vandag-tui import --from LOCALCTX [--into SERVERCTX] [--dry-run]
 ```
 
 The browser cannot read local files, so the one-time copy of a local context into
-a household is a command (`cmd/vandag-tui/importcmd.go`).
+a space is a command (`cmd/vandag-tui/importcmd.go`).
 
 - **Contexts.** `--from` must name a local context (a server one is a usage error,
   exit 2). `--into` is a server context, default the current one (through the
   same `$VANDAG_CONTEXT` / `current` resolution as every command); a local one is
   a usage error. An unknown name is an error that lists the known ones (exit 1).
-  The household is that context's; with none chosen and several memberships it
+  The space is that context's; with none chosen and several memberships it
   fails with the same one-line "choose one" advice as `mcp` (§11.9.6). It needs a
   stored sign-in (`vandag-tui login`), never starts a device flow, and goes
   through the existing seams: `refreshSignIn`, `identify`, and `pbapi.Scoped` as a
@@ -1441,14 +1455,14 @@ a household is a command (`cmd/vandag-tui/importcmd.go`).
 - **What is copied.** Every task of the local file, with its id (a valid
   15-character id already), title, notes, due, all_day, type, status, done_at,
   recurrence, series_id, rotation, completed_by and source. The local member's id
-  is replaced by the caller's member in the household in `assignee`, `rotation`
+  is replaced by the caller's member in the space in `assignee`, `rotation`
   and `completed_by[].member`; `created_by` is not sent (the server stamps the
   caller, §11.9.1). Fields a task does not use are left out. `created` and
   `updated` are the server's.
 - **Idempotent.** A create answered with `IDExists` (`validation_not_unique`) is
-  "skipped" if the task is visible in this household (a `GetTask` through `Scoped`
-  succeeds). Only a 404 from that lookup (not found, or not in this household) is
-  reported as "its id is taken by a record outside this household"; any other
+  "skipped" if the task is visible in this space (a `GetTask` through `Scoped`
+  succeeds). Only a 404 from that lookup (not found, or not in this space) is
+  reported as "its id is taken by a record outside this space"; any other
   answer is reported as what it is ("its id is taken, and checking whether it is
   ours failed: ... (HTTP 500)"), and a 401 stops the import. A rerun therefore
   imports only what failed before.
@@ -1463,7 +1477,7 @@ a household is a command (`cmd/vandag-tui/importcmd.go`).
   `Imported N, skipped M (already there), failed K. The local file was not
   changed.` Exit 0 when nothing failed, 1 otherwise. A failure does not stop the
   rest.
-- **`--dry-run`** signs in and lists the household's tasks (read only), prints
+- **`--dry-run`** signs in and lists the space's tasks (read only), prints
   `import` / `skip` per task and `Dry run: would import N, skip M (already there),
   fail 0. Nothing was sent.`; no create is sent.
 - The local file is only read, never changed or deleted. Recurring tasks are
@@ -1473,7 +1487,7 @@ a household is a command (`cmd/vandag-tui/importcmd.go`).
 
 ### 11.10.6 Kiosk mode
 
-Unchanged. It uses whatever household its sign-in resolves (saved choice, only
+Unchanged. It uses whatever space its sign-in resolves (saved choice, only
 membership, or the first by name), with no switcher, no account link, no banner,
 and `/account` redirects to `/`. Its choice is never written down (only explicit
 choices are saved).
@@ -1482,34 +1496,34 @@ choices are saved).
 
 - **The web app must be redeployed together with, or after, the step-3 hooks
   (§11.9.7).** Hooks first is the safe order. The new web app sends `household`
-  on creates; hooks from before step 3 stamp the household themselves and
-  overwrite it, so that is harmless there, but an account with several households
+  on creates; hooks from before step 3 stamp the space themselves and
+  overwrite it, so that is harmless there, but an account with several spaces
   only works once the step-3 hooks are live (they are what make a second
-  household safe, and the route the account page calls). The old web app against
+  space safe, and the route the account page calls). The old web app against
   the step-3 hooks keeps working for one membership and cannot create tasks for an
   account with several until this web app is live: the gap recorded in
   `docs/LATER.md` is closed by this step.
 - Rebuild and redeploy the web app (the usual image build); no schema import, no
   hook change in this step, no server restart.
 - Browsers carry no migration: queued entries from before are adopted by the first
-  household they open (§11.10.3); the saved choice appears once someone picks.
+  space they open (§11.10.3); the saved choice appears once someone picks.
 - The new `vandag-tui` (for `import`) is a release like any other (`tui/README.md`).
 
 ### 11.10.8 Tests
 
 Web (vitest): `src/auth/AuthContext.test.tsx` (selection: saved, only, several,
 stale saved, per user, offline; switching without the network; creating;
-sign-out and a second user), `src/data/DataContext.household.test.tsx` (list
-filters, other-household records and events dropped, switching clears and
+sign-out and a second user), `src/data/DataContext.space.test.tsx` (list
+filters, other-space records and events dropped, switching clears and
 resubscribes, cache hydration, waiting for `ready`),
-`src/data/queue.household.test.ts` (creates and entries carry the household,
-drain scope, adoption), `src/data/WriteQueueContext.household.test.tsx`,
+`src/data/queue.space.test.ts` (creates and entries carry the space,
+drain scope, adoption), `src/data/WriteQueueContext.space.test.tsx`,
 `src/views/AccountPage.test.tsx` (rows, switcher, sign-out confirm, create form:
 success, validation, server and network errors, kiosk), `src/App.test.tsx`
 (account link, banner, kiosk unaffected). Go: `cmd/vandag-tui/importcmd_test.go`
 (`httptest` server: copy and member mapping, idempotent rerun, named `--into`,
-id taken by another household, dry run, partial failure counts and exit codes,
-refusals, sign-in and household-choice errors, empty file).
+id taken by another space, dry run, partial failure counts and exit codes,
+refusals, sign-in and space-choice errors, empty file).
 
 ### 11.10.9 Deviations and notes
 
@@ -1519,20 +1533,83 @@ refusals, sign-in and household-choice errors, empty file).
   and only by this button.
 - **Only explicit choices are saved**, so "show the switcher prominently" stays
   true until the user picks. Consequence: offline on a first load with several
-  households and nothing saved, the app has no household and shows the cache of
-  whichever household was last loaded (the cache holds one at a time).
+  spaces and nothing saved, the app has no space and shows the cache of
+  whichever space was last loaded (the cache holds one at a time).
 - **Reviewed and tightened after the first build:** queue entries carry the user
-  as well as the household, and a write is refused without a household (§11.10.3);
-  household and user are read once per write; superseded resolutions do not mark
-  `ready`; the read cache is scoped by user and household; sign-out stops when the
+  as well as the space, and a write is refused without a space (§11.10.3);
+  space and user are read once per write; superseded resolutions do not mark
+  `ready`; the read cache is scoped by user and space; sign-out stops when the
   queue cannot be cleared; the import refuses foreign member ids and no longer
   misreports lookup errors (§11.10.5). The offline-start fallback uses the last
-  resolved household so that refusing writes without a household does not lock out
-  an offline single-household user.
+  resolved space so that refusing writes without a space does not lock out
+  an offline single-space user.
 - **`ready` gates the data layer** and goes false again when a different user
   signs in, so a login never fetches unscoped. The three older test mocks of
-  `useAuth` gained `ready: true, householdId: null`.
-- The household switcher does not refetch the memberships (a household created or
+  `useAuth` gained `ready: true, spaceId: null`.
+- The space switcher does not refetch the memberships (a space created or
   left on another device appears after the next page load or sign-in).
-- Realtime has no server-side household filter (still `docs/LATER.md`), so other
-  households' events arrive and are dropped client-side.
+- Realtime has no server-side space filter (still `docs/LATER.md`), so other
+  spaces' events arrive and are dropped client-side.
+
+
+## 11.11 Rename: household to space
+
+The user-facing word for a group of people and their tasks became **space** (a
+shared "Home", a solo "Work"). v0.3.0 had shipped "household" hours earlier, so
+§11.9 and §11.10 above were rewritten in the new word, with the history kept
+(what was built in which step, and why, is unchanged).
+
+**The mapping (also in `pb_hooks/README.md`).** A space is stored as a
+`vandag_households` record; tasks and members point at it through `household`.
+Nothing in the database changed: collection `vandag_households`, the
+`household` field on `vandag_tasks` and `vandag_members`, `vandag-pb-schema.json`,
+and every PocketBase filter, body and rule that mentions them. Go and TypeScript
+types that mirror those records keep their names (`domain.Household`,
+`HouseholdID`, `GetHousehold`, `ListHouseholds`, `Task.household`, `Scoped`,
+`OnlyHousehold`, the web `Household` type and `householdsCollection`).
+
+**Renamed**
+
+- Web: the Account page ("Space", "Switch space", "Create space", the
+  "+N in other spaces" line), the banner, toasts and errors; the `useAuth`
+  value (`space`, `spaces`, `spaceId`, `spaceTimezone`, `needsSpaceChoice`,
+  `switchSpace`, `createSpace`, `SpaceInfo`, `NewSpaceInput`) and
+  `NoSpaceError`.
+- TUI: Connect ("CHOOSE A SPACE"), the account row, notices, CLI help and
+  errors; `vandag-tui space list|create` and `context add --space`;
+  `ui.SpaceOption`, `ui.Identity.Space`, `contexts.Context.Space`,
+  `File.SetSpace`, `pbapi.CreateSpace`.
+- MCP: tool descriptions, the server instructions, error text and the result
+  key (`whoami` returns `space`, not `household`); the embedded skills.
+- Server: hook error messages ("You are not a member of that space.", "This
+  account belongs to several spaces: choose one by sending `household`." the
+  body field is still `household`), and the route (below).
+
+**The route.** `POST /api/vandag/households` became `POST /api/vandag/spaces`
+and `pb_hooks/households.pb.js` became `pb_hooks/spaces.pb.js`; neither had been
+deployed anywhere. The request body is unchanged (`name`, `timezone`,
+`member_name`, `color`); the answer is `{"space": {...}, "member": {...}}`, and
+the cap's error code is `too_many_spaces`. The rate-limit label is
+`/api/vandag/spaces`. Deploy: copy `spaces.pb.js` with the other hooks
+(§11.9.7); there is no `households.pb.js` to remove unless someone copied the
+old file to a server by hand, in which case delete it there.
+
+**Deprecated aliases (v0.3.0 users).** `vandag-tui household list|create` and
+`context add --household ID` still work, are not in any usage text, and print a
+one-line note on stderr ("renamed to `space`"). `contexts.json` is written with
+`"space"`; a file with `"household"` is read as `space`; a file with both that
+differ is a load error naming the file; rewriting a file that had `household`
+writes `space` and drops `household`.
+
+**Kept on purpose**
+
+- Web `localStorage` keys `vandag_household_<userId>` and
+  `vandag_household_last_<userId>`: renaming them would lose every saved choice.
+  The IndexedDB queue entries keep their `household` field for the same reason.
+- TUI files on disk: cache, write queue and seen stamp (keyed by
+  `server + "\x01" + <household id>`), and the local tasks file, whose keys
+  stay `household`, `members`, `tasks` (including the derivation seed
+  `vandag-local:household:<name>` of a local context's ids). Renaming would
+  strand queued changes.
+- `docs/family-day-planner-design.md` is the original design and is untouched
+  apart from a one-line note at its top.

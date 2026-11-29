@@ -138,7 +138,7 @@ func (c *Client) NewRealtime(collections ...string) *Realtime {
 }
 
 // NewDataRealtime subscribes to what DataContext subscribes to: the tasks and
-// members collections (not households).
+// members collections (not spaces).
 func (c *Client) NewDataRealtime() *Realtime {
 	return c.NewRealtime(collectionMembers, collectionTasks)
 }

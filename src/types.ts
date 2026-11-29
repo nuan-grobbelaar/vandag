@@ -9,7 +9,10 @@ export type MemberId = string;
 export type TaskId = string;
 export type UserId = string;
 
-/** §4.0 vandag_households */
+/**
+ * §4.0 vandag_households. The UI calls this a "space"; the database keeps its
+ * original names (collection `vandag_households`, field `household` on tasks and members).
+ */
 export interface Household {
   id: HouseholdId;
   name: string;
@@ -23,7 +26,7 @@ export interface Household {
 export interface AuthUser {
   id: UserId;
   email: string;
-  /** Source of truth for @request.auth.household in every PB rule. */
+  /** From the original design; the live schema links a user to a space through vandag_members.household, not here. */
   household: HouseholdId;
   created: string;
   updated: string;

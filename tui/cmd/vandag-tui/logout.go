@@ -70,7 +70,7 @@ type signOutResult struct {
 }
 
 // queueFile and cacheFile are the files of (scope, user), the scope being
-// scopeKey(server, household).
+// scopeKey(server, space).
 func (d tuiDeps) queueFile(scope, user string) string {
 	if d.queuePath != "" {
 		return d.queuePath
@@ -88,9 +88,9 @@ func (d tuiDeps) cacheFile(scope, user string) string {
 }
 
 // scopesOn are the file scopes of a server's account: the plain server (the
-// files of before several households, or of a context with none chosen) and one
-// per household that a context on the server has (§11.9.5). Files of a
-// household no context names any more are not found.
+// files of before several spaces, or of a context with none chosen) and one
+// per space that a context on the server has (§11.9.5). Files of a
+// space no context names any more are not found.
 func (d tuiDeps) scopesOn(base string) []string {
 	scopes := []string{base}
 	f, err := d.contextStore().Load()
@@ -99,9 +99,9 @@ func (d tuiDeps) scopesOn(base string) []string {
 	}
 	seen := map[string]bool{}
 	for _, n := range f.Names() {
-		if c := f.Contexts[n]; c.Kind == contexts.KindServer && c.Server == base && c.Household != "" && !seen[c.Household] {
-			seen[c.Household] = true
-			scopes = append(scopes, scopeKey(base, c.Household))
+		if c := f.Contexts[n]; c.Kind == contexts.KindServer && c.Server == base && c.Space != "" && !seen[c.Space] {
+			seen[c.Space] = true
+			scopes = append(scopes, scopeKey(base, c.Space))
 		}
 	}
 	return scopes

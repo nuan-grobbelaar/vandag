@@ -1,6 +1,6 @@
 package ui
 
-// The household picker (§11.9.6): a sign-in that cannot say which household to
+// The space picker (§11.9.6): a sign-in that cannot say which space to
 // open shows the Connect screen's picker; choosing builds the session.
 
 import (
@@ -19,19 +19,19 @@ var (
 	kDown = tea.KeyMsg{Type: tea.KeyDown}
 )
 
-// choice is a ChoiceError of two households whose Pick records what it was
+// choice is a ChoiceError of two spaces whose Pick records what it was
 // asked.
 func (f *cfake) choice(picked *[]string) *ChoiceError {
 	return &ChoiceError{
 		Email: "alex@example.com",
-		Options: []HouseholdOption{
+		Options: []SpaceOption{
 			{ID: "hh0000000000001", Name: "Home", Member: domain.Member{ID: "m1", Household: "hh0000000000001", User: "u1"}},
 			{ID: "hh0000000000002", Name: "Work", Member: domain.Member{ID: "m1", Household: "hh0000000000002", User: "u1"}},
 		},
-		Pick: func(_ context.Context, o HouseholdOption, cur Identity) (Session, error) {
+		Pick: func(_ context.Context, o SpaceOption, cur Identity) (Session, error) {
 			*picked = append(*picked, o.ID)
 			s := f.session("u1", nil, &fakeWriter{})
-			s.Identity.Household = o.ID
+			s.Identity.Space = o.ID
 			return s, nil
 		},
 	}
@@ -53,7 +53,7 @@ func TestSignInInSeveralHouseholdsShowsThePickerAndChoosingBuildsTheSession(t *t
 		t.Fatalf("stage %v, want the picker:\n%s", m.connect.Stage(), view(m))
 	}
 	v := view(m)
-	for _, want := range []string{"CHOOSE A HOUSEHOLD", "Home", "Work", "choose"} {
+	for _, want := range []string{"CHOOSE A SPACE", "Home", "Work", "choose"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("picker lacks %q:\n%s", want, v)
 		}
@@ -61,9 +61,9 @@ func TestSignInInSeveralHouseholdsShowsThePickerAndChoosingBuildsTheSession(t *t
 	m = p.key(m, kDown)
 	m = p.key(m, kEnter)
 	if len(picked) != 1 || picked[0] != "hh0000000000002" {
-		t.Fatalf("picked %v, want the second household", picked)
+		t.Fatalf("picked %v, want the second space", picked)
 	}
-	if m.screen != ScreenToday || !m.loaded || m.account.Household != "hh0000000000002" {
+	if m.screen != ScreenToday || !m.loaded || m.account.Space != "hh0000000000002" {
 		t.Fatalf("screen %v loaded %v account %+v\n%s", m.screen, m.loaded, m.account, view(m))
 	}
 }
@@ -121,7 +121,7 @@ func TestPickerNamesAreSanitisedOnScreen(t *testing.T) {
 	if strings.Contains(view(m), "\x1b[31m") {
 		t.Fatalf("escape sequence reached the screen: %q", view(m))
 	}
-	if !strings.Contains(ce.Error(), "several households") || strings.Contains(ce.Error(), "\x1b") {
+	if !strings.Contains(ce.Error(), "several spaces") || strings.Contains(ce.Error(), "\x1b") {
 		t.Fatalf("error text: %q", ce.Error())
 	}
 }

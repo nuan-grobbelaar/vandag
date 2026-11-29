@@ -10,8 +10,8 @@ function SyncBadge() {
 
 interface TaskRowProps {
   task: Task;
-  /** IANA tz (§6): times render in the household's day, not the device's. */
-  householdTimezone: string;
+  /** IANA tz (§6): times render in the space's day, not the device's. */
+  spaceTimezone: string;
   /**
    * Whether this row counts as done — from the viewing member's own point
    * of view (`dayBucketing.ts`'s `isTaskDoneFor`), not always `task.status`
@@ -40,7 +40,7 @@ interface TaskRowProps {
 // mutations.toggleDone/toggleTaskDoneFor. See src/styles/index.css for the token reference.
 export function TaskRow({
   task,
-  householdTimezone,
+  spaceTimezone,
   done,
   overdue,
   current,
@@ -50,7 +50,7 @@ export function TaskRow({
 }: TaskRowProps) {
   const navigate = useNavigate();
   const textClass = done ? 'text-ink/30 line-through' : overdue ? 'text-danger' : 'text-ink';
-  const lateDays = !done ? daysOverdueFor(task, householdTimezone) : 0;
+  const lateDays = !done ? daysOverdueFor(task, spaceTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
   const displayDue = effectiveDue(task);
 
@@ -62,7 +62,7 @@ export function TaskRow({
       className={`flex items-stretch border-b-2 border-ink ${current && !done ? 'bg-accent' : ''}`}
     >
       <div className={`w-[84px] shrink-0 border-r-2 border-ink px-[14px] py-[14px] font-mono text-base ${textClass}`}>
-        {displayDue ? formatTaskTime(displayDue, householdTimezone) : ''}
+        {displayDue ? formatTaskTime(displayDue, spaceTimezone) : ''}
       </div>
       <div className={`flex flex-1 items-center justify-between gap-2 border-r-2 border-ink px-[14px] py-[14px] text-[15px] font-bold ${textClass}`}>
         <span>{task.title}</span>
@@ -102,14 +102,14 @@ export function TaskRow({
 /** Anytime-bucket item — matches the wireframe's bordered list, with an explicit checkbox. */
 export function AnytimeRow({
   task,
-  householdTimezone,
+  spaceTimezone,
   done,
   onToggleDone,
   observerLabel,
   progress,
 }: {
   task: Task;
-  householdTimezone: string;
+  spaceTimezone: string;
   /** See TaskRowProps.done — computed by the caller, not derived here. */
   done: boolean;
   onToggleDone?: () => void;
@@ -119,7 +119,7 @@ export function AnytimeRow({
   progress?: string;
 }) {
   const navigate = useNavigate();
-  const lateDays = !done ? daysOverdueFor(task, householdTimezone) : 0;
+  const lateDays = !done ? daysOverdueFor(task, spaceTimezone) : 0;
   const pending = usePendingWrites().has(task.id);
   return (
     <div

@@ -386,7 +386,7 @@ func TestLoginWithServerAndContextCreatesAndSelectsIt(t *testing.T) {
 		t.Fatalf("file: %+v %v", f, err)
 	}
 	if raw, _ := os.ReadFile(d.contextsPath); !strings.Contains(string(raw), "hh0000000000001") {
-		t.Fatal("another context's household was lost")
+		t.Fatal("another context's space was lost")
 	}
 }
 
@@ -1026,7 +1026,7 @@ func TestSigningInToAnotherServerMovesTheNamedContext(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 	if raw, _ := os.ReadFile(d.contextsPath); !strings.Contains(string(raw), `"note": "x"`) || strings.Contains(string(raw), "hh0000000000001") {
-		t.Fatalf("other fields must stay and the old server's household must go:\n%s", raw)
+		t.Fatalf("other fields must stay and the old server's space must go:\n%s", raw)
 	}
 	// the same server again: the file is not rewritten
 	before, _ := os.ReadFile(d.contextsPath)

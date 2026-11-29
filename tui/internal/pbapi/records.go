@@ -38,7 +38,7 @@ func recordPath(collection, id string) string {
 
 // listAll fetches every page of a collection, like getFullList(). sort and
 // filter may be empty. Server rules scope the result to the caller's
-// households; a session on one household passes the filter (see Scoped).
+// spaces; a session on one space passes the filter (see Scoped).
 func listAll[T any](ctx context.Context, c *Client, collection, sort, filter string) ([]T, error) {
 	var all []T
 	for page := 1; ; page++ {
@@ -63,7 +63,7 @@ func listAll[T any](ctx context.Context, c *Client, collection, sort, filter str
 }
 
 // ListMembers returns all members sorted by their sort field: those of every
-// household the caller is in (use Scoped for one).
+// space the caller is in (use Scoped for one).
 func (c *Client) ListMembers(ctx context.Context) ([]domain.Member, error) {
 	return listAll[domain.Member](ctx, c, collectionMembers, "sort", "")
 }
@@ -73,7 +73,7 @@ func (c *Client) ListTasks(ctx context.Context) ([]domain.Task, error) {
 	return listAll[domain.Task](ctx, c, collectionTasks, "", "")
 }
 
-// GetHousehold returns one household record.
+// GetHousehold returns one space record.
 func (c *Client) GetHousehold(ctx context.Context, id domain.HouseholdID) (domain.Household, error) {
 	var h domain.Household
 	err := c.do(ctx, http.MethodGet, recordPath(collectionHouseholds, id), nil, &h)

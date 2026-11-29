@@ -36,13 +36,13 @@ type AccountProps struct {
 	Context  string
 	Contexts []ContextRow
 	// Who is the signed-in email (or the member's name when it is unknown).
-	Who       string
-	Server    string
-	Household string
-	Members   int
-	Status    string // Live, Offline, Reconnecting or Local
+	Who     string
+	Server  string
+	Space   string
+	Members int
+	Status  string // Live, Offline, Reconnecting or Local
 	// File is the tasks file of a local context ("" for a server one): the
-	// screen then has no Signed in, Server, Household, Pending or Last synced
+	// screen then has no Signed in, Server, Space, Pending or Last synced
 	// rows (§11.8).
 	File    string
 	Pending int    // changes waiting to send; the sign-out question says they are lost
@@ -253,9 +253,9 @@ func (a Account) rows() []string {
 		}
 		return clean(s)
 	}
-	household := dim("—")
-	if p.Household != "" || p.Members > 0 {
-		household = clean(p.Household) + dim(" · "+plural(p.Members, "member", "members"))
+	space := dim("—")
+	if p.Space != "" || p.Members > 0 {
+		space = clean(p.Space) + dim(" · "+plural(p.Members, "member", "members"))
 	}
 	pending := dim("none")
 	if p.Pending > 0 {
@@ -269,7 +269,7 @@ func (a Account) rows() []string {
 		row("Context", a.contextValue()),
 		row("Signed in as", or(p.Who, "—")),
 		row("Server", or(p.Server, "—")),
-		row("Household", household),
+		row("Space", space),
 		row("Status", clean(p.Status)),
 		row("Pending", pending),
 		row("Last synced", or(p.Synced, "not yet")),

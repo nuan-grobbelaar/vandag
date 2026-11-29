@@ -1,4 +1,4 @@
-// Package localstore keeps a household's tasks in one JSON file on this
+// Package localstore keeps a space's tasks in one JSON file on this
 // machine, for a context of kind `local` (§11.8). It implements
 // backend.Tasks the way the server does: the same record shape, the same
 // *pbapi.APIError answers (404 for a missing record, 400 with field errors for
@@ -65,13 +65,13 @@ func DefaultPath(context string) (string, error) {
 
 // Options says which file a Store works on and who the one member is.
 type Options struct {
-	// Path is the JSON file. Context is the context's name: the household's
-	// name, and what the member and household ids are derived from while the
+	// Path is the JSON file. Context is the context's name: the space's
+	// name, and what the member and space ids are derived from while the
 	// file does not exist yet.
 	Path, Context string
 	// Member is the local member's display name ("" = DefaultMember).
 	Member string
-	// Timezone is the household's IANA zone ("" = the machine's, LocalZone).
+	// Timezone is the space's IANA zone ("" = the machine's, LocalZone).
 	Timezone string
 	// Now is the clock (nil = time.Now); NewID makes task ids (nil =
 	// taskops.NewTaskID).
@@ -173,7 +173,7 @@ func (s *Store) Me() domain.Member {
 	return m
 }
 
-// HouseholdID is the id of the one household.
+// HouseholdID is the id of the one space.
 func (s *Store) HouseholdID() domain.HouseholdID { return s.houseID }
 
 // derivedID is a valid 15-character id taken from SHA-256 of seed.
@@ -193,7 +193,7 @@ func initialOf(name string) string {
 	return ""
 }
 
-// virtual is the document of a file that does not exist yet: the household and
+// virtual is the document of a file that does not exist yet: the space and
 // its one member, no tasks. Reads show it; the first write stores it.
 func (s *Store) virtual() *document {
 	hid := derivedID("vandag-local:household:" + s.o.Context)
@@ -207,7 +207,7 @@ func (s *Store) virtual() *document {
 	}
 }
 
-// view lays what contexts.json says (the household's name and zone, the
+// view lays what contexts.json says (the space's name and zone, the
 // member's name) over d, so editing the context takes effect at once. It
 // returns a copy and leaves d alone.
 func (s *Store) view(d *document) *document {
@@ -246,7 +246,7 @@ func (s *Store) read() (*document, error) {
 		return nil, s.fileErr("is not valid: %v", err)
 	}
 	if len(d.Members) == 0 || d.Household.ID == "" || d.Members[0].ID == "" {
-		return nil, s.fileErr("has no household or member")
+		return nil, s.fileErr("has no space or member")
 	}
 	var all map[string]json.RawMessage
 	_ = json.Unmarshal(data, &all) // it parsed above
@@ -328,7 +328,7 @@ func (s *Store) GetHousehold(ctx context.Context, id domain.HouseholdID) (domain
 		return domain.Household{}, err
 	}
 	if id != d.Household.ID {
-		return domain.Household{}, notFound("household")
+		return domain.Household{}, notFound("space")
 	}
 	return d.Household, nil
 }
@@ -433,7 +433,7 @@ func (s *Store) stampNow() (string, time.Time) {
 // /etc/localtime points into, else "UTC".
 func LocalZone() string { return zoneName(os.Getenv("TZ"), "/etc/localtime") }
 
-// ValidZone says whether name is an IANA zone name a household may use:
+// ValidZone says whether name is an IANA zone name a space may use:
 // LoadLocation accepts "" and "Local" (the machine's zone, which is not a name
 // that means the same thing anywhere else), so they are refused here.
 func ValidZone(name string) bool {

@@ -11,13 +11,13 @@ import { formatTaskDueDateTime } from '../data/dayBucketing';
 // Unassigned pool — anyone can add, anyone can claim (§2.3, §2.4).
 export function InboxView() {
   const navigate = useNavigate();
-  const { me, householdTimezone } = useAuth();
+  const { me, spaceTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
   const { attempt, notify } = useToast();
   const { members } = useMembers();
   const pendingWrites = usePendingWrites();
 
-  if ((loading && !offline) || !householdTimezone) {
+  if ((loading && !offline) || !spaceTimezone) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
@@ -36,7 +36,7 @@ export function InboxView() {
   return (
     <div className="mx-[18px] my-4 border-2 border-ink">
       {inbox.map((task) => {
-        const due = formatTaskDueDateTime(task, householdTimezone);
+        const due = formatTaskDueDateTime(task, spaceTimezone);
         const pending = pendingWrites.has(task.id);
         return (
           <div

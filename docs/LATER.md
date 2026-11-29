@@ -31,7 +31,7 @@ session; it expires a week after 2026-11-26.
    export. The hook now uses the first assignee id.
 
 3 and 4 need a design decision: the hook has no `Intl`, so it can't compute
-an offset for a new date (options: read the household IANA zone plus an
+an offset for a new date (options: read the space IANA zone plus an
 embedded DST rule table; keep all-day on the calendar date; precompute on
 the client).
 
@@ -119,7 +119,7 @@ Also waiting to deploy (from the 2026-11-27 fixes):
    weekly INTERVAL >= 58 fix, rotation fix), then restart PocketBase.
 7. Rebuild and redeploy the web app so the offline-queue fixes reach users.
    Queued entries already in browsers are compatible. The same build carries
-   step 4 (account page, household switcher; `tui-design.md` §11.10): deploy it
+   step 4 (account page, space switcher; `tui-design.md` §11.10): deploy it
    with or after the step-3 hooks.
 
 ## Schema file drift
@@ -130,14 +130,14 @@ export (vandag collections only): `vandag_tasks.assignee` is a multi relation
 has its real definition. The export already includes `vandag_device_codes`, so
 deploy step 1 may already be done; check the admin UI before importing.
 
-## Several households per account (step 3, `tui-design.md` §11.9) — left for later
+## Several spaces per account (step 3, `tui-design.md` §11.9) — left for later
 
 Found while building it; the TUI, the web app (§11.10) and the server side are done, these are not. (The cap of 10,
 `completed_by`/`rotation` and the web app with several memberships are no longer open: see §11.9, §11.10.)
 
-1. **`logout` only finds the files of households that a context names.** The
-   cache, queue and seen stamp of a household whose context was removed stay on
+1. **`logout` only finds the files of spaces that a context names.** The
+   cache, queue and seen stamp of a space whose context was removed stay on
    disk until deleted by hand.
-2. **Realtime events carry no household filter at the server.** An account in
-   several households is sent the record events of all of them; the TUI drops the
-   other households' (`pbapi.OnlyHousehold`), but the bytes still arrive.
+2. **Realtime events carry no space filter at the server.** An account in
+   several spaces is sent the record events of all of them; the TUI drops the
+   other spaces' (`pbapi.OnlyHousehold`), but the bytes still arrive.

@@ -222,7 +222,7 @@ func (s *Store) newTaskID(d *document, payload map[string]any) (string, error) {
 	return s.freshID(d.Tasks), nil
 }
 
-// CreateTask implements backend.Tasks. household and created_by are stamped
+// CreateTask implements backend.Tasks. space and created_by are stamped
 // from the file, whatever the body says.
 func (s *Store) CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error) {
 	var out domain.Task

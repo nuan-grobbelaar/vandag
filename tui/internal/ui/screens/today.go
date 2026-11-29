@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// TomorrowHour is the household-local hour from which the Tomorrow
+	// TomorrowHour is the space-local hour from which the Tomorrow
 	// drawer shows content (DayView.tsx TOMORROW_BUTTON_HOUR).
 	TomorrowHour = 18
 	// StackBelow: below this many columns the drawers stack vertically.
@@ -37,7 +37,7 @@ type Props struct {
 	Theme    *style.Theme
 	Members  []domain.Member
 	Tasks    []domain.Task
-	Timezone string // household IANA zone
+	Timezone string // space IANA zone
 	Me       domain.MemberID
 	Viewing  domain.MemberID // "" = the INBOX tab
 	Now      time.Time
@@ -120,7 +120,7 @@ type Today struct {
 	tomorrow     []domain.Task
 	showTomorrow bool
 	loc          *time.Location
-	tzBad        bool // household timezone failed to load; UTC is used
+	tzBad        bool // space timezone failed to load; UTC is used
 }
 
 // InboxCount is the INBOX tab badge: open tasks nobody is assigned to
@@ -803,7 +803,7 @@ func (t Today) header(w int) string {
 	}
 	dateText := strings.ToUpper(t.p.Now.In(t.loc).Format("Mon 2 Jan"))
 	if t.tzBad {
-		dateText += " tz?" // household timezone unusable: dates are UTC
+		dateText += " tz?" // space timezone unusable: dates are UTC
 	}
 	date := th.Muted.Render(dateText)
 	// `● 2 NEW u` (the web's shaking New link) and `[A] ALL TASKS →`. When

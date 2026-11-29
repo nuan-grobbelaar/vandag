@@ -69,7 +69,7 @@ func SanitizeMembers(ms []Member) []Member {
 	return out
 }
 
-// SanitizeHousehold sanitises the household's text fields.
+// SanitizeHousehold sanitises the space's text fields.
 func SanitizeHousehold(h Household) Household {
 	h.Name = SanitizeText(h.Name)
 	h.Timezone = SanitizeText(h.Timezone)

@@ -365,7 +365,7 @@ func TestAllTasksNoDateGroupFirstAndTasksOnlyThere(t *testing.T) {
 	}
 }
 
-// A seeded random household around both DST changes: the TUI's grouping and
+// A seeded random space around both DST changes: the TUI's grouping and
 // the literal port of the web view agree on every group, label and order.
 func TestAllTasksGroupingMatchesTheWebOnRandomData(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))

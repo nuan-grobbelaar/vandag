@@ -74,7 +74,7 @@ func TestToolListing(t *testing.T) {
 		if tl.Description == "" || tl.InputSchema == nil || tl.OutputSchema == nil || tl.Annotations == nil {
 			t.Errorf("%s: incomplete definition %+v", n, tl)
 		}
-		// every tool returns some text a household member wrote (a title, a
+		// every tool returns some text a space member wrote (a title, a
 		// note or a name), so every description says it is untrusted
 		if !strings.Contains(tl.Description, "untrusted text written by other people") {
 			t.Errorf("%s: description does not say task text is untrusted", n)
@@ -195,8 +195,8 @@ func TestWhoamiAndMembers(t *testing.T) {
 	e := newEnv(t)
 	var who whoamiOut
 	e.ok("whoami", nil, &who)
-	if who.Member.ID != idAlx || who.Member.Name != "Alex" || !who.Member.Me || who.Household.Name != "Home" ||
-		who.Household.Timezone != "Europe/Amsterdam" || who.Today != "2026-11-26" || who.QueuedWrites != 0 || who.Offline {
+	if who.Member.ID != idAlx || who.Member.Name != "Alex" || !who.Member.Me || who.Space.Name != "Home" ||
+		who.Space.Timezone != "Europe/Amsterdam" || who.Today != "2026-11-26" || who.QueuedWrites != 0 || who.Offline {
 		t.Fatalf("whoami %+v", who)
 	}
 	var ms listMembersOut
@@ -825,11 +825,11 @@ func TestNetworkFailureQueuesWrites(t *testing.T) {
 func TestOfflineWithoutCacheErrors(t *testing.T) {
 	e := newEnv(t)
 	e.pb.srv.Close()
-	if msg := e.fail("add_task", map[string]any{"title": "x"}); !strings.Contains(msg, "no cached household") {
+	if msg := e.fail("add_task", map[string]any{"title": "x"}); !strings.Contains(msg, "no cached space") {
 		t.Errorf("%s", msg)
 	}
 	if len(openQueue(t, e)) != 0 {
-		t.Error("queued without knowing the household")
+		t.Error("queued without knowing the space")
 	}
 }
 

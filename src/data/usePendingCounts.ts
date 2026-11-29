@@ -4,7 +4,7 @@ import { entriesFor } from './queueScope';
 
 /**
  * How many writes are waiting in the offline queue: `active` for the active
- * household (what the app is showing and draining), `total` for all of them
+ * space (what the app is showing and draining), `total` for all of them
  * (what signing out would throw away). Kept fresh from the queue's own event.
  */
 export function usePendingCounts(): { active: number; total: number } {

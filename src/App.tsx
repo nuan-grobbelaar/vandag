@@ -10,7 +10,7 @@ import { KioskCycler } from './kiosk/KioskCycler';
 export function App() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isAuthenticated, ready, isKiosk, needsHouseholdChoice, household } = useAuth();
+  const { isAuthenticated, ready, isKiosk, needsSpaceChoice, space } = useAuth();
   const { members } = useMembers();
   const { newTasks, markSeen } = useUpdates();
   const dayMatch = useMatch('/day/:memberId');
@@ -98,12 +98,12 @@ export function App() {
             )}
           </div>
         </header>
-        {needsHouseholdChoice && !isKiosk && !accountMatch && (
+        {needsSpaceChoice && !isKiosk && !accountMatch && (
           <Link
             to="/account"
             className="border-b-2 border-ink bg-accent px-[18px] py-2 text-[13px] font-extrabold uppercase tracking-wide text-ink"
           >
-            Showing {household?.name ?? 'a household'} — you are in several. Choose →
+            Showing {space?.name ?? 'a space'} — you are in several. Choose →
           </Link>
         )}
         <AvatarSwitcher />

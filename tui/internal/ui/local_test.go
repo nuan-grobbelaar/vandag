@@ -222,7 +222,7 @@ func TestLocalAccountScreenRows(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, v)
 		}
 	}
-	for _, gone := range []string{"Signed in as", "Server", "Household", "Pending", "Last synced", "sign out"} {
+	for _, gone := range []string{"Signed in as", "Server", "Space", "Pending", "Last synced", "sign out"} {
 		if strings.Contains(v, gone) {
 			t.Fatalf("a local context shows %q:\n%s", gone, v)
 		}

@@ -11,7 +11,7 @@ import (
 	"vandag/tui/internal/domain"
 )
 
-// Tasks reads and writes one household's members, tasks and household record.
+// Tasks reads and writes one space's members, tasks and space record.
 // Implementations answer failures as *pbapi.APIError (a missing record is
 // status 404, a refused body status 400), so callers judge them the same way
 // whichever side they came from.
@@ -20,13 +20,13 @@ type Tasks interface {
 	ListMembers(ctx context.Context) ([]domain.Member, error)
 	// ListTasks returns all tasks.
 	ListTasks(ctx context.Context) ([]domain.Task, error)
-	// GetHousehold returns the household record.
+	// GetHousehold returns the space record.
 	GetHousehold(ctx context.Context, id domain.HouseholdID) (domain.Household, error)
 	// GetTask returns the current copy of a task.
 	GetTask(ctx context.Context, id domain.TaskID) (domain.Task, error)
 	// CreateTask makes a task from a body built by domain.NewTaskPayload or
 	// QuickAddPayload and returns the saved record. The client never sends
-	// household or created_by; the backend stamps them.
+	// space or created_by; the backend stamps them.
 	CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error)
 	// UpdateTask applies a PATCH body from the domain patch builders and
 	// returns the saved record.

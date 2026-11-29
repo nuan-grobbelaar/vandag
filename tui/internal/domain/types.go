@@ -13,7 +13,8 @@ type (
 	UserID      = string
 )
 
-// Household is a vandag_households record.
+// Household is a vandag_households record. The UI calls it a space; the name
+// stays because the type mirrors the database.
 type Household struct {
 	ID   HouseholdID `json:"id"`
 	Name string      `json:"name"`

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// All-day tasks are floating dates: stored at household-local midnight by the
+// All-day tasks are floating dates: stored at space-local midnight by the
 // current writers, at UTC midnight by older data. Both must give the same day.
 // Mirrors src/data/dayBucketing.allDay.test.ts.
 func TestAllDayTaskDayAcrossZonesAndStorage(t *testing.T) {

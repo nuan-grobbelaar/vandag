@@ -18,9 +18,9 @@ const (
 	hhWork = "hh0000000000002"
 )
 
-// multiServer is a PocketBase for an account in two households. A list honours
+// multiServer is a PocketBase for an account in two spaces. A list honours
 // `filter` unless ignoreFilter is set (a server that did not, or a bug), and
-// always leaks one task of the other household when leak is set.
+// always leaks one task of the other space when leak is set.
 type multiServer struct {
 	mu           sync.Mutex
 	ignoreFilter bool
@@ -78,7 +78,7 @@ func newMultiServer(t *testing.T) *multiServer {
 			}
 		}
 		if s.leak {
-			items = append(items, s.tasks["task00000000002"]) // the work household's
+			items = append(items, s.tasks["task00000000002"]) // the work space's
 		}
 		s.mu.Unlock()
 		reply(w, 200, map[string]any{"page": 1, "totalPages": 1, "items": items})
@@ -121,7 +121,7 @@ func newMultiServer(t *testing.T) *multiServer {
 	mux.HandleFunc("GET /api/collections/vandag_households/records/{id}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, domain.Household{ID: r.PathValue("id"), Name: "H"})
 	})
-	mux.HandleFunc("POST /api/vandag/households", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/vandag/spaces", func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		s.mu.Lock()
@@ -132,8 +132,8 @@ func newMultiServer(t *testing.T) *multiServer {
 			return
 		}
 		reply(w, 200, map[string]any{
-			"household": domain.Household{ID: "hh0000000000003", Name: b["name"].(string), Timezone: b["timezone"].(string)},
-			"member":    domain.Member{ID: "mem000000000004", Household: "hh0000000000003", Name: b["member_name"].(string), User: "u1"}})
+			"space":  domain.Household{ID: "hh0000000000003", Name: b["name"].(string), Timezone: b["timezone"].(string)},
+			"member": domain.Member{ID: "mem000000000004", Household: "hh0000000000003", Name: b["member_name"].(string), User: "u1"}})
 	})
 	s.srv = httptest.NewServer(mux)
 	t.Cleanup(s.srv.Close)
@@ -160,7 +160,7 @@ func TestScopedListsFilterByHouseholdAndCheckTheAnswer(t *testing.T) {
 	}
 
 	// A server that ignores the filter, and one that leaks a record: the client
-	// check drops what is not this household's.
+	// check drops what is not this space's.
 	s.mu.Lock()
 	s.ignoreFilter, s.leak = true, true
 	s.mu.Unlock()
@@ -202,7 +202,7 @@ func TestScopedRefusesTasksOfAnotherHousehold(t *testing.T) {
 	s := newMultiServer(t)
 	sc := NewScoped(New(s.srv.URL), hhHome)
 	ctx := context.Background()
-	other := "task00000000002" // the work household's
+	other := "task00000000002" // the work space's
 	notFound := func(err error) {
 		t.Helper()
 		var ae *APIError
@@ -221,10 +221,10 @@ func TestScopedRefusesTasksOfAnotherHousehold(t *testing.T) {
 		}
 	}
 	if _, err := sc.GetHousehold(ctx, hhWork); err == nil {
-		t.Fatal("another household's record was readable")
+		t.Fatal("another space's record was readable")
 	}
 	if h, err := sc.GetHousehold(ctx, hhHome); err != nil || h.ID != hhHome {
-		t.Fatalf("own household: %+v %v", h, err)
+		t.Fatalf("own space: %+v %v", h, err)
 	}
 	// own tasks work, including a delete
 	if err := sc.DeleteTask(ctx, "task00000000001"); err != nil {
@@ -239,8 +239,8 @@ func TestListHouseholdsAndCreateHousehold(t *testing.T) {
 	if err != nil || len(hs) != 2 || hs[1].Name != "Work" {
 		t.Fatalf("%+v %v", hs, err)
 	}
-	res, err := c.CreateHousehold(context.Background(), NewHousehold{Name: "Solo", Timezone: "UTC", MemberName: "Me"})
-	if err != nil || res.Household.ID != "hh0000000000003" || res.Member.Household != res.Household.ID {
+	res, err := c.CreateSpace(context.Background(), NewSpace{Name: "Solo", Timezone: "UTC", MemberName: "Me"})
+	if err != nil || res.Space.ID != "hh0000000000003" || res.Member.Household != res.Space.ID {
 		t.Fatalf("%+v %v", res, err)
 	}
 	b := s.bodies[0]
@@ -250,7 +250,7 @@ func TestListHouseholdsAndCreateHousehold(t *testing.T) {
 	if _, ok := b["color"]; ok {
 		t.Fatal("an empty colour must not be sent")
 	}
-	_, err = c.CreateHousehold(context.Background(), NewHousehold{Name: "bad", Timezone: "UTC", MemberName: "Me"})
+	_, err = c.CreateSpace(context.Background(), NewSpace{Name: "bad", Timezone: "UTC", MemberName: "Me"})
 	var ae *APIError
 	if !errors.As(err, &ae) || ae.Status != 400 || ae.Code != "invalid_name" || !strings.Contains(ae.Message, "1 to 64") {
 		t.Fatalf("%v %+v", err, ae)
@@ -264,7 +264,7 @@ func TestOnlyHouseholdDropsOtherHouseholdsRecordEvents(t *testing.T) {
 	}
 	in <- rec(hhHome)
 	in <- rec(hhWork)
-	in <- Event{Kind: EventRecord, Collection: CollectionTasks, Action: "delete", Record: json.RawMessage(`{"id":"t1"}`)} // no household: passes
+	in <- Event{Kind: EventRecord, Collection: CollectionTasks, Action: "delete", Record: json.RawMessage(`{"id":"t1"}`)} // no space: passes
 	in <- Event{Kind: EventConnected}
 	in <- Event{Kind: EventRecord, Record: json.RawMessage(`not json`)}
 	in <- rec(hhWork)
@@ -291,7 +291,7 @@ func TestOnlyHouseholdDropsOtherHouseholdsRecordEvents(t *testing.T) {
 		t.Fatalf("first event %s", got[0].Record)
 	}
 
-	// With no household everything passes, and the channel closes with its input.
+	// With no space everything passes, and the channel closes with its input.
 	in2 := make(chan Event, 2)
 	in2 <- rec(hhWork)
 	close(in2)

@@ -90,9 +90,9 @@ type target struct {
 	// what the Connect screen's field starts with (the remembered server when
 	// the context is unusable or there is none).
 	Base, Prefill string
-	// Household is the household the context works on (§11.9; "" = none
+	// Space is the space the context works on (§11.9; "" = none
 	// chosen: the only one, or a choice to make).
-	Household string
+	Space string
 	// File is the contexts file as read (empty when it could not be, for an
 	// ad-hoc session, which never depends on it).
 	File contexts.File
@@ -181,7 +181,7 @@ func (t target) open(c contexts.Context, strict bool) (target, error) {
 	base, err := parseServer(c.Server)
 	switch {
 	case err == nil:
-		t.Base, t.Prefill, t.Household = base, base, c.Household
+		t.Base, t.Prefill, t.Space = base, base, c.Space
 	case strict:
 		return target{}, fmt.Errorf("context %q: server address %w", t.Name, err)
 	default:
@@ -210,7 +210,7 @@ func (t target) localOptions(c contexts.Context) (localstore.Options, error) {
 func contextUsage(w io.Writer) {
 	fmt.Fprint(w, `usage: vandag-tui context                      list contexts (* marks the current one)
        vandag-tui context use NAME             make NAME the current context
-       vandag-tui context add NAME --server URL [--household ID]
+       vandag-tui context add NAME --server URL [--space ID]
        vandag-tui context add NAME --local [--name N] [--timezone TZ]
                                                tasks in a file on this machine
        vandag-tui context rm NAME              (never signs out, never deletes a tasks file)
@@ -266,8 +266,8 @@ func (d tuiDeps) contextList(stdout io.Writer, fail func(error) int) int {
 		if c.Server != "" {
 			line += "  " + domain.SanitizeText(c.Server)
 		}
-		if c.Household != "" {
-			line += "  household " + domain.SanitizeText(c.Household)
+		if c.Space != "" {
+			line += "  space " + domain.SanitizeText(c.Space)
 		}
 		if c.Kind == contexts.KindLocal {
 			if path, err := (target{localDir: d.localDir}).localPath(name); err == nil {
@@ -284,13 +284,14 @@ func (d tuiDeps) contextList(stdout io.Writer, fail func(error) int) int {
 
 func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Writer, fail func(error) int) int {
 	name, rest := splitName(args)
+	rest = renamedFlag(rest, "household", "space", stderr)
 	fs := flag.NewFlagSet("context "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var server, member, zone, household *string
+	var server, member, zone, space *string
 	var local *bool
 	if verb == "add" {
 		server = fs.String("server", "", "PocketBase server URL")
-		household = fs.String("household", "", "with --server: the household of the account to work on (vandag-tui household list)")
+		space = fs.String("space", "", "with --server: the space of the account to work on (vandag-tui space list)")
 		local = fs.Bool("local", false, "keep the tasks in a file on this machine, with no server")
 		member = fs.String("name", "", "with --local: your name in it (default Me)")
 		zone = fs.String("timezone", "", "with --local: IANA time zone (default this machine's)")
@@ -319,8 +320,8 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 			return fail(usagef("%v", err))
 		}
 		if *local {
-			if *household != "" {
-				return fail(usagef("--household only goes with --server"))
+			if *space != "" {
+				return fail(usagef("--space only goes with --server"))
 			}
 			set := map[string]bool{}
 			fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -329,9 +330,9 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 		if *member != "" || *zone != "" {
 			return fail(usagef("--name and --timezone only go with --local"))
 		}
-		if *household != "" {
-			if err := contexts.ValidHousehold(*household); err != nil {
-				return fail(usagef("--household: %v", err))
+		if *space != "" {
+			if err := contexts.ValidSpace(*space); err != nil {
+				return fail(usagef("--space: %v", err))
 			}
 		}
 		if *server == "" {
@@ -345,13 +346,13 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 			if err := f.Add(name, base); err != nil {
 				return err
 			}
-			return f.SetHousehold(name, *household)
+			return f.SetSpace(name, *space)
 		})
 		if err != nil {
 			return fail(err)
 		}
-		if *household != "" {
-			base += ", household " + *household
+		if *space != "" {
+			base += ", space " + *space
 		}
 		fmt.Fprintf(stdout, "Added context %s (%s). Switch to it with: vandag-tui context use %s\n", name, base, name)
 	case "rm":

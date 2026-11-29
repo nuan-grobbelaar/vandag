@@ -6,7 +6,7 @@ import type { Task } from '../types';
 const m = vi.hoisted(() => ({ tasks: [] as unknown[] }));
 
 vi.mock('../auth/AuthContext', () => ({
-  useAuth: () => ({ householdTimezone: 'America/New_York', me: { id: 'a' } }),
+  useAuth: () => ({ spaceTimezone: 'America/New_York', me: { id: 'a' } }),
 }));
 vi.mock('../data/useMembers', () => ({
   useMembers: () => ({ members: [{ id: 'a', name: 'Anna', sort: 0 }] }),

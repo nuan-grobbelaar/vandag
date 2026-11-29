@@ -51,14 +51,14 @@ PocketBase) — see `docs/tui-design.md` §9.7.
 
 ## Contexts
 
-A **context** is a named place your tasks live: a household on a PocketBase
+A **context** is a named place your tasks live: a space on a PocketBase
 server (`home`), or a file on this machine (`work`, kind `local`, see
 [Local contexts](#local-contexts)). The TUI, `mcp` and every subcommand work on
 exactly one at a time, so you can keep several side by side.
 
 ```bash
 vandag-tui context                                   # list; * marks the current one
-vandag-tui context add work --server https://pb.example.com [--household ID]
+vandag-tui context add work --server https://pb.example.com [--space ID]
 vandag-tui context use work                          # make it current
 vandag-tui context rm work                           # refuses the current one; never signs out
 vandag-tui login --context work --server https://pb.example.com   # create/update, sign in, make current
@@ -83,53 +83,66 @@ user config dir and holds names and URLs only, never a credential.
 
 **Sign-ins stay per server.** Two contexts on one server share one sign-in;
 `logout` and the account screen name the others. Their cache, queue and
-last-seen stamp are kept per household (below).
+last-seen stamp are kept per space (below).
 
-### Several households on one account
+### Several spaces on one account
 
-One sign-in can be a member of several households (a shared `home` and a solo
-`work`, say). A server context names the one it works on in its `household`
-field, and the TUI and `mcp` read and write that household only:
+One sign-in can be a member of several spaces (a shared `home` and a solo
+`work`, say). A space is a group of people and their tasks. A server context
+names the one it works on in its `space` field, and the TUI and `mcp` read
+and write that space only:
 
 ```bash
-vandag-tui household list                    # the households you are in; * marks the context's
-vandag-tui household create "Side project" --member-name Sam [--timezone Europe/London] [--context home]
-#   Created household "Side project" (abc123def456ghi) ...
+vandag-tui space list                    # the spaces you are in; * marks the context's
+vandag-tui space create "Side project" --member-name Sam [--timezone Europe/London] [--context home]
+#   Created space "Side project" (abc123def456ghi) ...
 #   To work on it, add a context:
-#     vandag-tui context add side-project --server https://pb.example.com --household abc123def456ghi
-vandag-tui household create "Side project" --member-name Sam --add-context side-project   # adds it for you
-vandag-tui context add work --server https://pb.example.com --household abc123def456ghi
+#     vandag-tui context add side-project --server https://pb.example.com --space abc123def456ghi
+vandag-tui space create "Side project" --member-name Sam --add-context side-project   # adds it for you
+vandag-tui context add work --server https://pb.example.com --space abc123def456ghi
 ```
 
-- **One membership** (everyone before this): nothing to do and nothing is written;
-  the context uses that household.
-- **Several, none chosen:** the TUI shows a household picker after sign-in
-  (`j/k`, `enter`) and saves the choice to the context. `vandag-tui mcp` and the
-  commands never ask: they fail with one line listing the households and the
-  `context add ... --household ID` command that picks one.
-- **Files.** A context with a household keeps its cache, write queue and last-seen
-  stamp apart from every other household's (keyed by server and household). A
-  context with no household keeps using the files it always had, and the first
-  time one gains a household that the old cache was for, they pass to it, queued
-  changes included. `logout` removes the files of every household of that server
-  it knows from `contexts.json`.
-- **Needs the new server hooks** (`pb_hooks/stamp.pb.js`, `households.pb.js`,
-  `docs/tui-design.md` §11.9.7). Without them a second household cannot be made,
-  and an account with several households cannot create tasks.
-- Inviting someone else into a household is not done yet. The web app has an
-  account page with a household switcher (see the top-level README).
+**Renamed from "household" (v0.3.0).** The commands were `vandag-tui household
+list|create` and `context add --household`; both still work, are not shown in
+the usage, and print a one-line "renamed to space" note on stderr. A
+`contexts.json` written by v0.3.0 with a `household` key is read as `space` (a
+file with both keys that disagree is a load error naming the file) and is
+rewritten with `space` the next time anything changes it. Files on disk (cache,
+queue, seen stamp, a local context's tasks file) keep their names and keys, so
+nothing is lost by the rename. On the server a space is still stored as a
+`vandag_households` record and tasks and members point at it through `household`.
+The MCP `whoami` result's `household` key is now `space`, so anything parsing
+it should read the new key.
 
-### Import a local context into a household
+- **One membership** (everyone before this): nothing to do and nothing is written;
+  the context uses that space.
+- **Several, none chosen:** the TUI shows a space picker after sign-in
+  (`j/k`, `enter`) and saves the choice to the context. `vandag-tui mcp` and the
+  commands never ask: they fail with one line listing the spaces and the
+  `context add ... --space ID` command that picks one.
+- **Files.** A context with a space keeps its cache, write queue and last-seen
+  stamp apart from every other space's (keyed by server and space). A
+  context with no space keeps using the files it always had, and the first
+  time one gains a space that the old cache was for, they pass to it, queued
+  changes included. `logout` removes the files of every space of that server
+  it knows from `contexts.json`.
+- **Needs the new server hooks** (`pb_hooks/stamp.pb.js`, `spaces.pb.js`,
+  `docs/tui-design.md` §11.9.7). Without them a second space cannot be made,
+  and an account with several spaces cannot create tasks.
+- Inviting someone else into a space is not done yet. The web app has an
+  account page with a space switcher (see the top-level README).
+
+### Import a local context into a space
 
 ```bash
 vandag-tui import --from work --dry-run             # what would happen; sends nothing
 vandag-tui import --from work [--into home]         # --into defaults to the current context
 ```
 
-Copies every task of the local context `work` into the household of the server
+Copies every task of the local context `work` into the space of the server
 context `--into`, keeping their ids, so running it again skips what is already
 there and only retries what failed. Your local member becomes you in that
-household (assignee, rotation, completed-by); due date, all-day, type, status,
+space (assignee, rotation, completed-by); due date, all-day, type, status,
 done time, repeat rule, series and notes are kept. It prints one line per task
 and `Imported N, skipped M (already there), failed K` (exit 1 if any failed). The
 local file is never changed or deleted. It needs a stored sign-in
@@ -188,7 +201,7 @@ memory. A queue file that cannot be read is treated like one with changes in it
 `e` edit, `a` quick add (`ctrl+r` for repeating), `c` claim, `w`/`t` drawers,
 `A` all tasks, `u` updates, `1-9` switch person, `,` account, `q` quit.
 
-**Account (`,`).** Context, who is signed in, server, household, live/offline
+**Account (`,`).** Context, who is signed in, server, space, live/offline
 status, queued changes and the last sync. `s` opens a picker of your contexts
 (`j/k`, `enter`; local ones too): the choice becomes
 the current context and the app restarts on it, through the normal start-up.
@@ -232,10 +245,10 @@ vandag-tui skills install                               # Claude Code skills, se
 
 | Tool | What it does |
 |---|---|
-| `whoami` | The signed-in member, household, timezone, today's date, queued writes |
-| `list_members` | Household members (name, id, role) |
+| `whoami` | The signed-in member, `space` (id, name, timezone), today's date, queued writes |
+| `list_members` | Space members (name, id, role) |
 | `today(member?, date?)` | A member's day exactly as the TUI buckets it: timed and anytime tasks, overdue count, watching, tomorrow |
-| `list_tasks(member? or inbox?, from?, to?, include_done?)` | Tasks grouped by household day |
+| `list_tasks(member? or inbox?, from?, to?, include_done?)` | Tasks grouped by space day |
 | `get_task(id)` | One task with notes; the per-person completion of a shared task only if you created it (same rule as the Task screen) |
 | `updates` | Tasks others added for you or the inbox since you last looked; does not mark them seen |
 | `add_task(title, for?, date?, time?, notes?, repeat?)` | Quick add. `repeat` is `{freq: daily\|weekly\|monthly, interval?, weekdays?, rotate?: [members]}`; the result lists the next 3 occurrences |
@@ -263,11 +276,11 @@ result says *"queued offline, will sync"*. The queue is replayed before every
 write tool and every two minutes, with the TUI's rules (shared toggles rebuilt
 from the server's copy, a lost claim race dropped, a create whose answer was
 lost adopted). A 401 keeps the queue and gives the not-signed-in error. With
-the server down at start, identity and household come from the TUI's read
+the server down at start, identity and space come from the TUI's read
 cache, so writes still queue; reads need the server.
 
 **Untrusted text.** Task titles, notes and member names are written by other
-people in the household and are read by a model. Be exact about what is and is
+people in the space and are read by a model. Be exact about what is and is
 not done:
 
 - Control and escape sequences are stripped (the TUI's `SanitizeText`: ESC and
@@ -317,8 +330,8 @@ atomic.
 | Contexts | `vandag/contexts.json` in the user config dir |
 | Local tasks (`local` contexts) | `vandag/local/<name>.json` in the user config dir (durable; flock + atomic rename) |
 | Last server, last-seen updates | `vandag/state.json`, `vandag/seen.json` in the user config dir |
-| Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + household + user) |
-| Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir (per server + household + user) |
+| Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + space + user) |
+| Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir (per server + space + user) |
 
 All files are `0600` in `0700` directories.
 

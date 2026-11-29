@@ -18,15 +18,15 @@ import type { Task } from '../types';
 
 const TOMORROW_BUTTON_HOUR = 18;
 
-/** Household-local "is it >= `hour` right now", re-checked once a minute so the Tomorrow button can appear on its own without needing a click/reload. */
-function useIsAfterHour(hour: number, householdTimezone: string | null): boolean {
+/** Space-local "is it >= `hour` right now", re-checked once a minute so the Tomorrow button can appear on its own without needing a click/reload. */
+function useIsAfterHour(hour: number, spaceTimezone: string | null): boolean {
   const [, tick] = useState(0);
   useEffect(() => {
     const id = setInterval(() => tick((n) => n + 1), 60_000);
     return () => clearInterval(id);
   }, []);
-  if (!householdTimezone) return false;
-  return Number(formatInTimeZone(new Date(), householdTimezone, 'H')) >= hour;
+  if (!spaceTimezone) return false;
+  return Number(formatInTimeZone(new Date(), spaceTimezone, 'H')) >= hour;
 }
 
 // Per-person day: timed slots + "anytime today" bucket (§2.5). Only tasks
@@ -37,15 +37,15 @@ function useIsAfterHour(hour: number, householdTimezone: string | null): boolean
 // evening, reuses the same collapsible panel.
 export function DayView() {
   const { memberId } = useParams<{ memberId: string }>();
-  const { householdTimezone } = useAuth();
+  const { spaceTimezone } = useAuth();
   const { tasks, loading, offline } = useTasks();
   const { members } = useMembers();
   const { attempt } = useToast();
 
   const [expandedSection, setExpandedSection] = useState<'watching' | 'tomorrow' | null>(null);
-  const showTomorrowButton = useIsAfterHour(TOMORROW_BUTTON_HOUR, householdTimezone);
+  const showTomorrowButton = useIsAfterHour(TOMORROW_BUTTON_HOUR, spaceTimezone);
 
-  if ((loading && !offline) || !householdTimezone || !memberId) {
+  if ((loading && !offline) || !spaceTimezone || !memberId) {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Loading…</div>;
   }
 
@@ -55,7 +55,7 @@ export function DayView() {
     return <div className="p-[18px] text-sm font-bold text-ink/40">Offline — no data to show yet.</div>;
   }
 
-  const { timed: relevantTimed, anytime: relevantAnytime } = bucketTasksForDay(tasks, memberId, householdTimezone);
+  const { timed: relevantTimed, anytime: relevantAnytime } = bucketTasksForDay(tasks, memberId, spaceTimezone);
   const isAssigned = (t: Task) => t.assignee.includes(memberId);
   const timed = relevantTimed.filter(isAssigned);
   const anytime = relevantAnytime.filter(isAssigned);
@@ -66,7 +66,7 @@ export function DayView() {
   const { timed: tomorrowTimed, anytime: tomorrowAnytime } = bucketAssignedTasksForTomorrow(
     tasks,
     memberId,
-    householdTimezone,
+    spaceTimezone,
   );
   const tomorrowCount = tomorrowTimed.length + tomorrowAnytime.length;
 
@@ -87,7 +87,7 @@ export function DayView() {
             <TaskRow
               key={task.id}
               task={task}
-              householdTimezone={householdTimezone}
+              spaceTimezone={spaceTimezone}
               done={done}
               overdue={!done && new Date(task.due!).getTime() < now}
               current={task.id === nextUpId}
@@ -108,7 +108,7 @@ export function DayView() {
               <AnytimeRow
                 key={task.id}
                 task={task}
-                householdTimezone={householdTimezone}
+                spaceTimezone={spaceTimezone}
                 done={isTaskDoneFor(task, memberId)}
                 onToggleDone={toggleHandlerFor(task)}
                 progress={taskProgressFor(task, memberId)}
@@ -128,7 +128,7 @@ export function DayView() {
                 <TaskRow
                   key={task.id}
                   task={task}
-                  householdTimezone={householdTimezone}
+                  spaceTimezone={spaceTimezone}
                   done={isTaskDoneFor(task, memberId)}
                   observerLabel={observerLabelFor(task, members)}
                   progress={taskProgressFor(task, memberId)}
@@ -138,7 +138,7 @@ export function DayView() {
                 <AnytimeRow
                   key={task.id}
                   task={task}
-                  householdTimezone={householdTimezone}
+                  spaceTimezone={spaceTimezone}
                   done={isTaskDoneFor(task, memberId)}
                   observerLabel={observerLabelFor(task, members)}
                   progress={taskProgressFor(task, memberId)}
@@ -159,7 +159,7 @@ export function DayView() {
                 <TaskRow
                   key={task.id}
                   task={task}
-                  householdTimezone={householdTimezone}
+                  spaceTimezone={spaceTimezone}
                   done={isTaskDoneFor(task, memberId)}
                   onToggleDone={toggleHandlerFor(task)}
                   progress={taskProgressFor(task, memberId)}
@@ -169,7 +169,7 @@ export function DayView() {
                 <AnytimeRow
                   key={task.id}
                   task={task}
-                  householdTimezone={householdTimezone}
+                  spaceTimezone={spaceTimezone}
                   done={isTaskDoneFor(task, memberId)}
                   onToggleDone={toggleHandlerFor(task)}
                   progress={taskProgressFor(task, memberId)}

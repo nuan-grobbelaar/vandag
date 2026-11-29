@@ -77,7 +77,7 @@ func TestOpenAndReadsNeverCreateAnything(t *testing.T) {
 	}
 	h, err := s.GetHousehold(bg, s.HouseholdID())
 	if err != nil || h.Name != "work" || h.Timezone != "Europe/London" {
-		t.Fatalf("household: %+v %v", h, err)
+		t.Fatalf("space: %+v %v", h, err)
 	}
 	if _, err := s.GetTask(bg, "nosuchtask00001"); apiStatus(err) != 404 {
 		t.Fatalf("GetTask: %v", err)
@@ -378,7 +378,7 @@ func TestUpdateAndDeleteErrors(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 	if _, err := s.GetHousehold(bg, "other0000000001"); apiStatus(err) != 404 {
-		t.Fatalf("other household: %v", err)
+		t.Fatalf("other space: %v", err)
 	}
 	ctx, cancel := context.WithCancel(bg)
 	cancel()

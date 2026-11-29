@@ -23,7 +23,7 @@ type recFixture struct {
 	s *Store
 }
 
-// newRecFixture is a household of two members, like the hook tests'.
+// newRecFixture is a space of two members, like the hook tests'.
 func newRecFixture(t *testing.T) *recFixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "work.json")
@@ -329,7 +329,7 @@ func TestRecurrenceRules(t *testing.T) {
 		{"weekly keeps the weekday", "FREQ=WEEKLY", "2026-11-25T10:00:00.000Z", "2026-12-02 10:00:00.000Z"},
 		{"weekly interval", "FREQ=WEEKLY;INTERVAL=2", "2026-11-25T10:00:00.000Z", "2026-12-09 10:00:00.000Z"},
 		{"byday monday from a wednesday", "FREQ=WEEKLY;BYDAY=MO;TZOFFSET=60", "2026-11-25T10:00:00.000Z", "2026-11-30 10:00:00.000Z"},
-		{"byday in the household's calendar day", "FREQ=WEEKLY;BYDAY=TH;TZOFFSET=120", "2026-11-25T22:30:00.000Z", "2026-12-02 22:30:00.000Z"},
+		{"byday in the space's calendar day", "FREQ=WEEKLY;BYDAY=TH;TZOFFSET=120", "2026-11-25T22:30:00.000Z", "2026-12-02 22:30:00.000Z"},
 		{"monthly", "FREQ=MONTHLY;BYMONTHDAY=25", "2026-11-25T10:00:00.000Z", "2026-12-25 10:00:00.000Z"},
 		{"monthly skips short months", "FREQ=MONTHLY;BYMONTHDAY=31", "2026-01-31T10:00:00.000Z", "2026-03-31 10:00:00.000Z"},
 		{"daily interval", "FREQ=DAILY;INTERVAL=3", "2026-11-25T10:00:00.000Z", "2026-11-28 10:00:00.000Z"},

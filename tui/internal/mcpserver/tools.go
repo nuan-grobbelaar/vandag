@@ -70,12 +70,12 @@ func (s *Service) registerTools() {
 	srv := s.server
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "whoami",
-		Description: "Who is signed in to vandag: the household member, the household and its timezone, today's date there, and how many offline changes are waiting to sync." + untrusted,
+		Description: "Who is signed in to vandag: the space member, the space and its timezone, today's date there, and how many offline changes are waiting to sync." + untrusted,
 		Annotations: readAnn("Who am I"),
 	}, wrap(s, false, s.whoami))
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_members",
-		Description: "List the household's members (name, id, role). Other tools accept a member's name or id." + untrusted,
+		Description: "List the space's members (name, id, role). Other tools accept a member's name or id." + untrusted,
 		Annotations: readAnn("List members"),
 	}, wrap(s, false, s.listMembers))
 	mcp.AddTool(srv, &mcp.Tool{
@@ -86,7 +86,7 @@ func (s *Service) registerTools() {
 	}, wrap(s, false, s.today))
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "list_tasks",
-		Description: "List tasks grouped by household day (oldest first; undated tasks first, under \"no-date\"). Choose one scope: a member (default: the signed-in member; assigned to or created by them) or inbox=true (unclaimed open tasks). " +
+		Description: "List tasks grouped by space day (oldest first; undated tasks first, under \"no-date\"). Choose one scope: a member (default: the signed-in member; assigned to or created by them) or inbox=true (unclaimed open tasks). " +
 			"With from/to (yyyy-MM-dd) only dated tasks inside that range are returned; without them all of the scope's open tasks are. Done tasks are left out unless include_done is true. Changes queued offline on this machine are shown applied (pending_sync)." + untrusted,
 		Annotations: readAnn("List tasks"),
 	}, wrap(s, false, s.listTasks))
@@ -136,7 +136,7 @@ func (s *Service) registerTools() {
 	}, wrap(s, true, s.editTask))
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "delete_task",
-		Description: "Permanently delete a task. This cannot be undone and removes it for the whole household: confirm with the user first. Queued if offline." + untrusted,
+		Description: "Permanently delete a task. This cannot be undone and removes it for the whole space: confirm with the user first. Queued if offline." + untrusted,
 		Annotations: writeAnn("Delete task", true, false),
 	}, wrap(s, true, s.deleteTask))
 }

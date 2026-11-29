@@ -1,8 +1,8 @@
 package main
 
-// Several households per account (docs/tui-design.md §11.9): resolving "me" per
-// household, scoping lists, writes and the stream, the files that belong to one
-// household, the picker's saved choice, MCP and the CLI. A fake server only.
+// Several spaces per account (docs/tui-design.md §11.9): resolving "me" per
+// space, scoping lists, writes and the stream, the files that belong to one
+// space, the picker's saved choice, MCP and the CLI. A fake server only.
 
 import (
 	"bytes"
@@ -31,8 +31,8 @@ const (
 	hhC = "hhc000000000003" // someone else's
 )
 
-// hhAPI is a PocketBase whose user u1 is in households A ("Home", with Kim) and
-// B ("Work"); household C belongs to another user. A list honours `filter`
+// hhAPI is a PocketBase whose user u1 is in spaces A ("Home", with Kim) and
+// B ("Work"); space C belongs to another user. A list honours `filter`
 // unless ignoreFilter is set.
 type hhAPI struct {
 	srv          *httptest.Server
@@ -87,7 +87,7 @@ func newHHAPI(t *testing.T) *hhAPI {
 		items := []domain.Member{}
 		for _, m := range a.members {
 			if m.Household == hhC && hh != hhC {
-				continue // the account never sees household C
+				continue // the account never sees space C
 			}
 			if hh == "" || m.Household == hh {
 				items = append(items, m)
@@ -127,7 +127,7 @@ func newHHAPI(t *testing.T) *hhAPI {
 		id, _ := b["id"].(string)
 		reply(w, 200, domain.Task{ID: id, Household: hh, Title: "x"})
 	})
-	mux.HandleFunc("POST /api/vandag/households", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/vandag/spaces", func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		a.mu.Lock()
@@ -139,8 +139,8 @@ func newHHAPI(t *testing.T) *hhAPI {
 			return
 		}
 		reply(w, 200, map[string]any{
-			"household": domain.Household{ID: hhC[:3] + "n00000000009", Name: b["name"].(string), Timezone: b["timezone"].(string)},
-			"member":    domain.Member{ID: "mem0000000000n1", Household: hhC[:3] + "n00000000009", Name: b["member_name"].(string), User: "u1"}})
+			"space":  domain.Household{ID: hhC[:3] + "n00000000009", Name: b["name"].(string), Timezone: b["timezone"].(string)},
+			"member": domain.Member{ID: "mem0000000000n1", Household: hhC[:3] + "n00000000009", Name: b["member_name"].(string), User: "u1"}})
 	})
 	a.srv = httptest.NewServer(mux)
 	t.Cleanup(a.srv.Close)
@@ -159,10 +159,10 @@ func hhDeps(t *testing.T, a *hhAPI) tuiDeps {
 
 func (d tuiDeps) writeCtx(t *testing.T, body string) { t.Helper(); writeContexts(t, d, body) }
 
-func ctxFile(server, household string) string {
+func ctxFile(server, space string) string {
 	h := ""
-	if household != "" {
-		h = `,"household":"` + household + `"`
+	if space != "" {
+		h = `,"space":"` + space + `"`
 	}
 	return `{"version":1,"current":"home","contexts":{"home":{"kind":"server","server":"` + server + `"` + h + `}}}`
 }
@@ -181,13 +181,13 @@ func TestResolveMePerHousehold(t *testing.T) {
 		t.Fatalf("A: %+v %v", m, ok)
 	}
 	if _, ok := resolveMe(members, "u1", ""); ok {
-		t.Fatal("two memberships and no household must not resolve")
+		t.Fatal("two memberships and no space must not resolve")
 	}
 	if m, ok := resolveMe(members, "u9", ""); !ok || m.ID != "m4" {
-		t.Fatalf("one membership, no household: %+v %v", m, ok)
+		t.Fatalf("one membership, no space: %+v %v", m, ok)
 	}
 	if _, ok := resolveMe(members, "u1", hhC); ok {
-		t.Fatal("a household the user is not in")
+		t.Fatal("a space the user is not in")
 	}
 }
 
@@ -212,10 +212,10 @@ func TestConnectResolvesMemberHouseholdAndChoice(t *testing.T) {
 		ce.Options[1].Member.ID != "mem0000000000b1" || ce.Email != "alex@example.com" {
 		t.Fatalf("choice: %v %+v", err, ce)
 	}
-	// a household the account is not in names the ones it is in
+	// a space the account is not in names the ones it is in
 	_, err = try(hhC)
 	var ue *ui.UserError
-	if !errorsAs(err, &ue) || !strings.Contains(err.Error(), "not a member of household "+hhC) || !strings.Contains(err.Error(), "Home ("+hhA+")") {
+	if !errorsAs(err, &ue) || !strings.Contains(err.Error(), "not a member of space "+hhC) || !strings.Contains(err.Error(), "Home ("+hhA+")") {
 		t.Fatalf("not a member: %v", err)
 	}
 	// one membership: nothing to choose
@@ -244,7 +244,7 @@ func TestStartConfigScopesLoadsAndWritesToTheContextsHousehold(t *testing.T) {
 		a.mu.Lock()
 		a.ignoreFilter = ignore
 		a.mu.Unlock()
-		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, household: hhB, server: a.srv.URL}
+		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, space: hhB, server: a.srv.URL}
 		cfg, ok := d.startConfig(ctx, cn, a.srv.URL, a.srv.URL)
 		if !ok || cfg.ConnectFirst || cfg.Me != "mem0000000000b1" {
 			t.Fatalf("ignore=%v: ok %v cfg %+v", ignore, ok, cfg)
@@ -253,7 +253,7 @@ func TestStartConfigScopesLoadsAndWritesToTheContextsHousehold(t *testing.T) {
 		if err != nil || len(data.Tasks) != 1 || data.Tasks[0].Title != "Report" || len(data.Members) != 1 || data.Household.ID != hhB {
 			t.Fatalf("ignore=%v: load %+v %v", ignore, data, err)
 		}
-		if cfg.Account.Household != hhB {
+		if cfg.Account.Space != hhB {
 			t.Fatalf("account %+v", cfg.Account)
 		}
 		if _, err := cfg.Write.CreateTask(ctx, map[string]any{"title": "new", "id": "task00000000n01"}); err != nil {
@@ -280,7 +280,7 @@ func TestStartConfigScopesLoadsAndWritesToTheContextsHousehold(t *testing.T) {
 
 func TestOneMembershipWithoutAHouseholdNeedsNoChoiceAndWritesNothing(t *testing.T) {
 	a := newHHAPI(t)
-	a.members = a.members[:2] // only household A, as before this step
+	a.members = a.members[:2] // only space A, as before this step
 	d := hhDeps(t, a)
 	d.writeCtx(t, ctxFile(a.srv.URL, ""))
 	before, _ := os.ReadFile(d.contextsPath)
@@ -288,7 +288,7 @@ func TestOneMembershipWithoutAHouseholdNeedsNoChoiceAndWritesNothing(t *testing.
 	defer cancel()
 	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: "home", server: a.srv.URL}
 	cfg, ok := d.startConfig(ctx, cn, a.srv.URL, a.srv.URL)
-	if !ok || cfg.ConnectFirst || cfg.Me != "mem0000000000a1" || cfg.Account.Household != "" {
+	if !ok || cfg.ConnectFirst || cfg.Me != "mem0000000000a1" || cfg.Account.Space != "" {
 		t.Fatalf("%+v", cfg)
 	}
 	cfg.Stop()
@@ -318,7 +318,7 @@ func TestSeveralHouseholdsOpenThePickerAndTheChoiceIsSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
-	if s.Me != "mem0000000000b1" || s.Identity.Household != hhB || s.Email != "alex@example.com" {
+	if s.Me != "mem0000000000b1" || s.Identity.Space != hhB || s.Email != "alex@example.com" {
 		t.Fatalf("session %+v", s.Identity)
 	}
 	data, err := s.Load(ctx)
@@ -326,14 +326,14 @@ func TestSeveralHouseholdsOpenThePickerAndTheChoiceIsSaved(t *testing.T) {
 		t.Fatalf("load %+v %v", data, err)
 	}
 	f, err := d.contextStore().Load()
-	if err != nil || f.Contexts["home"].Household != hhB || f.Current != "home" || f.Contexts["work"].Name != "Me" {
+	if err != nil || f.Contexts["home"].Space != hhB || f.Current != "home" || f.Contexts["work"].Name != "Me" {
 		t.Fatalf("saved choice: %+v %v", f, err)
 	}
 	if raw, _ := os.ReadFile(d.contextsPath); !strings.Contains(string(raw), `"note": "keep"`) || !strings.Contains(string(raw), `"extra": 1`) {
 		t.Fatalf("other fields lost:\n%s", raw)
 	}
 	// the next start needs no choice
-	cn2 := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: "home", household: hhB, server: a.srv.URL}
+	cn2 := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: "home", space: hhB, server: a.srv.URL}
 	cfg2, _ := d.startConfig(ctx, cn2, a.srv.URL, a.srv.URL)
 	if cfg2.ConnectFirst || cfg2.Me != "mem0000000000b1" {
 		t.Fatalf("second start: %+v", cfg2)
@@ -350,7 +350,7 @@ func TestAnAdHocSessionsChoiceIsNotSaved(t *testing.T) {
 	cfg, _ := d.startConfig(ctx, cn, a.srv.URL, a.srv.URL)
 	ce := cfg.Connect.Choice
 	s, err := ce.Pick(ctx, ce.Options[0], ui.Identity{})
-	if err != nil || s.Identity.Household != hhA {
+	if err != nil || s.Identity.Space != hhA {
 		t.Fatalf("%+v %v", s.Identity, err)
 	}
 	s.Stop()
@@ -360,7 +360,7 @@ func TestAnAdHocSessionsChoiceIsNotSaved(t *testing.T) {
 }
 
 func TestAHouseholdBelongsToItsServer(t *testing.T) {
-	cn := &connector{household: hhA, server: "https://one.example.com"}
+	cn := &connector{space: hhA, server: "https://one.example.com"}
 	if cn.hhOn("https://one.example.com") != hhA || cn.hhOn("https://two.example.com") != "" {
 		t.Fatal("hhOn")
 	}
@@ -370,7 +370,7 @@ func TestAHouseholdBelongsToItsServer(t *testing.T) {
 	}
 }
 
-// ---- the files of a household --------------------------------------------
+// ---- the files of a space --------------------------------------------
 
 func TestFilesAreKeyedByHouseholdAndTheOldOnesStayWithNoHousehold(t *testing.T) {
 	base, user := "https://keys.example.com", "u1"
@@ -378,7 +378,7 @@ func TestFilesAreKeyedByHouseholdAndTheOldOnesStayWithNoHousehold(t *testing.T) 
 	legacyQ, _ := writequeue.DefaultPath(base, user)
 	legacyC, _ := cache.DefaultPath(base, user)
 	if d.queueFile(scopeKey(base, ""), user) != legacyQ || d.cacheFile(scopeKey(base, ""), user) != legacyC {
-		t.Fatal("a context with no household must keep reading the files of before")
+		t.Fatal("a context with no space must keep reading the files of before")
 	}
 	seen := map[string]bool{}
 	for _, hh := range []string{"", hhA, hhB} {
@@ -389,20 +389,20 @@ func TestFilesAreKeyedByHouseholdAndTheOldOnesStayWithNoHousehold(t *testing.T) 
 			seen[p] = true
 		}
 	}
-	// and two households of one account never share a seen stamp
+	// and two spaces of one account never share a seen stamp
 	path := filepath.Join(t.TempDir(), "seen.json")
 	_ = seenstore.New(path, scopeKey(base, hhA), user).SetLastSeen(111)
 	if ms, _ := seenstore.New(path, scopeKey(base, hhB), user).LastSeen(); ms != 0 {
-		t.Fatalf("seen leaked across households: %d", ms)
+		t.Fatalf("seen leaked across spaces: %d", ms)
 	}
 	if ms, _ := seenstore.New(path, scopeKey(base, ""), user).LastSeen(); ms != 0 {
 		t.Fatalf("seen leaked into the unkeyed scope: %d", ms)
 	}
 }
 
-func legacyFiles(t *testing.T, d tuiDeps, base, user, household string) {
+func legacyFiles(t *testing.T, d tuiDeps, base, user, space string) {
 	t.Helper()
-	if err := cache.New(d.cacheFile(base, user)).Save(cache.Snapshot{Me: "mem0000000000a1", Household: domain.Household{ID: household}}); err != nil {
+	if err := cache.New(d.cacheFile(base, user)).Save(cache.Snapshot{Me: "mem0000000000a1", Household: domain.Household{ID: space}}); err != nil {
 		t.Fatal(err)
 	}
 	q, err := writequeue.Open(d.queueFile(base, user))
@@ -430,9 +430,9 @@ func TestTheOldFilesPassToTheHouseholdTheyWereKeptFor(t *testing.T) {
 	// to B's), and the person is told where the queued change went.
 	notice := d.adoptLegacy(base, user, hhB)
 	if exists(d.cacheFile(scopeKey(base, hhB), user)) || exists(d.queueFile(scopeKey(base, hhB), user)) {
-		t.Fatal("household B took files that were kept for A")
+		t.Fatal("space B took files that were kept for A")
 	}
-	if !strings.Contains(notice, "1 change queued from before are waiting for household") || !strings.Contains(notice, hhA) {
+	if !strings.Contains(notice, "1 change queued from before are waiting for space") || !strings.Contains(notice, hhA) {
 		t.Fatalf("notice %q", notice)
 	}
 	if exists(d.queueFile(base, user)) {
@@ -497,12 +497,12 @@ func TestALegacyQueueThatCannotBeMatchedIsKeptAndSaid(t *testing.T) {
 func TestBuildSessionShowsTheLegacyQueueNotice(t *testing.T) {
 	base := "https://notice.example.com"
 	d := tuiDeps{store: newMemStore("", ""), newClient: pbapi.New, seenPath: filepath.Join(t.TempDir(), "seen.json")}
-	legacyFiles(t, d, base, "u1", hhA) // the old files are household A's
+	legacyFiles(t, d, base, "u1", hhA) // the old files are space A's
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := d.buildSession(ctx, base, hhB, pbapi.New(base), domain.Member{ID: "m2", Household: hhB, User: "u1"}, ui.Identity{})
 	defer s.Stop()
-	if !strings.Contains(s.Notice, "waiting for household") {
+	if !strings.Contains(s.Notice, "waiting for space") {
 		t.Fatalf("notice %q", s.Notice)
 	}
 }
@@ -517,24 +517,24 @@ func TestBuildSessionKeysItsStoresByHousehold(t *testing.T) {
 	a1 := d.buildSession(ctx, base, hhA, cl, me, ui.Identity{})
 	a2 := d.buildSession(ctx, base, hhB, cl, domain.Member{ID: "m2", Household: hhB, User: "u1"}, ui.Identity{})
 	legacy := d.buildSession(ctx, base, "", cl, me, ui.Identity{})
-	if a1.Identity.Household != hhA || a2.Identity.Household != hhB || legacy.Identity.Household != "" {
+	if a1.Identity.Space != hhA || a2.Identity.Space != hhB || legacy.Identity.Space != "" {
 		t.Fatalf("identities %+v %+v %+v", a1.Identity, a2.Identity, legacy.Identity)
 	}
 	_ = a1.Seen.SetLastSeen(111)
 	if ms, _ := a2.Seen.LastSeen(); ms != 0 {
-		t.Fatal("seen stamp shared by two households")
+		t.Fatal("seen stamp shared by two spaces")
 	}
 	if ms, _ := legacy.Seen.LastSeen(); ms != 0 {
 		t.Fatal("seen stamp shared with the unkeyed scope")
 	}
-	// the running account of the same household keeps its stores; another household's does not
+	// the running account of the same space keeps its stores; another space's does not
 	same := d.buildSession(ctx, base, hhA, cl, me, a1.Identity)
 	if same.Queue != nil || same.Cache != nil {
-		t.Fatal("the running household keeps its own stores")
+		t.Fatal("the running space keeps its own stores")
 	}
 	other := d.buildSession(ctx, base, hhB, cl, domain.Member{ID: "m2", Household: hhB, User: "u1"}, a1.Identity)
 	if other.Queue == nil || other.Cache == nil {
-		t.Fatal("another household gets its own stores")
+		t.Fatal("another space gets its own stores")
 	}
 	for _, s := range []ui.Session{a1, a2, legacy, same, other} {
 		s.Stop()
@@ -545,8 +545,8 @@ func TestLogoutRemovesEveryHouseholdsFiles(t *testing.T) {
 	a := newHHAPI(t)
 	d := hhDeps(t, a)
 	d.writeCtx(t, `{"version":1,"current":"home","contexts":{
-	  "home":{"kind":"server","server":"`+a.srv.URL+`","household":"`+hhA+`"},
-	  "work":{"kind":"server","server":"`+a.srv.URL+`","household":"`+hhB+`"}}}`)
+	  "home":{"kind":"server","server":"`+a.srv.URL+`","space":"`+hhA+`"},
+	  "work":{"kind":"server","server":"`+a.srv.URL+`","space":"`+hhB+`"}}}`)
 	base := a.srv.URL
 	files := []string{}
 	for _, hh := range []string{"", hhA, hhB} {
@@ -557,12 +557,12 @@ func TestLogoutRemovesEveryHouseholdsFiles(t *testing.T) {
 		_ = seenstore.New(d.seenFile(), sc, "u1").SetLastSeen(1)
 		files = append(files, d.cacheFile(sc, "u1"))
 	}
-	// queued changes of any household stop a plain logout
+	// queued changes of any space stop a plain logout
 	q, _ := writequeue.Open(d.queueFile(scopeKey(base, hhB), "u1"))
 	_, _ = q.Enqueue(writequeue.Entry{Action: writequeue.Delete, RecordID: "x"})
 	q.Close()
 	if _, err := d.signOutLocal(base, false); err == nil {
-		t.Fatal("a household's queued change did not stop the sign-out")
+		t.Fatal("a space's queued change did not stop the sign-out")
 	}
 	if _, err := d.signOutLocal(base, true); err != nil {
 		t.Fatal(err)
@@ -591,15 +591,15 @@ func TestMCPWithSeveralHouseholdsAndNoneChosenSaysHowToChoose(t *testing.T) {
 	d := mcpDeps(dir, newMemStore(a.srv.URL, fakeJWT("u1")))
 	cs, _, _ := startMCP(t, []string{"--server", a.srv.URL}, d)
 	msg, isErr := toolText(t, cs, "whoami", nil)
-	if !isErr || !strings.Contains(msg, "several households") || !strings.Contains(msg, "Home ("+hhA+")") ||
-		!strings.Contains(msg, "Work ("+hhB+")") || !strings.Contains(msg, "context add NAME --server URL --household ID") {
+	if !isErr || !strings.Contains(msg, "several spaces") || !strings.Contains(msg, "Home ("+hhA+")") ||
+		!strings.Contains(msg, "Work ("+hhB+")") || !strings.Contains(msg, "context add NAME --server URL --space ID") {
 		t.Fatalf("%v %q", isErr, msg)
 	}
 	if strings.Contains(msg, "\n") {
 		t.Fatalf("not one line: %q", msg)
 	}
 	if _, isErr := toolText(t, cs, "add_task", map[string]any{"title": "x"}); !isErr {
-		t.Fatal("a write went through with no household")
+		t.Fatal("a write went through with no space")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -645,13 +645,13 @@ func TestMCPOfflineUsesTheContextsHouseholdFilesOnly(t *testing.T) {
 		return cache.Snapshot{Me: me, Household: domain.Household{ID: hh, Name: "H", Timezone: "UTC"},
 			Members: []domain.Member{{ID: me, Household: hh, Name: "Alex", User: "u1"}}}
 	}
-	// The unkeyed cache is household A's: a context on B must not use it.
+	// The unkeyed cache is space A's: a context on B must not use it.
 	if err := cache.New(d.cacheFile(base, "u1")).Save(snap(hhA, "mem0000000000a1")); err != nil {
 		t.Fatal(err)
 	}
 	cs, _, _ := startMCP(t, []string{"--context", "home"}, d)
 	if msg, isErr := toolText(t, cs, "add_task", map[string]any{"title": "From the train"}); !isErr {
-		t.Fatalf("household B ran on household A's cache: %s", msg)
+		t.Fatalf("space B ran on space A's cache: %s", msg)
 	}
 	// B's own cache: the task is queued in B's queue file, never the unkeyed one.
 	if err := cache.New(d.cacheFile(scopeKey(base, hhB), "u1")).Save(snap(hhB, "mem0000000000b1")); err != nil {
@@ -667,7 +667,7 @@ func TestMCPOfflineUsesTheContextsHouseholdFilesOnly(t *testing.T) {
 		t.Fatalf("keyed queue: %v %s", err, data)
 	}
 	if exists(d.queueFile(base, "u1")) {
-		t.Fatal("the unkeyed queue was used for a household context")
+		t.Fatal("the unkeyed queue was used for a space context")
 	}
 }
 
@@ -675,7 +675,7 @@ func TestMCPOfflineUsesTheContextsHouseholdFilesOnly(t *testing.T) {
 
 func runHousehold(d tuiDeps, args ...string) (code int, out, errOut string) {
 	var o, e bytes.Buffer
-	code = d.householdCmd(args, &o, &e)
+	code = d.spaceCmd(args, &o, &e)
 	return code, o.String(), e.String()
 }
 
@@ -694,11 +694,11 @@ func TestHouseholdList(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	if strings.Contains(out, hhC) || strings.Contains(out, "Stranger") {
-		t.Fatal("another account's household is listed")
+		t.Fatal("another account's space is listed")
 	}
-	// no household in the context, several memberships: it says what to do
+	// no space in the context, several memberships: it says what to do
 	d.writeCtx(t, ctxFile(a.srv.URL, ""))
-	if _, out, _ := runHousehold(d, "list", "--context", "home"); !strings.Contains(out, "no household chosen") {
+	if _, out, _ := runHousehold(d, "list", "--context", "home"); !strings.Contains(out, "no space chosen") {
 		t.Fatalf("hint missing:\n%s", out)
 	}
 	// ad-hoc server
@@ -707,7 +707,7 @@ func TestHouseholdList(t *testing.T) {
 	}
 	// no memberships
 	a.members = a.members[3:]
-	if code, out, _ := runHousehold(d, "list"); code != 0 || !strings.Contains(out, "No households") {
+	if code, out, _ := runHousehold(d, "list"); code != 0 || !strings.Contains(out, "No spaces") {
 		t.Fatalf("empty: %d %s", code, out)
 	}
 }
@@ -727,8 +727,8 @@ func TestHouseholdCommandErrors(t *testing.T) {
 		file string
 	}{
 		{"no command", nil, 2, "needs a command", ""},
-		{"unknown", []string{"nope"}, 2, "unknown household command", ""},
-		{"create without name", []string{"create", "--member-name", "Me"}, 2, "needs a household NAME", ""},
+		{"unknown", []string{"nope"}, 2, "unknown space command", ""},
+		{"create without name", []string{"create", "--member-name", "Me"}, 2, "needs a space NAME", ""},
 		{"create without member", []string{"create", "Solo"}, 2, "needs --member-name", ""},
 		{"bad zone", []string{"create", "Solo", "--member-name", "Me", "--timezone", "Mars/Base"}, 2, "not a time zone", ""},
 		{"Local zone", []string{"create", "Solo", "--member-name", "Me", "--timezone", "Local"}, 2, "not a time zone", ""},
@@ -780,8 +780,8 @@ func TestHouseholdCreate(t *testing.T) {
 		t.Fatalf("body %v", body)
 	}
 	newID := hhC[:3] + "n00000000009"
-	wantCmd := "vandag-tui context add side-project --server " + a.srv.URL + " --household " + newID
-	if !strings.Contains(out, "Created household \"Side Project!\" ("+newID+")") || !strings.Contains(out, wantCmd) {
+	wantCmd := "vandag-tui context add side-project --server " + a.srv.URL + " --space " + newID
+	if !strings.Contains(out, "Created space \"Side Project!\" ("+newID+")") || !strings.Contains(out, wantCmd) {
 		t.Fatalf("output:\n%s\nwant the command %q", out, wantCmd)
 	}
 	// no context was added without --add-context
@@ -799,18 +799,18 @@ func TestHouseholdCreate(t *testing.T) {
 	}
 	a.mu.Unlock()
 
-	// --add-context adds it, with the household, keeping the rest
+	// --add-context adds it, with the space, keeping the rest
 	code, out, errOut = runHousehold(d, "create", "Third", "--member-name", "Me", "--add-context", "third")
 	if code != 0 || !strings.Contains(out, "Added context third") {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 	f, _ := d.contextStore().Load()
-	if c := f.Contexts["third"]; c.Server != a.srv.URL || c.Household != newID || f.Contexts["home"].Household != hhA || f.Current != "home" {
+	if c := f.Contexts["third"]; c.Server != a.srv.URL || c.Space != newID || f.Contexts["home"].Space != hhA || f.Current != "home" {
 		t.Fatalf("contexts %+v", f)
 	}
-	// an existing context name: the household was made, the context was not, and it says so
+	// an existing context name: the space was made, the context was not, and it says so
 	code, out, errOut = runHousehold(d, "create", "Fourth", "--member-name", "Me", "--add-context", "home")
-	if code != 1 || !strings.Contains(out, "Created household") || !strings.Contains(errOut, "was not added") || !strings.Contains(errOut, "context add home --server") {
+	if code != 1 || !strings.Contains(out, "Created space") || !strings.Contains(errOut, "was not added") || !strings.Contains(errOut, "context add home --server") {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 	// the server's refusal is shown
@@ -825,21 +825,21 @@ func TestHouseholdCreate(t *testing.T) {
 
 func TestContextAddWithHousehold(t *testing.T) {
 	d := ctxDeps(t)
-	if code, out, e := runCtx(d, "add", "home", "--server", "https://pb.example.com", "--household", hhA); code != 0 || !strings.Contains(out, "household "+hhA) {
+	if code, out, e := runCtx(d, "add", "home", "--server", "https://pb.example.com", "--space", hhA); code != 0 || !strings.Contains(out, "space "+hhA) {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
 	f, _ := d.contextStore().Load()
-	if f.Contexts["home"].Household != hhA || f.Contexts["home"].Server != "https://pb.example.com" {
+	if f.Contexts["home"].Space != hhA || f.Contexts["home"].Server != "https://pb.example.com" {
 		t.Fatalf("%+v", f.Contexts["home"])
 	}
-	if _, out, _ := runCtx(d); !strings.Contains(out, "household "+hhA) {
-		t.Fatalf("list lacks the household:\n%s", out)
+	if _, out, _ := runCtx(d); !strings.Contains(out, "space "+hhA) {
+		t.Fatalf("list lacks the space:\n%s", out)
 	}
 	for name, args := range map[string][]string{
-		"bad id":     {"add", "x", "--server", "https://pb.example.com", "--household", "nope"},
-		"with local": {"add", "y", "--local", "--household", hhA},
+		"bad id":     {"add", "x", "--server", "https://pb.example.com", "--space", "nope"},
+		"with local": {"add", "y", "--local", "--space", hhA},
 	} {
-		if code, _, e := runCtx(d, args...); code != 2 || !strings.Contains(e, "household") {
+		if code, _, e := runCtx(d, args...); code != 2 || !strings.Contains(e, "space") {
 			t.Errorf("%s: %d %q", name, code, e)
 		}
 	}
@@ -847,11 +847,103 @@ func TestContextAddWithHousehold(t *testing.T) {
 	if code, _, e := runCtx(d, "add", "plain", "--server", "https://p2.example.com"); code != 0 {
 		t.Fatal(e)
 	}
-	if f, _ = d.contextStore().Load(); f.Contexts["plain"].Household != "" {
-		t.Fatal("a household appeared from nowhere")
+	if f, _ = d.contextStore().Load(); f.Contexts["plain"].Space != "" {
+		t.Fatal("a space appeared from nowhere")
 	}
 	if _, err := os.ReadFile(d.contextsPath); err != nil {
 		t.Fatal(err)
 	}
 	var _ = contexts.KindServer
+}
+
+// ---- the deprecated `household` names ----------------------------------------
+
+func TestHouseholdSubcommandIsAHiddenAliasOfSpace(t *testing.T) {
+	t.Setenv("VANDAG_SERVER", "")
+	t.Setenv("VANDAG_CONTEXT", "")
+	a := newHHAPI(t)
+	d := hhDeps(t, a)
+	d.writeCtx(t, ctxFile(a.srv.URL, hhB))
+	mk := func() (tuiDeps, error) { return d, nil }
+
+	var wantOut, wantErr bytes.Buffer
+	if code := spaceEntry("space", []string{"list"}, mk, &wantOut, &wantErr); code != 0 || wantErr.Len() != 0 {
+		t.Fatalf("space list: %d %q", code, wantErr.String())
+	}
+	var out, errOut bytes.Buffer
+	if code := spaceEntry("household", []string{"list"}, mk, &out, &errOut); code != 0 {
+		t.Fatalf("household list: %d %q", code, errOut.String())
+	}
+	if out.String() != wantOut.String() {
+		t.Errorf("the alias prints something else:\n%s\nvs\n%s", out.String(), wantOut.String())
+	}
+	note := strings.TrimRight(errOut.String(), "\n")
+	if strings.Contains(note, "\n") || !strings.Contains(note, "renamed to `space`") {
+		t.Errorf("want a one-line renamed note, got %q", errOut.String())
+	}
+	// create works through the alias too
+	out.Reset()
+	errOut.Reset()
+	if code := spaceEntry("household", []string{"create", "Fourth", "--member-name", "Me"}, mk, &out, &errOut); code != 0 || !strings.Contains(out.String(), "Created space") {
+		t.Fatalf("household create: %d %q %q", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "--space ") || strings.Contains(out.String(), "household") {
+		t.Errorf("the printed command should use the new names:\n%s", out.String())
+	}
+}
+
+func TestUsageTextsNeverMentionHousehold(t *testing.T) {
+	for name, fn := range map[string]func(*bytes.Buffer){
+		"usage":        func(b *bytes.Buffer) { usage(b) },
+		"context help": func(b *bytes.Buffer) { contextUsage(b) },
+		"space help":   func(b *bytes.Buffer) { spaceUsage(b) },
+		"import help":  func(b *bytes.Buffer) { importUsage(b) },
+	} {
+		var b bytes.Buffer
+		fn(&b)
+		if strings.Contains(strings.ToLower(b.String()), "household") {
+			t.Errorf("%s still says household:\n%s", name, b.String())
+		}
+	}
+}
+
+func TestContextAddHouseholdFlagIsAHiddenAliasOfSpace(t *testing.T) {
+	for name, args := range map[string][]string{
+		"separate": {"add", "home", "--server", "https://pb.example.com", "--household", hhA},
+		"equals":   {"add", "home", "--server", "https://pb.example.com", "--household=" + hhA},
+		"one dash": {"add", "home", "--server", "https://pb.example.com", "-household", hhA},
+	} {
+		d := ctxDeps(t)
+		code, _, e := runCtx(d, args...)
+		if code != 0 {
+			t.Fatalf("%s: %d %q", name, code, e)
+		}
+		if strings.Count(e, "\n") != 1 || !strings.Contains(e, "--household was renamed to --space") {
+			t.Errorf("%s: want one renamed note, got %q", name, e)
+		}
+		f, _ := d.contextStore().Load()
+		if f.Contexts["home"].Space != hhA {
+			t.Errorf("%s: %+v", name, f.Contexts["home"])
+		}
+	}
+	// the new name prints no note, and the old one is still validated
+	d := ctxDeps(t)
+	if code, _, e := runCtx(d, "add", "home", "--server", "https://pb.example.com", "--space", hhA); code != 0 || e != "" {
+		t.Errorf("--space: %d %q", code, e)
+	}
+	if code, _, e := runCtx(d, "add", "x", "--server", "https://pb.example.com", "--household", "nope"); code != 2 || !strings.Contains(e, "--space") {
+		t.Errorf("bad id through the alias: %d %q", code, e)
+	}
+}
+
+func TestRenamedFlagLeavesOtherArgumentsAlone(t *testing.T) {
+	var e bytes.Buffer
+	got := renamedFlag([]string{"--server", "x", "--", "--household", "y"}, "household", "space", &e)
+	if strings.Join(got, " ") != "--server x -- --household y" || e.Len() != 0 {
+		t.Errorf("%q %q", got, e.String())
+	}
+	got = renamedFlag([]string{"--households", "--household-x", "household"}, "household", "space", &e)
+	if strings.Join(got, " ") != "--households --household-x household" || e.Len() != 0 {
+		t.Errorf("%q %q", got, e.String())
+	}
 }

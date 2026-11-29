@@ -47,7 +47,7 @@ const WriteQueueContext = createContext<WriteQueueContextValue | undefined>(unde
  * actually open.
  */
 export function WriteQueueProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, ready, householdId, userId } = useAuth();
+  const { isAuthenticated, ready, spaceId, userId } = useAuth();
   const { notify } = useToast();
   const { tasks, members } = useData();
   const drainRef = useRef<(() => Promise<void>) | null>(null);
@@ -62,8 +62,8 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
   const [pendingCreates, setPendingCreates] = useState<Map<string, QueueEntry>>(new Map());
 
   useEffect(() => {
-    // Only the active household's entries are shown and drained; the others wait
-    // for their household. Not before it is known (see AuthContext).
+    // Only the active space's entries are shown and drained; the others wait
+    // for their space. Not before it is known (see AuthContext).
     if (!isAuthenticated || !ready) {
       setPendingRecordIds(new Set());
       setPendingOps(new Map());
@@ -193,10 +193,10 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       refreshPending();
       drain();
     };
-    if (householdId) {
-      // Entries from before they carried a household belong to the one active
-      // now. Written down first, so switching households later cannot hand them on.
-      void adoptLegacyEntries(householdId, userId ?? null)
+    if (spaceId) {
+      // Entries from before they carried a space belong to the one active
+      // now. Written down first, so switching spaces later cannot hand them on.
+      void adoptLegacyEntries(spaceId, userId ?? null)
         .catch((err) => console.warn('writeQueue: could not adopt old entries', err))
         .then(start);
     } else {
@@ -216,7 +216,7 @@ export function WriteQueueProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(QUEUE_CHANGED_EVENT, onQueueChanged);
     };
-  }, [isAuthenticated, ready, householdId, userId, notify]);
+  }, [isAuthenticated, ready, spaceId, userId, notify]);
 
   // Always mounted — deliberately not inside the effect above, which doesn't
   // run while signed out. A new sign-in lifts a 401 block; without this a

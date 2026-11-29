@@ -1,5 +1,5 @@
 // Shared between TaskPage (edit) and NewTaskPage (create) so their notes
-// fields render markdown identically. Notes are shared across the household
+// fields render markdown identically. Notes are shared across the space
 // (anyone can view/edit any task per §4.4's trust model), so raw
 // HTML-in-markdown is disabled — treat it as literal text rather than
 // parsing it, since one member's notes render directly in every other

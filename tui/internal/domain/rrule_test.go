@@ -259,7 +259,7 @@ func TestFloatingDtstart(t *testing.T) {
 
 // What NewTaskPage.tsx sends for: title "Bins out", date 2026-11-29, time
 // 20:00, Repeats on, Week, Interval 1, On Su, rotate alex then kimberly
-// (ids m1, m2), household Europe/Amsterdam. Derived by hand from the TS:
+// (ids m1, m2), space Europe/Amsterdam. Derived by hand from the TS:
 // assignee = [rotation[0]], due = fromZonedTime(...).toISOString(),
 // all_day = !time, type chore, recurrence from recurrenceString, series_id
 // randomUUID(), rotation = the list, source manual, plus createTask's status.
@@ -349,7 +349,7 @@ func TestQuickAddPayloadRepeatVariants(t *testing.T) {
 	if _, err := QuickAddPayload(in, "Europe/Amsterdam", now); err == nil {
 		t.Error("repeat with no date must fail")
 	}
-	// today / tomorrow resolve in the household zone, and a fresh id is drawn when none is given
+	// today / tomorrow resolve in the space zone, and a fresh id is drawn when none is given
 	in = base()
 	in.When, in.SeriesID = WhenTomorrow, ""
 	m, _ = QuickAddPayload(in, "Europe/Amsterdam", now)

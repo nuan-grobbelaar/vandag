@@ -20,7 +20,7 @@ import (
 // Group is one heading of the All tasks list with its tasks (a port of the
 // groups AllTasksView.tsx builds).
 type Group struct {
-	Key   string // "no-date" or the household-local day, yyyy-MM-dd
+	Key   string // "no-date" or the space-local day, yyyy-MM-dd
 	Label string // NO DATE, THU 24 SEP, YESTERDAY, TODAY, TOMORROW
 	IsDay bool   // a dated group
 	IsNow bool   // the TODAY group (drawn in accent)
@@ -28,7 +28,7 @@ type Group struct {
 }
 
 // GroupTasksFor ports the grouping of AllTasksView.tsx: every task relevant
-// to member (assigned or created by them) is placed under the household-local
+// to member (assigned or created by them) is placed under the space-local
 // calendar day of domain.EffectiveDueFor (so a task finished days late sits
 // under the day it was done, and a shared task I finished sits under my own
 // completion), oldest day first. Tasks with no due date form a NO DATE group

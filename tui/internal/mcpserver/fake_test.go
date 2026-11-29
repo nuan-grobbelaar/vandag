@@ -23,7 +23,7 @@ import (
 	"vandag/tui/internal/seenstore"
 )
 
-// A fake PocketBase for the household "Home": members, tasks, auth-refresh.
+// A fake PocketBase for the space "Home": members, tasks, auth-refresh.
 
 const (
 	hhID  = "hh0000000000001"
@@ -271,7 +271,7 @@ func newEnv(t *testing.T, opts ...opt) *env {
 	cfg.Connect = func(ctx context.Context) (Session, error) {
 		c := pbapi.New(e.pb.srv.URL)
 		c.SetToken("tok")
-		return Session{Client: c, Me: e.alex(), Household: hhID,
+		return Session{Client: c, Me: e.alex(), Space: hhID,
 			Renew: func(ctx context.Context) error { return e.renewErr },
 			Valid: func() bool { return e.valid == nil || e.valid() }}, nil
 	}
