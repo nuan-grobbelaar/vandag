@@ -129,14 +129,21 @@ func (c *connector) at(ctx context.Context) attempt {
 //   - The run's own named context follows base when it was on another server
 //     (§11.7; not for a derived `default`, which follows serverstate) and keeps
 //     the chosen space.
-func (c *connector) commit(a attempt, base, space string) error {
+func (c *connector) commit(a attempt, base, space string) (string, error) {
 	if a.name == "" {
-		return nil
+		return "", nil
 	}
 	store := c.d.contextStore()
 	if a.explicit {
-		return store.Update(func(f *contexts.File) error {
+		used := a.name
+		err := store.Update(func(f *contexts.File) error {
 			cur, ok := f.Get(a.name)
+			if !ok { // this server and space already have a context: open it, make no second one
+				if same, dup := f.DuplicateOf(a.name, base, space); dup {
+					used = same
+					return f.Use(same)
+				}
+			}
 			switch {
 			case !ok:
 				if err := f.Add(a.name, base); err != nil {
@@ -156,18 +163,22 @@ func (c *connector) commit(a attempt, base, space string) error {
 			}
 			return f.Use(a.name)
 		})
+		if err != nil {
+			return a.name, err
+		}
+		return used, nil
 	}
 	if space == "" {
 		f, err := store.Load()
 		if err != nil || f.Derived {
-			return err
+			return a.name, err
 		}
 		if cur, ok := f.Get(a.name); !ok || cur.Server == base {
-			return nil
+			return a.name, nil
 		}
-		return store.Update(func(f *contexts.File) error { return f.Set(a.name, base) })
+		return a.name, store.Update(func(f *contexts.File) error { return f.Set(a.name, base) })
 	}
-	return store.Update(func(f *contexts.File) error {
+	return a.name, store.Update(func(f *contexts.File) error {
 		if cur, ok := f.Get(a.name); ok && cur.Kind == contexts.KindServer && cur.Server != base {
 			if err := f.Set(a.name, base); err != nil {
 				return err
@@ -175,6 +186,41 @@ func (c *connector) commit(a attempt, base, space string) error {
 		}
 		return f.SetSpace(a.name, space)
 	})
+}
+
+// settle commits the attempt's context and points the attempt (and so the
+// session) at the context that was actually used: when the server and space
+// already had one, that context is opened instead of making a second one,
+// and the session says so. A failed write becomes the session's notice.
+func (c *connector) settle(a *attempt, s *ui.Session, base, space string) {
+	used, err := c.commit(*a, base, space)
+	if err != nil {
+		if s.Notice == "" {
+			what := "could not update context " + a.name
+			if space != "" {
+				what = "could not remember the space"
+			}
+			s.Notice = what + ": " + domain.SanitizeText(err.Error())
+		}
+		return
+	}
+	if used != "" && used != a.name {
+		if s.Notice == "" {
+			s.Notice = "this server already has context " + used + ": using it instead of making " + a.name
+		}
+		c.renamed(a.name, used)
+		a.name = used
+	}
+}
+
+// renamed moves the run from context from to context to, when the run is
+// still on from (a newer attempt may have moved it on already).
+func (c *connector) renamed(from, to string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctxName == from {
+		c.ctxName = to
+	}
 }
 
 // sessionClient is the authenticated client of base. Every session on that
@@ -269,9 +315,7 @@ func (c *connector) finish(ctx context.Context, base string, res *pbapi.AuthResu
 	}
 	s.Email = email
 	c.movedTo(base)
-	if err := c.commit(a, base, ""); err != nil && s.Notice == "" {
-		s.Notice = "could not update context " + a.name + ": " + domain.SanitizeText(err.Error())
-	}
+	c.settle(&a, &s, base, "")
 	if saveErr != nil && s.Notice == "" {
 		s.Notice = "could not keep you signed in: " + domain.SanitizeText(saveErr.Error())
 	}
@@ -332,9 +376,7 @@ func (c *connector) attachPick(ce *ui.ChoiceError, base string) {
 		s.Email = ce.Email
 		// One write: the context (made or moved, for a server typed on the
 		// Connect screen) and its space together.
-		if err := c.commit(a, base, opt.ID); err != nil && s.Notice == "" {
-			s.Notice = "could not remember the space: " + domain.SanitizeText(err.Error())
-		}
+		c.settle(&a, &s, base, opt.ID)
 		s.Context = a.name
 		return s, nil
 	}
@@ -418,9 +460,7 @@ func (c *connector) restore(ctx context.Context, base string, cur ui.Identity) (
 	s.Email = email
 	if a.explicit { // the stored sign-in of a context named on Connect: make it, and current
 		c.movedTo(base)
-		if err := c.commit(a, base, ""); err != nil && s.Notice == "" {
-			s.Notice = "could not update context " + a.name + ": " + domain.SanitizeText(err.Error())
-		}
+		c.settle(&a, &s, base, "")
 	}
 	s.Context = a.name
 	return s, nil

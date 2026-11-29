@@ -235,6 +235,36 @@ func TestANamedSignInMakesTheContextOnlyAfterItWorked(t *testing.T) {
 	}
 }
 
+func TestANamedSignInReusesTheContextAlreadyOnThatServer(t *testing.T) {
+	a := oneSpaceAPI(t)
+	d := hhDeps(t, a)
+	d.store = newMemStore("", "")
+	d.writeCtx(t, `{"version":1,"current":"solo","contexts":{
+	  "home":{"kind":"server","server":"`+a.srv.URL+`"},
+	  "solo":{"kind":"local"}}}`)
+	ctx := context.Background()
+	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}}
+	cn.target("again")
+	s, err := cn.finish(ctx, a.srv.URL, authResult(), ui.Identity{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	f, err := d.contextStore().Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, made := f.Contexts["again"]; made || len(f.Contexts) != 2 {
+		t.Fatalf("a second context was made for the same server: %+v", f.Contexts)
+	}
+	if f.Current != "home" || s.Context != "home" || cn.name() != "home" {
+		t.Fatalf("current %q session %q run %q, want home", f.Current, s.Context, cn.name())
+	}
+	if !strings.Contains(s.Notice, "already has context home") {
+		t.Fatalf("notice %q", s.Notice)
+	}
+}
+
 func TestAFailedSignInLeavesNoContextBehind(t *testing.T) {
 	a := oneSpaceAPI(t)
 	a.members = nil // signed in, but linked to no member

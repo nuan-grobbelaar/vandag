@@ -18,7 +18,6 @@ import (
 	"vandag/tui/internal/cache"
 	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
-	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/writequeue"
 )
 
@@ -151,13 +150,8 @@ func (d tuiDeps) signOutLocal(base string, force bool) (signOutResult, error) {
 				errs = append(errs, err)
 			}
 		}
-		if user != "" {
-			if path := d.seenFile(); path != "" {
-				if err := seenstore.New(path, scope, user).Forget(); err != nil {
-					errs = append(errs, err)
-				}
-			}
-		}
+		// The seen stamp is kept: it is only a time, and dropping it made every
+		// task by someone else show as new after signing back in.
 	}
 	if err := errors.Join(errs...); err != nil {
 		return res, fmt.Errorf("signed out, but could not remove everything this machine kept for the account: %w", err)

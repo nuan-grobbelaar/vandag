@@ -66,6 +66,11 @@ vandag-tui login --context work                      # sign in to that context's
 vandag-tui --context work                            # open the TUI on it (also: mcp --context work)
 ```
 
+One server and space get one context: adding a second context for the same
+server and space is refused (contexts for different spaces on one server are
+fine). Signing in on the Connect screen with a new name for a server that
+already has a context opens that context instead.
+
 Which context a command uses, first match wins:
 
 1. `--server URL` or `$VANDAG_SERVER`: a one-off server, never written to the
@@ -183,8 +188,9 @@ vandag-tui --context work        # the TUI, straight on Today
 vandag-tui logout [--context NAME] [--force]
 ```
 
-Deletes the server's saved token, then this machine's cache and last-seen stamp
-for that account. Changes you made offline that never reached the server sit in
+Deletes the server's saved token, then this machine's cache for that account
+(the last-seen stamp is kept, so tasks you had already seen do not come back
+as new when you sign in again). Changes you made offline that never reached the server sit in
 the write queue, so `logout` refuses while there are any, prints how many, and
 says to go online first or pass `--force` (which deletes them). It prints
 *"Signed out of … on this machine"* and the other contexts on that server that

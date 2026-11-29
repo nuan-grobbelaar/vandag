@@ -514,3 +514,86 @@ func TestFreeIn(t *testing.T) {
 		t.Fatalf("%q", n)
 	}
 }
+
+func TestUpdateRefusesASecondContextForTheSameServerAndSpace(t *testing.T) {
+	s := newStore(t)
+	const srv, spA, spB = "https://pb.example.com", "aaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbb"
+	if err := s.Update(func(f *File) error { return f.Add("home", srv) }); err != nil {
+		t.Fatal(err)
+	}
+	// same server, both with no space: refused, and nothing written
+	err := s.Update(func(f *File) error { return f.Add("again", srv) })
+	if err == nil || !strings.Contains(err.Error(), `"again"`) || !strings.Contains(err.Error(), srv) {
+		t.Fatalf("duplicate allowed: %v", err)
+	}
+	if f, _ := s.Load(); len(f.Contexts) != 1 {
+		t.Fatalf("a refused update was written: %+v", f.Contexts)
+	}
+	// a different space on the same server is a different context; adding
+	// it in two steps (no space for a moment) must not trip the check
+	if err := s.Update(func(f *File) error {
+		if err := f.SetSpace("home", spA); err != nil {
+			return err
+		}
+		if err := f.Add("work", srv); err != nil {
+			return err
+		}
+		return f.SetSpace("work", spB)
+	}); err != nil {
+		t.Fatalf("two spaces on one server: %v", err)
+	}
+	// pointing work at home's space is refused
+	if err := s.Update(func(f *File) error { return f.SetSpace("work", spA) }); err == nil || !strings.Contains(err.Error(), "same space") {
+		t.Fatalf("same space allowed: %v", err)
+	}
+	if f, _ := s.Load(); f.Contexts["work"].Space != spB {
+		t.Fatalf("work changed: %+v", f.Contexts["work"])
+	}
+	// local contexts never count
+	if err := s.Update(func(f *File) error { return f.AddLocal("solo", "", "") }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDuplicatesAlreadyInTheFileStillLoadAndUpdate(t *testing.T) {
+	s := newStore(t)
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"version":1,"current":"home","contexts":{
+	  "home":{"kind":"server","server":"https://pb.example.com"},
+	  "kids":{"kind":"server","server":"https://pb.example.com"}}}`
+	if err := os.WriteFile(s.Path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(); err != nil {
+		t.Fatalf("an older file with duplicates must load: %v", err)
+	}
+	// unrelated changes still work, and removing one tidies it
+	if err := s.Update(func(f *File) error { return f.AddLocal("solo", "", "") }); err != nil {
+		t.Fatalf("unrelated update: %v", err)
+	}
+	if err := s.Update(func(f *File) error { return f.Remove("kids") }); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if f, _ := s.Load(); f.Contexts["kids"].Kind != "" {
+		t.Fatalf("kids still there: %+v", f.Contexts)
+	}
+}
+
+func TestDuplicateOf(t *testing.T) {
+	f := File{Contexts: map[string]Context{
+		"home": {Kind: KindServer, Server: "https://a.example.com"},
+		"work": {Kind: KindServer, Server: "https://a.example.com", Space: "bbbbbbbbbbbbbbb"},
+		"solo": {Kind: KindLocal},
+	}}
+	if n, ok := f.DuplicateOf("new", "https://a.example.com", ""); !ok || n != "home" {
+		t.Fatalf("got %q %v", n, ok)
+	}
+	if n, ok := f.DuplicateOf("home", "https://a.example.com", ""); ok {
+		t.Fatalf("a context duplicates itself: %q", n)
+	}
+	if _, ok := f.DuplicateOf("new", "https://b.example.com", ""); ok {
+		t.Fatal("other server matched")
+	}
+}

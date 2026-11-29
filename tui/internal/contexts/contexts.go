@@ -471,10 +471,65 @@ func (s Store) Update(fn func(*File) error) error {
 	if err != nil {
 		return err
 	}
+	before := f.duplicates()
 	if err := fn(&f); err != nil {
 		return err
 	}
+	if err := f.newDuplicate(before); err != nil {
+		return err
+	}
 	return s.write(f)
+}
+
+// DuplicateOf names another server context than name that points at the
+// same server and space (an empty space counts as a value), if any.
+func (f File) DuplicateOf(name, server, space string) (string, bool) {
+	for _, other := range f.Names() {
+		c := f.Contexts[other]
+		if other != name && c.Kind == KindServer && c.Server == server && c.Space == space {
+			return other, true
+		}
+	}
+	return "", false
+}
+
+// duplicates is the set of "a\x00b" pairs (a < b) of server contexts that
+// point at the same server and space.
+func (f File) duplicates() map[string]bool {
+	out := map[string]bool{}
+	names := f.Names()
+	for i, a := range names {
+		ca := f.Contexts[a]
+		if ca.Kind != KindServer {
+			continue
+		}
+		for _, b := range names[i+1:] {
+			cb := f.Contexts[b]
+			if cb.Kind == KindServer && cb.Server == ca.Server && cb.Space == ca.Space {
+				out[a+"\x00"+b] = true
+			}
+		}
+	}
+	return out
+}
+
+// newDuplicate refuses an update that made two server contexts point at the
+// same server and space. Duplicates the file already had are left alone, so
+// an older file still loads and can be tidied with `context rm`.
+func (f File) newDuplicate(before map[string]bool) error {
+	for pair := range f.duplicates() {
+		if before[pair] {
+			continue
+		}
+		a, b, _ := strings.Cut(pair, "\x00")
+		c := f.Contexts[a]
+		what := "the same server (" + c.Server + ")"
+		if c.Space != "" {
+			what = "the same space on " + c.Server
+		}
+		return fmt.Errorf("contexts %q and %q would both point at %s: keep one (vandag-tui context use NAME)", a, b, what)
+	}
+	return nil
 }
 
 func (f File) encode() ([]byte, error) {

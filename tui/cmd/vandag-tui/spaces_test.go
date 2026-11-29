@@ -577,8 +577,8 @@ func TestLogoutRemovesEveryHouseholdsFiles(t *testing.T) {
 		}
 	}
 	for _, hh := range []string{"", hhA, hhB} {
-		if ms, _ := seenstore.New(d.seenFile(), scopeKey(base, hh), "u1").LastSeen(); ms != 0 {
-			t.Errorf("seen of %q survived", hh)
+		if ms, _ := seenstore.New(d.seenFile(), scopeKey(base, hh), "u1").LastSeen(); ms == 0 {
+			t.Errorf("seen of %q was removed (it must survive a sign-out)", hh)
 		}
 	}
 	if exists(d.queueFile(scopeKey(base, hhB), "u1")) {

@@ -705,6 +705,14 @@ rename) with mode 0600 in a 0700 directory, the same pattern as
 - **Sign-ins stay per server** (`authstore`, unchanged), and caches, queues
   and seen-stores stay per server + user (unchanged). Two contexts on the same
   server therefore share one sign-in; the account screen and `logout` say so.
+- **No duplicates.** Two server contexts may not point at the same server and
+  the same space (an unset space counts as a value, so two space-less
+  contexts on one server are duplicates; contexts for different spaces on one
+  server are fine). `Store.Update` refuses any change that would make a new
+  such pair, naming both; pairs an older file already has still load, and
+  `context rm` tidies them. A sign-in on Connect with a new name for a server
+  and space that already have a context opens that context instead, with a
+  notice.
 
 ### 11.2 Choosing the context
 
@@ -743,7 +751,8 @@ vandag-tui logout [--context NAME] [--force]
   named `default` (or `default-2`, ... if taken) and makes it current. With
   only `--context` it signs in to that context's server.
 - **`logout`** deletes the server's token from `authstore`, then the cache file
-  and seen-store for that server + user. The write queue holds changes that
+  for that server + user. The seen stamp is kept: it is only a time, and
+  removing it flagged every task by someone else as new after signing back in. The write queue holds changes that
   never reached the server, so when it is non-empty `logout` refuses, prints
   the count and says to go online first or pass `--force` (which deletes it).
   It prints which other contexts share the server and are signed out too. The

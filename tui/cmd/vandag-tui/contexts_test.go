@@ -599,8 +599,10 @@ func TestLogoutRemovesTheAccountsLocalCopy(t *testing.T) {
 	if a.exists(a.d.queuePath) || a.exists(a.d.queuePath+".lock") {
 		t.Error("queue file still there")
 	}
-	if ms, _ := seenstore.New(a.d.seenPath, a.base, "u1").LastSeen(); ms != 0 {
-		t.Error("seen stamp still there")
+	// the seen stamp is kept: removing it flagged every task by someone else
+	// as new after signing back in
+	if ms, _ := seenstore.New(a.d.seenPath, a.base, "u1").LastSeen(); ms == 0 {
+		t.Error("seen stamp was removed")
 	}
 	if ms, _ := seenstore.New(a.d.seenPath, a.base, "u2").LastSeen(); ms != 222 {
 		t.Error("another user's seen stamp was removed")
