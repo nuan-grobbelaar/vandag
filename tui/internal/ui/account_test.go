@@ -232,7 +232,7 @@ func TestAccountPicker(t *testing.T) {
 	m = go5(m, ",", "s")
 	v := view(m)
 	if !strings.Contains(v, "SWITCH CONTEXT") || !strings.Contains(v, "* home") || !strings.Contains(v, "work") ||
-		!strings.Contains(v, "solo") || !strings.Contains(v, "(not supported yet)") ||
+		!strings.Contains(v, "solo") || strings.Contains(v, "not supported") ||
 		!strings.Contains(v, "j/k move  enter choose  esc cancel") {
 		t.Fatalf("picker:\n%s", v)
 	}
@@ -248,12 +248,13 @@ func TestAccountPicker(t *testing.T) {
 	if len(fc.used)+len(fc.switched) != 0 || strings.Contains(view(m), "SWITCH CONTEXT") {
 		t.Fatalf("running context: used %v switched %v", fc.used, fc.switched)
 	}
-	// a local context is shown but not selectable
+	// a local context is selectable like any other
 	m = go5(m, "s", "j", "j", "enter")
-	if len(fc.used)+len(fc.switched) != 0 || !strings.Contains(view(m), "local contexts are not supported in this version yet") ||
-		!strings.Contains(view(m), "SWITCH CONTEXT") {
+	if len(fc.used) != 1 || fc.used[0] != "solo" {
 		t.Fatalf("local: used %v switched %v\n%s", fc.used, fc.switched, view(m))
 	}
+	fc.used, fc.switched = nil, nil
+	m = go5(m, "s")
 	// the cursor clamps at the ends
 	m = go5(m, "j", "j", "j")
 	if m.acct.Cursor() != 2 {

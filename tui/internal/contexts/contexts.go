@@ -40,10 +40,6 @@ const (
 	KindLocal  = "local"
 )
 
-// ErrLocalUnsupported is what every command that would open a local context
-// says until the local backend exists (§11.1).
-var ErrLocalUnsupported = errors.New("local contexts are not supported in this version yet")
-
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // ValidName checks name against the naming rule. The name is quoted in the
@@ -64,11 +60,15 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "vandag", "contexts.json"), nil
 }
 
-// Context is one entry. Server is set for the server kind.
+// Context is one entry. Server is set for the server kind; Name and Timezone
+// are the optional settings of a local one (§11.8): the member's display name
+// and the household's IANA zone.
 type Context struct {
-	Kind   string
-	Server string
-	extra  map[string]json.RawMessage // fields this version ignores, kept on rewrite
+	Kind     string
+	Server   string
+	Name     string
+	Timezone string
+	extra    map[string]json.RawMessage // fields this version ignores, kept on rewrite
 }
 
 // MarshalJSON writes the known fields and the kept ones.
@@ -79,9 +79,11 @@ func (c Context) MarshalJSON() ([]byte, error) {
 	}
 	kind, _ := json.Marshal(c.Kind)
 	m["kind"] = kind
-	if c.Server != "" {
-		srv, _ := json.Marshal(c.Server)
-		m["server"] = srv
+	for k, v := range map[string]string{"server": c.Server, "name": c.Name, "timezone": c.Timezone} {
+		if v != "" {
+			raw, _ := json.Marshal(v)
+			m[k] = raw
+		}
 	}
 	return json.Marshal(m)
 }
@@ -96,7 +98,7 @@ func (c *Context) UnmarshalJSON(data []byte) error {
 	for _, f := range []struct {
 		key string
 		dst *string
-	}{{"kind", &c.Kind}, {"server", &c.Server}} {
+	}{{"kind", &c.Kind}, {"server", &c.Server}, {"name", &c.Name}, {"timezone", &c.Timezone}} {
 		if raw, ok := m[f.key]; ok {
 			if err := json.Unmarshal(raw, f.dst); err != nil {
 				return fmt.Errorf("%q must be a string", f.key)
@@ -207,6 +209,27 @@ func (f *File) Set(name, server string) error {
 	c.Kind, c.Server = KindServer, server
 	f.Contexts[name] = c
 	if f.Current == "" && len(f.Contexts) == 1 { // the first context of an empty file
+		f.Current = name
+	}
+	return nil
+}
+
+// AddLocal creates a local context for a name that is not taken yet. name is
+// the member's display name and timezone the household's zone; both may be
+// empty (defaults apply when it is opened). The first context of an empty file
+// becomes current.
+func (f *File) AddLocal(name, member, timezone string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	if _, ok := f.Contexts[name]; ok {
+		return fmt.Errorf("context %q already exists", name)
+	}
+	if f.Contexts == nil {
+		f.Contexts = map[string]Context{}
+	}
+	f.Contexts[name] = Context{Kind: KindLocal, Name: member, Timezone: timezone}
+	if f.Current == "" && len(f.Contexts) == 1 {
 		f.Current = name
 	}
 	return nil

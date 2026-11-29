@@ -37,7 +37,7 @@ func ctxDeps(t *testing.T) tuiDeps {
 	return tuiDeps{store: newMemStore("", ""), newClient: pbapi.New,
 		contextsPath: filepath.Join(dir, "vandag", "contexts.json"), statePath: filepath.Join(dir, "state.json"),
 		queuePath: filepath.Join(dir, "queue.json"), cachePath: filepath.Join(dir, "cache.json"),
-		seenPath: filepath.Join(dir, "seen.json")}
+		seenPath: filepath.Join(dir, "seen.json"), localDir: filepath.Join(dir, "local")}
 }
 
 func writeContexts(t *testing.T, d tuiDeps, body string) {
@@ -90,12 +90,15 @@ func TestResolutionPrecedence(t *testing.T) {
 			want{err: "known contexts: home, solo, work", code: 1}},
 		{"a bad name is refused with the rule", twoContexts, "", ctxRequest{Context: "../x", ContextSrc: "--context"},
 			want{err: "lowercase letters, digits or hyphens", code: 1}},
-		{"a local context cannot be opened yet", twoContexts, "", ctxRequest{Context: "solo", ContextSrc: "--context"},
-			want{err: "local contexts are not supported in this version yet", code: 1}},
+		{"a local context opens on its file", twoContexts, "", ctxRequest{Context: "solo", ContextSrc: "--context"},
+			want{name: "solo"}},
 		{"current from the file", twoContexts, "https://last.example.com", ctxRequest{},
 			want{name: "home", base: "https://pb.example.com", prefill: "https://pb.example.com"}},
-		{"a local current cannot be opened yet", `{"version":1,"current":"solo","contexts":{"solo":{"kind":"local"}}}`, "", ctxRequest{},
-			want{err: "local contexts are not supported in this version yet", code: 1}},
+		{"a local current opens on its file", `{"version":1,"current":"solo","contexts":{"solo":{"kind":"local"}}}`, "", ctxRequest{},
+			want{name: "solo"}},
+		{"a local context with an unknown time zone is an error naming the context",
+			`{"version":1,"contexts":{"solo":{"kind":"local","timezone":"Mars/Base"}}}`, "", ctxRequest{Context: "solo", ContextSrc: "--context"},
+			want{err: `context "solo": unknown time zone "Mars/Base"`, code: 1}},
 		{"derived default from the last server", "", "https://last.example.com", ctxRequest{},
 			want{name: "default", base: "https://last.example.com", prefill: "https://last.example.com"}},
 		{"derived default that is not usable only prefills", "", "http://insecure.example.com", ctxRequest{},
@@ -181,9 +184,9 @@ func TestContextFlagOnTheTUI(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "known contexts") {
 		t.Fatalf("unknown: %d %q", code, stderr)
 	}
-	_, code, stderr = startOnly(t, []string{"--context", "solo"}, d)
-	if code != 1 || !strings.Contains(stderr, "not supported in this version yet") {
-		t.Fatalf("local: %d %q", code, stderr)
+	cfg, code, _ = startOnly(t, []string{"--context", "solo"}, d)
+	if code != 0 || cfg.Connect != nil || cfg.ConnectFirst || cfg.Contexts.Name != "solo" {
+		t.Fatalf("local: %d %+v", code, cfg)
 	}
 }
 
@@ -208,7 +211,6 @@ func TestContextFlagOnMCP(t *testing.T) {
 	}{
 		{[]string{"--context", "home", "--server", api.srv.URL}, 2, "cannot be combined"},
 		{[]string{"--context", "nope"}, 1, "known contexts: home, other, solo"},
-		{[]string{"--context", "solo"}, 1, "not supported in this version yet"},
 	} {
 		var out, errOut bytes.Buffer
 		code := runMCPWith(context.Background(), c.args, nopCloser(), &out, &errOut, d)
@@ -486,7 +488,7 @@ func TestLoginErrors(t *testing.T) {
 		want string
 	}{
 		{"unknown context", []string{"--context", "nope"}, 1, "known contexts: home, solo, work"},
-		{"local context", []string{"--context", "solo"}, 1, "not supported in this version yet"},
+		{"local context", []string{"--context", "solo"}, 1, `login: context "solo" is local: there is nothing to sign in to`},
 		{"local context with a server is refused before signing in", []string{"--context", "solo", "--server", api.srv.URL}, 1, "local context"},
 		{"bad name", []string{"--context", "Bad Name", "--server", api.srv.URL}, 2, "lowercase letters, digits or hyphens"},
 		{"plain http server", []string{"--context", "x", "--server", "http://example.com"}, 2, "must use https"},
@@ -672,7 +674,7 @@ func TestLogoutResolutionAndErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"--context", "nope"}, 1, "known contexts: home, solo, work"},
-		{[]string{"--context", "solo"}, 1, "not supported in this version yet"},
+		{[]string{"--context", "solo"}, 1, `logout: context "solo" is local: there is nothing to sign out of`},
 		{[]string{"--context", "home", "--server", a.base}, 2, "cannot be combined"},
 		{[]string{"--server", "http://example.com"}, 2, "must use https"},
 		{[]string{"stray"}, 2, "unexpected argument"},

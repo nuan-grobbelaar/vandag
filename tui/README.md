@@ -51,11 +51,10 @@ PocketBase) — see `docs/tui-design.md` §9.7.
 
 ## Contexts
 
-A **context** is a named place your tasks live: today, a household on a
-PocketBase server (`home`). The TUI, `mcp` and every subcommand work on exactly
-one at a time, so you can keep several servers side by side. (A `local` kind,
-tasks in a file on this machine, is parsed and listed but cannot be opened yet:
-it says *"local contexts are not supported in this version yet"*.)
+A **context** is a named place your tasks live: a household on a PocketBase
+server (`home`), or a file on this machine (`work`, kind `local`, see
+[Local contexts](#local-contexts)). The TUI, `mcp` and every subcommand work on
+exactly one at a time, so you can keep several side by side.
 
 ```bash
 vandag-tui context                                   # list; * marks the current one
@@ -85,6 +84,34 @@ user config dir and holds names and URLs only, never a credential.
 **Sign-ins stay per server.** Two contexts on one server share one sign-in, one
 cache and one queue; `logout` and the account screen name the others.
 
+### Local contexts
+
+A `local` context keeps its tasks in one JSON file on this machine: no server,
+no sign-in, no network. It suits a work machine where nothing may leave.
+
+```bash
+vandag-tui context add work --local [--name Sam] [--timezone Europe/London]
+vandag-tui context use work
+vandag-tui --context work        # the TUI, straight on Today
+```
+
+- **File.** `vandag/local/<name>.json` in the user config dir (`~/.config` on
+  Linux, `~/Library/Application Support` on macOS), mode `0600` in `0700`
+  directories. It is your data, not a cache: back it up if it matters. Nothing
+  creates it until the first task is written; `context rm` never deletes it.
+- **Who and when.** You are the one member, called `Me` unless you pass
+  `--name`. The time zone is `--timezone`, else this machine's. Both are stored
+  in `contexts.json` and can be edited there (`"name"`, `"timezone"`).
+- **Repeating chores** work as on the server: completing one creates the next
+  occurrence, rotation included.
+- **Other processes.** Every write locks the file and re-reads it, so the TUI
+  and `vandag-tui mcp` can run together without losing each other's changes.
+  An open TUI notices a change within a couple of seconds.
+- **A file it cannot read** (not valid JSON, or written by a newer version) is an
+  error that names it. It is never overwritten or repaired.
+- `login` and `logout` on a local context say there is nothing to sign in to.
+  The Account screen shows the context, the file and the status `Local`.
+
 ### Signing out
 
 ```bash
@@ -111,7 +138,7 @@ memory. A queue file that cannot be read is treated like one with changes in it
 
 **Account (`,`).** Context, who is signed in, server, household, live/offline
 status, queued changes and the last sync. `s` opens a picker of your contexts
-(`j/k`, `enter`; a local one is shown but not selectable): the choice becomes
+(`j/k`, `enter`; local ones too): the choice becomes
 the current context and the app restarts on it, through the normal start-up.
 `o` asks `y/n` before signing out, naming the contexts that share the server
 and any unsent changes that would be lost; `y` is `logout --force`, then
@@ -133,6 +160,12 @@ claude mcp add vandag -- vandag-tui mcp --read-only     # read tools only
 vandag-tui skills install                               # Claude Code skills, see below
 ```
 
+- **On a work machine, with a local context:** `vandag-tui context add work
+  --local`, then `claude mcp add vandag -- vandag-tui mcp --context work`. Claude
+  Code then reads and changes the tasks in the local file, with no server and
+  no token; `--read-only` registers only the read tools and never creates the
+  file. If the TUI is open on the same context, it shows what Claude changed
+  within a couple of seconds.
 - The server comes from `--context`, `--server`, `VANDAG_SERVER` or the
   current context, like the TUI (see [Contexts](#contexts)). Plain `http://` is
   only accepted for localhost.
@@ -230,6 +263,7 @@ atomic.
 |---|---|
 | Sign-in token | OS keychain, or `0600` file under the user config dir if there is none |
 | Contexts | `vandag/contexts.json` in the user config dir |
+| Local tasks (`local` contexts) | `vandag/local/<name>.json` in the user config dir (durable; flock + atomic rename) |
 | Last server, last-seen updates | `vandag/state.json`, `vandag/seen.json` in the user config dir |
 | Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + user) |
 | Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir |
@@ -241,6 +275,8 @@ All files are `0600` in `0700` directories.
 ```
 cmd/vandag-tui/      entry point; context, login, logout, mcp and skills subcommands; context resolution; startup + Connect wiring
 internal/contexts/   the contexts file (names, kinds, current; unknown fields kept)
+internal/backend/    the seam: Tasks, the seven data calls a session makes
+internal/localstore/ tasks in a local JSON file, behaving like the server (stamps, recurrence)
 internal/domain/     ports of the web app's bucketing, mutations and RRULE logic
 internal/pbapi/      PocketBase REST, device auth and realtime (SSE) client
 internal/writequeue/ on-disk offline queue

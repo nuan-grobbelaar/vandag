@@ -63,7 +63,7 @@ func usage(w io.Writer) {
        vandag-tui <command> [flags]
 
 With no command, opens the day planner on one context: a named place your tasks
-live in (a household on a server). It comes from --server URL (a one-off
+live in (a household on a server, or a file on this machine). It comes from --server URL (a one-off
 server, $VANDAG_SERVER) or --context NAME ($VANDAG_CONTEXT), else the current
 context (vandag-tui context), else the last server signed in to. Without a
 stored sign-in it opens on a sign-in screen (approve a code in your browser).
@@ -71,8 +71,9 @@ stored sign-in it opens on a sign-in screen (approve a code in your browser).
 Inside, press , for the account screen: switch context or sign out.
 
 commands:
-  context [use NAME | add NAME --server URL | rm NAME]
-                       list and change contexts (rm never signs out)
+  context [use NAME | add NAME --server URL | add NAME --local | rm NAME]
+                       list and change contexts (rm never signs out); a local
+                       context keeps tasks in a file, with no server at all
   login [--context NAME] [--server URL]
                        sign in with a code approved in your browser; with
                        both flags, create or update that context
@@ -102,7 +103,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "login":
 		store, err := authstore.New()
 		if err != nil {
-			fmt.Fprintln(stderr, "login:", err)
+			fmt.Fprintln(stderr, "login:", domain.SanitizeText(err.Error()))
 			return 1
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -111,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "logout":
 		store, err := authstore.New()
 		if err != nil {
-			fmt.Fprintln(stderr, "logout:", err)
+			fmt.Fprintln(stderr, "logout:", domain.SanitizeText(err.Error()))
 			return 1
 		}
 		return tuiDeps{store: store}.logoutCmd(args[1:], stdout, stderr)
@@ -263,6 +264,9 @@ type tuiDeps struct {
 	// contextsPath is the contexts file; "" means
 	// os.UserConfigDir()/vandag/contexts.json.
 	contextsPath string
+	// localDir is where local contexts keep their tasks files (<name>.json);
+	// "" means os.UserConfigDir()/vandag/local.
+	localDir string
 	// open opens a URL in a browser for the Connect screen; nil opens
 	// nothing (so a test can never start a real browser). runTUI sets
 	// browser.Open.
@@ -380,7 +384,7 @@ func defaultStart(cfg ui.Config) error {
 func runTUI(args []string, stderr io.Writer) int {
 	store, err := authstore.New()
 	if err != nil {
-		fmt.Fprintln(stderr, "vandag-tui:", err)
+		fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
 		return 1
 	}
 	return runTUIWith(args, stderr, tuiDeps{store: store, newClient: pbapi.New, start: defaultStart, open: browser.Open})
@@ -408,7 +412,7 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		cfg := ui.Config{Me: demo.Me, Load: store.Load, Write: store,
 			Realtime: func() <-chan pbapi.Event { return store.Events(dctx, demo.EventDelay) }}
 		if err := d.start(cfg); err != nil {
-			fmt.Fprintln(stderr, "vandag-tui:", err)
+			fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
 			return 1
 		}
 		return 0
@@ -441,13 +445,21 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 	// screen.
 	t, err := d.resolveContext(req)
 	if err != nil {
-		fmt.Fprintln(stderr, "vandag-tui:", err)
+		fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
 		return exitCode(err), nil
 	}
-	cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name}
-	cfg, ok := d.startConfig(ctx, cn, t.Prefill, t.Base)
-	if !ok {
-		return 1, nil
+	var cfg ui.Config
+	if t.Local != nil {
+		if cfg, err = d.localConfig(t); err != nil {
+			fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
+			return 1, nil
+		}
+	} else {
+		cn := &connector{d: d, ctx: ctx, clients: map[string]*pbapi.Client{}, ctxName: t.Name}
+		var ok bool
+		if cfg, ok = d.startConfig(ctx, cn, t.Prefill, t.Base); !ok {
+			return 1, nil
+		}
 	}
 	cfg = withNotice(cfg, req.Notice)
 	if d.now != nil {
@@ -455,8 +467,11 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 	}
 	sw := &switchRequest{}
 	cfg.Contexts = d.contextConfig(t, sw)
+	if t.Local != nil {
+		cfg.Contexts.LocalFile = t.Local.Path
+	}
 	if err := d.start(cfg); err != nil {
-		fmt.Fprintln(stderr, "vandag-tui:", err)
+		fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
 		return 1, nil
 	}
 	if !sw.set {

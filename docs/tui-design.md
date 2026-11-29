@@ -681,8 +681,8 @@ rename) with mode 0600 in a 0700 directory, the same pattern as
   terminal output.
 - **Kinds.** `server` needs `server`, normalised with the existing
   `normalizeServer` rules (https, or http only for loopback). `local` is
-  reserved for step 2: step 1 parses and lists it but every command that would
-  open it says "local contexts are not supported in this version yet". An
+  the file kind of step 2 (§11.8). Step 1 parsed and listed it but refused to
+  open it, with "local contexts are not supported in this version yet". An
   unknown kind, a missing server or an unknown version is a load error that
   names the file; the file is never rewritten to "fix" it.
 - **`household`** (optional, server kind) is reserved for step 3. Step 1 keeps
@@ -765,7 +765,7 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
   it: the model returns a `switchContextMsg`, the program exits with that
   context, and `runTUIWith` loops back through start-up (token, refresh,
   Today or Connect) without the user re-running anything. A local context in
-  the list is shown but not selectable in step 1. With the write queue
+  the list was shown but not selectable in step 1; from step 2 it is (§11.8). With the write queue
   non-empty, switching is still allowed: queues are per server + user and are
   picked up again on return.
 - **`o` sign out** asks `y/n`. The prompt names the shared-server contexts and,
@@ -853,3 +853,198 @@ Where the build had to settle something the sections above leave open:
   server typed on the Connect screen, that context's server is updated in the
   file (not for an ad-hoc `--server` session, and not for a derived `default`,
   which follows the remembered server).
+
+## 11.8 Step 2: local backend
+
+A context of kind `local` works in the TUI and in `vandag-tui mcp` with no
+server, no token and no network. Its tasks live in one JSON file on this
+machine. The file behaves like the server at the seam below, so the screens,
+the task operations and the MCP tools are the same code on both kinds.
+
+### 11.8.1 The seam (`internal/backend`)
+
+Every `pbapi.Client` method that a session calls in `internal/ui`,
+`internal/taskops`, `internal/mcpserver` and `cmd/vandag-tui` was listed. The
+data calls are exactly seven: `ListMembers`, `ListTasks` and `GetHousehold`
+(`ui.APILoader`, `mcpserver` `loadAll`/`loadMeta`) and `GetTask`, `CreateTask`,
+`UpdateTask` and `DeleteTask` (`ui.APIWriter`, which is a `taskops.Writer`, and
+the `mcpserver` write tools). Everything else the client does is the server's
+own business and stays outside the seam: the device sign-in, `Refresh`, the
+token methods and `NewDataRealtime`, used only by `cmd/vandag-tui`'s
+`connect`/`refresher` and by `ui`'s `Config.Realtime`.
+
+```go
+package backend
+
+type Tasks interface {
+    ListMembers(ctx context.Context) ([]domain.Member, error)
+    ListTasks(ctx context.Context) ([]domain.Task, error)
+    GetHousehold(ctx context.Context, id domain.HouseholdID) (domain.Household, error)
+    GetTask(ctx context.Context, id domain.TaskID) (domain.Task, error)
+    CreateTask(ctx context.Context, payload map[string]any) (domain.Task, error)
+    UpdateTask(ctx context.Context, id domain.TaskID, patch map[string]any) (domain.Task, error)
+    DeleteTask(ctx context.Context, id domain.TaskID) error
+}
+```
+
+`*pbapi.Client` and `*localstore.Store` implement it (each has a compile-time
+assertion). `ui.APILoader`, `ui.APIWriter` and `mcpserver.Session.Client` take a
+`backend.Tasks` instead of a `*pbapi.Client`; nothing else in `ui`, `taskops`
+or `mcpserver` changes its logic for the data path.
+
+Error semantics are the server's: `localstore` returns `*pbapi.APIError`. A
+missing task, or a household id that is not the file's, is status 404; a refused
+body is status 400 with `Fields` (`title` `validation_required`, a bad `status`,
+`type` or `source` `validation_invalid_option`, an unknown assignee
+`validation_missing_rel_records`, an unreadable date `validation_invalid_date`,
+an id that is not 15 characters of `[a-z0-9]` `validation_match_invalid`, and a
+client id already taken `validation_not_unique`, which `APIError.IDExists`
+recognises). A client-chosen 15-character id on create is honoured, as on the
+server. A file that cannot be read or written is a plain error (never a
+network failure, so nothing is queued). No local call is ever 401.
+
+### 11.8.2 The file (`internal/localstore`)
+
+`os.UserConfigDir()/vandag/local/<context-name>.json` (durable data, not a
+cache), mode 0600 in 0700 directories:
+
+```json
+{ "version": 1,
+  "household": { "id": "...", "name": "work", "timezone": "Europe/London", "created": "...", "updated": "..." },
+  "members": [ { "id": "...", "household": "...", "name": "Me", "initial": "M", "role": "adult", "sort": 1, ... } ],
+  "tasks": [ { "id": "...", "household": "...", "title": "...", ... } ] }
+```
+
+Records have the same field names and value formats as the server's
+(`domain.Household`, `domain.Member`, `domain.Task`); dates are written as
+PocketBase does, `2026-11-26 09:15:04.123Z`, whatever form the client sent.
+
+- **Reads never create anything.** With no file, the store shows an empty
+  household with its one member (below); the first write creates the
+  directory, the lock file and the file.
+- **Every write** takes an exclusive flock on `<file>.lock` (plus an in-process
+  mutex, for platforms without flock: `lock_other.go` is a no-op as for the
+  write queue), re-reads the file, applies the change, writes a temp file in
+  the same directory and renames it over the file. Another process's change
+  made between this process's last read and its write is therefore kept.
+- **Bad files are never touched.** Invalid JSON, a missing or other `version`,
+  or a document with no member is an error that names the file
+  (`local tasks file <path>: ...`), on reads and on writes; the file is not
+  rewritten, set aside or "fixed". A newer version is the same refusal.
+- **The one member and the household.** The local member's id and the
+  household's id are valid 15-character ids that are fixed for the life of the
+  file. Because the TUI needs the member id before the first write and reads
+  must not create the file, they are derived, not random: the first 15
+  characters of `[a-z0-9]` taken from SHA-256 of `vandag-local:member:<name>`
+  and `vandag-local:household:<name>`. They are written into the file on
+  creation, and from then on the file's ids win. The member's display name is
+  the optional `name` field of the context in `contexts.json` (default `Me`);
+  the household name is the context name; the timezone is the optional
+  `timezone` field (an IANA name), default the machine's (`$TZ`, else the
+  target of `/etc/localtime`, else `UTC`). Reads show these three from
+  `contexts.json` (so editing it takes effect at once) and each write stores
+  them in the file as well.
+- **Stamps** are set by the store, as `stamp.pb.js` does for the web: `id` (the
+  client's, else a new one), `household`, `created_by` (the member; a client's
+  value is ignored on create and on update), `created`, and `updated` on every
+  write. `updated` is strictly increasing per task (at least 1 ms after the
+  old one), so the TUI's newer-wins comparison never ties.
+- **Updates** apply any field of a PATCH body (`null` clears), ignoring the
+  stamped ones, then validate the whole record as for a create. Unknown keys
+  are ignored, as PocketBase does. Text fields follow PocketBase v0.40: a
+  required `title` means non-empty (a title of spaces is accepted, as there) and
+  every text field is at most 5000 characters. Unknown top-level keys of the
+  file are kept when it is rewritten (unknown fields inside records are not).
+
+### 11.8.3 Recurrence
+
+Completing a repeating task creates the next occurrence exactly as
+`pb_hooks/recurrence.pb.js` does, in `localstore` after the update has been
+saved and in the same locked write. It fires on the open-to-done edge of a task
+with a `recurrence` and a `due`:
+
+- The next `due` is `domain.HookNextDue`: the rule is parsed as the hook parses
+  it, `due` is moved by the fixed `TZOFFSET` into floating time, advanced
+  (DAILY, WEEKLY with the BYDAY scan limited to `7*|interval|+7` days,
+  MONTHLY on `BYMONTHDAY`) and moved back. `due` is first truncated to whole
+  seconds, as the hook's `unix()` does. An unsupported FREQ spawns nothing and
+  does not fail the update. So does a rule the app never writes
+  (`domain.HookRuleUsable`): an INTERVAL (as the hook reads it, so absent, 0 or
+  not a number is 1) outside 1..366, or for MONTHLY a BYMONTHDAY outside 1..31.
+  The hook itself would loop ~7*interval times in the BYDAY scan or overflow on
+  such a rule under the file lock, which local writes must not do (docs/LATER.md
+  records the same flaw in the server hook, left as is).
+- With a `series_id`, nothing is created when any task of the series (open or
+  done) has a `due` later than this task's own; a deleted next occurrence is
+  created again on the next completion.
+- The new task is open, takes `household`, `title`, `notes`, `created_by`,
+  `all_day`, `type`, `recurrence`, `series_id`, `rotation` and `source` from
+  the completed one (never `completed_by` or `done_at`), has a new id and fresh
+  stamps, and its assignee is the rotation's next member after the first
+  assignee (rotation[0] when that one is not in it or there is none). With no
+  rotation the assignee list is copied whole.
+- The hook's own tests are ported to Go against `localstore`
+  (`pb_hooks/test/recurrence_test.go`, case for case), with extra cases for
+  monthly, `TZOFFSET`, a missing series id, an unsupported FREQ and the copied
+  fields.
+
+### 11.8.4 Session
+
+No auth, no refresher, no write queue (a local write succeeds or returns an
+error; `ui` keeps its in-memory queue empty), no SSE.
+
+- **Start-up** of a local context skips Connect and the token store entirely:
+  `Config{Me, Load, Write, Seen}` with `Connect`, `Realtime`, `Refresh`, `Queue`
+  and `Cache` unset. `Load` is `APILoader` on the store, `Seen` a `seenstore`
+  scope keyed `local/<name>` and the member's id. A file that cannot be read
+  stops start-up with the error and exit code 1.
+- **Changes made elsewhere.** The store remembers the size and modification
+  time of the file as of the start of its last full load (`MarkSeen`, called
+  by the local loader) and `Changed()` compares the file now with that. `ui`
+  has `Config.Changed func() bool`; on every tick, and right after a write has
+  been saved (so that the next occurrence of a repeating task shows at once),
+  a true answer starts a reload. The reload goes through the same newer-wins
+  machinery as any load. For a local context main sets the tick to 2 seconds
+  (one minute is far too slow to notice the MCP server writing) and the tick
+  does nothing else that costs anything: a `stat`.
+- **Account screen.** Rows are `Context  work  (local)`, `File  <path>`,
+  `Status  Local` and nothing else: no Signed in, Server, Household, Pending or
+  Last synced. `o` is not offered (nothing to sign out of). `s` lists local
+  contexts as selectable; choosing one restarts the session on it as for a
+  server context. The header is unchanged (context name when the file has more
+  than one).
+- **MCP.** `vandag-tui mcp --context work` builds a `mcpserver.Session` with
+  `Client` the store, `Me` the local member, `Household` its id and
+  `Local: true` (no queue, no cache; the seen stamp is kept as above), so
+  every tool runs the server path against the file. `whoami` returns the local
+  member and the household; `server` is empty. Each call re-reads the file, so
+  a running TUI's changes are seen at once. `--read-only` registers the read
+  tools only and nothing it does creates a file. A file that cannot be read is
+  the error of every tool.
+
+### 11.8.5 Command line
+
+- `context add NAME --local [--name N] [--timezone TZ]` creates a local context
+  (`--server` and `--local` together, or `--name`/`--timezone` without
+  `--local`, are usage errors, exit 2). `--timezone` must be an IANA name that `time.LoadLocation` knows (`Local`
+  and an empty value are refused, as in `contexts.json`) and `--name` must be 1 to 64 printable characters after trimming, so `--name "  "` is refused (usage
+  errors, exit 2). `contexts.json` gets
+  `"work": {"kind": "local", "name": "N", "timezone": "TZ"}`; the tasks file
+  is not created until the first write. `context rm` of a local context never
+  deletes its tasks file and says where it is. `context` lists the file path.
+- `login` and `logout` on a local context (by `--context`, `$VANDAG_CONTEXT` or
+  `current`) fail with one line, `context "work" is local: there is nothing to
+  sign in to` (or `sign out of`), exit 1.
+- A local context with an unknown `timezone` in the file is an error when it
+  is opened (`context "work": unknown time zone ...`), not a load error of
+  the whole contexts file. The step 1 refusals ("not supported in this
+  version yet") are gone.
+
+### 11.8.6 Deviations from the brief
+
+- The member and household ids are derived from the context name (not random)
+  until the file exists, for the reason given in 11.8.2.
+- The Account screen of a local context has no Household row (it would repeat
+  the context name).
+- An MCP refusal from the file is worded "the local file refused it: ...", not
+  "the server refused it (HTTP 400)".

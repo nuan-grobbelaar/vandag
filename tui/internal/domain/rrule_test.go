@@ -414,3 +414,17 @@ func TestBuildRRuleTransitionHour(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestHookRuleUsable(t *testing.T) {
+	for rule, want := range map[string]bool{
+		"FREQ=DAILY": true, "FREQ=WEEKLY;INTERVAL=366;BYDAY=MO": true, "FREQ=WEEKLY;INTERVAL=367": false,
+		"FREQ=DAILY;INTERVAL=0": true, "FREQ=DAILY;INTERVAL=x": true, "FREQ=DAILY;INTERVAL=-1": false,
+		"FREQ=DAILY;INTERVAL=1000000000": false, "FREQ=DAILY;INTERVAL=99999999999999999999999": false,
+		"FREQ=MONTHLY;BYMONTHDAY=31": true, "FREQ=MONTHLY;BYMONTHDAY=32": false, "FREQ=MONTHLY;BYMONTHDAY=-5": false,
+		"FREQ=MONTHLY": true, "FREQ=WEEKLY;BYMONTHDAY=40": true,
+	} {
+		if got := HookRuleUsable(rule); got != want {
+			t.Errorf("HookRuleUsable(%q) = %v, want %v", rule, got, want)
+		}
+	}
+}

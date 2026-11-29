@@ -145,7 +145,7 @@ func (d tuiDeps) logoutCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fail := func(err error) int {
-		fmt.Fprintln(stderr, "logout:", err)
+		fmt.Fprintln(stderr, "logout:", domain.SanitizeText(err.Error()))
 		return exitCode(err)
 	}
 	if fs.NArg() > 0 {
@@ -154,6 +154,9 @@ func (d tuiDeps) logoutCmd(args []string, stdout, stderr io.Writer) int {
 	t, err := d.resolveContext(requestFrom(fs, *server, *name))
 	if err != nil {
 		return fail(err)
+	}
+	if t.Local != nil {
+		return fail(localError(t.Name, "sign out of"))
 	}
 	if t.Base == "" {
 		return fail(usagef("no context or server to sign out of: use --context NAME or --server URL"))

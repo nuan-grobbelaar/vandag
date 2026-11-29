@@ -19,6 +19,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"vandag/tui/internal/backend"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/taskops"
@@ -60,8 +61,9 @@ type Data struct {
 // Loader fetches Data. It is injected so tests never touch the network.
 type Loader func(ctx context.Context) (Data, error)
 
-// APILoader loads members, tasks and the household through pbapi.
-func APILoader(c *pbapi.Client, household domain.HouseholdID) Loader {
+// APILoader loads members, tasks and the household through the backend seam:
+// a server client or the local file store.
+func APILoader(c backend.Tasks, household domain.HouseholdID) Loader {
 	return func(ctx context.Context) (Data, error) {
 		var d Data
 		var err error
@@ -81,8 +83,9 @@ func APILoader(c *pbapi.Client, household domain.HouseholdID) Loader {
 // Writer saves a task change; it lives in taskops so the MCP server shares it.
 type Writer = taskops.Writer
 
-// APIWriter is the Writer that talks to PocketBase through pbapi.
-type APIWriter struct{ C *pbapi.Client }
+// APIWriter is the Writer that talks to the backend seam (PocketBase, or the
+// local file store).
+type APIWriter struct{ C backend.Tasks }
 
 // GetTask implements Writer.
 func (w APIWriter) GetTask(ctx context.Context, id string) (domain.Task, error) {
@@ -176,6 +179,11 @@ type Config struct {
 	// Email is who is signed in, for the Account screen ("" when unknown, as
 	// after an offline start: it shows the member's name instead).
 	Email string
+	// Changed says that the data behind Load changed since the last load, for a
+	// backend with no live stream (a local file another process may write,
+	// §11.8). It is asked on every tick and right after a write was saved; true
+	// starts a reload. It must be cheap. nil = never.
+	Changed func() bool
 	// Contexts is what the Account screen (§11.4) knows about contexts and
 	// signing out. nil = none (tests, --demo): the screen opens, with `s` and
 	// `o` off.
@@ -189,7 +197,10 @@ type ContextConfig struct {
 	// the file's contexts, in name order. The header shows Name when there is
 	// more than one.
 	Name string
-	All  []screens.ContextRow
+	// LocalFile is the tasks file of a local context ("" for a server one); the
+	// Account screen then shows the file and no sign-in rows (§11.8).
+	LocalFile string
+	All       []screens.ContextRow
 	// Rows, when set, is the file's contexts as they are now (the picker reads
 	// it each time it opens; All is the snapshot from start-up).
 	Rows func() []screens.ContextRow
@@ -445,6 +456,14 @@ func (m Model) Init() tea.Cmd {
 	return tea.Batch(m.loadCmd(), m.tickCmd())
 }
 
+// changedCmd reloads when the backend says its data changed (Config.Changed).
+func (m Model) changedCmd() tea.Cmd {
+	if m.cfg.Changed == nil || m.screen == ScreenConnect || !m.cfg.Changed() {
+		return nil
+	}
+	return m.loadCmd()
+}
+
 func (m Model) tickCmd() tea.Cmd {
 	return tea.Tick(m.cfg.TickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
@@ -526,6 +545,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen != ScreenConnect && drain == nil && !m.draining && (m.offline || (!m.loaded && m.err != nil)) {
 			cmds = append(cmds, m.loadCmd()) // see whether the server is back
 		}
+		if c := m.changedCmd(); c != nil && drain == nil {
+			cmds = append(cmds, c)
+		}
 		if r := m.cfg.Refresh; r != nil && !m.refreshing && m.screen != ScreenConnect { // nothing to refresh while signed out
 			m.refreshing = true
 			cmds = append(cmds, func() tea.Msg {
@@ -545,7 +567,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.wins(saved.ID, saved.Updated, srcWrite) {
 			m = m.replaceTask(saved).stampTask(saved, srcWrite)
 		}
-		return m.sync(), nil
+		return m.sync(), m.changedCmd() // a local save may have made the next occurrence of a repeating task
 
 	case taskCreatedMsg:
 		onIt := m.today.CursorID() == msg.tmpID

@@ -216,8 +216,8 @@ func jsParseInt(s string) (int, bool) {
 	return n, err == nil
 }
 
-// parseHookRule is recurrence.pb.js's parseRRule.
-func parseHookRule(rrule string) hookRule {
+// hookParts splits a rule into its upper-cased KEY=value pairs, as the hook does.
+func hookParts(rrule string) map[string]string {
 	parts := map[string]string{}
 	for _, pair := range strings.Split(rrule, ";") {
 		eq := strings.Index(pair, "=")
@@ -226,6 +226,12 @@ func parseHookRule(rrule string) hookRule {
 		}
 		parts[strings.ToUpper(strings.TrimSpace(pair[:eq]))] = strings.TrimSpace(pair[eq+1:])
 	}
+	return parts
+}
+
+// parseHookRule is recurrence.pb.js's parseRRule.
+func parseHookRule(rrule string) hookRule {
+	parts := hookParts(rrule)
 	h := hookRule{freq: parts["FREQ"], interval: 1}
 	if v, ok := parts["INTERVAL"]; ok {
 		if n, ok := jsParseInt(v); ok && n != 0 {
@@ -248,6 +254,48 @@ func parseHookRule(rrule string) hookRule {
 		}
 	}
 	return h
+}
+
+// Limits of a rule the local port will advance. The app itself writes
+// INTERVAL 1..366 (the MCP server caps it there) and BYMONTHDAY 1..31; a
+// hand-edited rule outside them would make the hook's BYDAY scan loop for
+// ~7*interval iterations, or overflow the date arithmetic.
+const (
+	maxHookInterval   = 366
+	maxHookMonthDay   = 31
+	maxIntervalDigits = 9
+)
+
+// HookRuleUsable says whether the local port may advance rrule: its INTERVAL
+// (as the hook reads it: absent, 0 or not a number means 1) is within
+// 1..366, and for a MONTHLY rule its BYMONTHDAY (0 or absent means "the due's
+// own day") is within 1..31. A rule that is not usable spawns nothing.
+func HookRuleUsable(rrule string) bool {
+	parts := hookParts(rrule)
+	if v, ok := parts["INTERVAL"]; ok && !intervalUsable(v) {
+		return false
+	}
+	h := parseHookRule(rrule)
+	if h.freq == "MONTHLY" && (h.bymonthday < 0 || h.bymonthday > maxHookMonthDay) {
+		return false
+	}
+	return true
+}
+
+func intervalUsable(v string) bool {
+	digits := strings.TrimLeft(strings.TrimSpace(v), "+-")
+	end := 0
+	for end < len(digits) && digits[end] >= '0' && digits[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return true // NaN: the hook takes 1
+	}
+	if end > maxIntervalDigits {
+		return false // too big for any int, never mind 366
+	}
+	n, ok := jsParseInt(v)
+	return !ok || n == 0 || (n >= 1 && n <= maxHookInterval)
 }
 
 func floorDiv(a, b int64) int64 {

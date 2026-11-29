@@ -66,6 +66,9 @@ func (d tuiDeps) planLogin(server, name string, serverSet, nameSet bool) (loginP
 	if err != nil {
 		return loginPlan{}, err
 	}
+	if t.Local != nil {
+		return loginPlan{}, localError(t.Name, "sign in to")
+	}
 	if t.Base == "" {
 		if t.Prefill != "" { // a remembered server that is not usable
 			_, err := parseServer(t.Prefill)
@@ -116,7 +119,7 @@ func (d tuiDeps) loginCmd(ctx context.Context, args []string, stdout, stderr io.
 		return 2
 	}
 	fail := func(err error) int {
-		fmt.Fprintln(stderr, "login:", err)
+		fmt.Fprintln(stderr, "login:", domain.SanitizeText(err.Error()))
 		return exitCode(err)
 	}
 	if fs.NArg() > 0 {

@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/localstore"
 	"vandag/tui/internal/serverstate"
 )
 
@@ -91,6 +93,18 @@ type target struct {
 	// File is the contexts file as read (empty when it could not be, for an
 	// ad-hoc session, which never depends on it).
 	File contexts.File
+	// Local is set when the context is of kind local (§11.8): the tasks file
+	// and who is in it. Base and Prefill are then empty.
+	Local    *localstore.Options
+	localDir string // tuiDeps.localDir, for the tasks file's path
+}
+
+// localPath is the tasks file of local context name.
+func (t target) localPath(name string) (string, error) {
+	if t.localDir != "" {
+		return filepath.Join(t.localDir, name+".json"), nil
+	}
+	return localstore.DefaultPath(name)
 }
 
 // resolveContext is §11.2, first match wins: --server or $VANDAG_SERVER (an
@@ -129,7 +143,7 @@ func (d tuiDeps) resolveContext(r ctxRequest) (target, error) {
 	if err != nil {
 		return target{}, err
 	}
-	t := target{File: f}
+	t := target{File: f, localDir: d.localDir}
 	if r.Context != "" {
 		c, err := f.Lookup(r.Context)
 		if err != nil {
@@ -148,13 +162,18 @@ func (d tuiDeps) resolveContext(r ctxRequest) (target, error) {
 	return t, nil
 }
 
-// open fills in the server of context c. A local context cannot be opened yet.
-// A server address that is not usable is an error when the context was asked
-// for by name; for `current` it only prefills the Connect screen, as a
-// remembered server always did.
+// open fills in the server of context c, or for a local one the file it keeps
+// its tasks in. A server address that is not usable is an error when the
+// context was asked for by name; for `current` it only prefills the Connect
+// screen, as a remembered server always did.
 func (t target) open(c contexts.Context, strict bool) (target, error) {
-	if c.Kind != contexts.KindServer {
-		return target{}, fmt.Errorf("context %q: %w (pick another with --context NAME or: vandag-tui context use NAME)", t.Name, contexts.ErrLocalUnsupported)
+	if c.Kind == contexts.KindLocal {
+		o, err := t.localOptions(c)
+		if err != nil {
+			return target{}, err
+		}
+		t.Local = &o
+		return t, nil
 	}
 	base, err := parseServer(c.Server)
 	switch {
@@ -168,13 +187,30 @@ func (t target) open(c contexts.Context, strict bool) (target, error) {
 	return t, nil
 }
 
+// localOptions is what localstore.Open needs for local context c. The file is
+// in d's local directory, or the default one.
+func (t target) localOptions(c contexts.Context) (localstore.Options, error) {
+	if c.Timezone != "" {
+		if !localstore.ValidZone(c.Timezone) {
+			return localstore.Options{}, fmt.Errorf("context %q: unknown time zone %q (set an IANA name such as Europe/London in %s)", t.Name, c.Timezone, "contexts.json")
+		}
+	}
+	path, err := t.localPath(t.Name)
+	if err != nil {
+		return localstore.Options{}, err
+	}
+	return localstore.Options{Path: path, Context: t.Name, Member: c.Name, Timezone: c.Timezone}, nil
+}
+
 // ---- the `context` subcommand ----------------------------------------------
 
 func contextUsage(w io.Writer) {
 	fmt.Fprint(w, `usage: vandag-tui context                      list contexts (* marks the current one)
        vandag-tui context use NAME             make NAME the current context
        vandag-tui context add NAME --server URL
-       vandag-tui context rm NAME              (never signs out)
+       vandag-tui context add NAME --local [--name N] [--timezone TZ]
+                                               tasks in a file on this machine
+       vandag-tui context rm NAME              (never signs out, never deletes a tasks file)
 `)
 }
 
@@ -191,7 +227,7 @@ func splitName(args []string) (name string, rest []string) {
 // contextCmd is `vandag-tui context ...`.
 func (d tuiDeps) contextCmd(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
-		fmt.Fprintln(stderr, "context:", err)
+		fmt.Fprintln(stderr, "context:", domain.SanitizeText(err.Error()))
 		return exitCode(err)
 	}
 	if len(args) == 0 {
@@ -214,7 +250,7 @@ func (d tuiDeps) contextList(stdout io.Writer, fail func(error) int) int {
 		return fail(err)
 	}
 	if len(f.Contexts) == 0 {
-		fmt.Fprintln(stdout, "No contexts yet. Add one with: vandag-tui context add NAME --server URL")
+		fmt.Fprintln(stdout, "No contexts yet. Add one with: vandag-tui context add NAME --server URL (or --local)")
 		return 0
 	}
 	for _, name := range f.Names() {
@@ -226,6 +262,11 @@ func (d tuiDeps) contextList(stdout io.Writer, fail func(error) int) int {
 		line := fmt.Sprintf("%s %-32s %s", mark, name, c.Kind)
 		if c.Server != "" {
 			line += "  " + domain.SanitizeText(c.Server)
+		}
+		if c.Kind == contexts.KindLocal {
+			if path, err := (target{localDir: d.localDir}).localPath(name); err == nil {
+				line += "  " + domain.SanitizeText(path)
+			}
 		}
 		fmt.Fprintln(stdout, line)
 	}
@@ -239,9 +280,13 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 	name, rest := splitName(args)
 	fs := flag.NewFlagSet("context "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var server *string
+	var server, member, zone *string
+	var local *bool
 	if verb == "add" {
 		server = fs.String("server", "", "PocketBase server URL")
+		local = fs.Bool("local", false, "keep the tasks in a file on this machine, with no server")
+		member = fs.String("name", "", "with --local: your name in it (default Me)")
+		zone = fs.String("timezone", "", "with --local: IANA time zone (default this machine's)")
 	}
 	if err := fs.Parse(rest); err != nil {
 		return 2
@@ -266,8 +311,16 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 		if err := contexts.ValidName(name); err != nil {
 			return fail(usagef("%v", err))
 		}
+		if *local {
+			set := map[string]bool{}
+			fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+			return d.contextAddLocal(store, name, localFlags{server: *server, member: *member, zone: *zone, memberSet: set["name"], zoneSet: set["timezone"]}, stdout, fail)
+		}
+		if *member != "" || *zone != "" {
+			return fail(usagef("--name and --timezone only go with --local"))
+		}
 		if *server == "" {
-			return fail(usagef("add needs --server URL"))
+			return fail(usagef("add needs --server URL or --local"))
 		}
 		base, err := normalizeServer(*server)
 		if err != nil {
@@ -290,10 +343,50 @@ func (d tuiDeps) contextChange(verb string, args []string, stdout, stderr io.Wri
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "Removed context %s.", name)
+		if c.Kind == contexts.KindLocal {
+			if path, perr := (target{localDir: d.localDir}).localPath(name); perr == nil {
+				fmt.Fprintf(stdout, " Its tasks file is kept: %s.", domain.SanitizeText(path))
+			}
+		}
 		if c.Server != "" {
 			fmt.Fprintf(stdout, " Sign-ins are kept per server, so %s is still signed in (vandag-tui logout --server %s).", domain.SanitizeText(c.Server), domain.SanitizeText(c.Server))
 		}
 		fmt.Fprintln(stdout)
 	}
 	return 0
+}
+
+// contextAddLocal is `context add NAME --local`: the context is recorded; the
+// tasks file is not created until the first write.
+type localFlags struct {
+	server, member, zone string
+	memberSet, zoneSet   bool // given on the command line, even if empty
+}
+
+func (d tuiDeps) contextAddLocal(store contexts.Store, name string, fl localFlags, stdout io.Writer, fail func(error) int) int {
+	server, member, zone := fl.server, strings.TrimSpace(fl.member), fl.zone
+	if server != "" {
+		return fail(usagef("--server and --local cannot be combined"))
+	}
+	if (fl.memberSet && member == "") || (member != "" && (len([]rune(member)) > 64 || domain.SanitizeText(member) != member || strings.ContainsAny(member, "\n\t"))) {
+		return fail(usagef("--name must be 1 to 64 printable characters"))
+	}
+	if (fl.zoneSet || zone != "") && !localstore.ValidZone(zone) {
+		return fail(usagef("--timezone %q is not a time zone (use an IANA name such as Europe/London)", domain.SanitizeText(zone)))
+	}
+	path, err := (target{localDir: d.localDir}).localPath(name)
+	if err != nil {
+		return fail(usagef("%v", err))
+	}
+	if err := store.Update(func(f *contexts.File) error { return f.AddLocal(name, member, zone) }); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "Added local context %s (tasks in %s, created when you first add one). Switch to it with: vandag-tui context use %s\n", name, domain.SanitizeText(path), name)
+	return 0
+}
+
+// localError is login's and logout's refusal for a local context: its tasks
+// are in a file, so there is no account.
+func localError(name, verb string) error {
+	return fmt.Errorf("context %q is local: there is nothing to %s", name, verb)
 }

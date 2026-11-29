@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"vandag/tui/internal/backend"
 	"vandag/tui/internal/domain"
 )
 
@@ -100,3 +101,6 @@ func (c *Client) UpdateTask(ctx context.Context, id domain.TaskID, patch map[str
 func (c *Client) DeleteTask(ctx context.Context, id domain.TaskID) error {
 	return c.do(ctx, http.MethodDelete, recordPath(collectionTasks, id), nil, nil)
 }
+
+// *Client is the server side of the backend seam (§11.8.1).
+var _ backend.Tasks = (*Client)(nil)

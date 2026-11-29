@@ -121,7 +121,7 @@ func mcpDeps(dir string, store authstore.Store) tuiDeps {
 	return tuiDeps{store: store, newClient: pbapi.New,
 		queuePath: filepath.Join(dir, "queue.json"), cachePath: filepath.Join(dir, "cache.json"),
 		seenPath: filepath.Join(dir, "seen.json"), statePath: filepath.Join(dir, "state.json"),
-		contextsPath: filepath.Join(dir, "contexts.json")}
+		contextsPath: filepath.Join(dir, "contexts.json"), localDir: filepath.Join(dir, "local")}
 }
 
 // startMCP runs runMCPWith on pipes and returns a connected client.

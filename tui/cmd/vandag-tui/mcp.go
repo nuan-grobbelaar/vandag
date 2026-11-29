@@ -27,7 +27,7 @@ import (
 func runMCP(args []string, stdin io.ReadCloser, stdout, stderr io.Writer) int {
 	store, err := authstore.New()
 	if err != nil {
-		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		fmt.Fprintln(stderr, "vandag-tui mcp:", domain.SanitizeText(err.Error()))
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -52,16 +52,16 @@ func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout,
 	}
 	t, err := d.resolveContext(requestFrom(fs, *server, *name))
 	if err != nil {
-		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		fmt.Fprintln(stderr, "vandag-tui mcp:", domain.SanitizeText(err.Error()))
 		return exitCode(err)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if t.Base == "" {
+	if t.Base == "" && t.Local == nil {
 		log.Warn("no server configured: tools will say to sign in (use --context, --server, $VANDAG_SERVER, or sign in with vandag-tui first)")
 	}
 	svc := mcpserver.New(mcpserver.Config{
 		Server:    t.Base,
-		Connect:   d.mcpConnect(t.Base),
+		Connect:   d.mcpConnectFor(t),
 		QueuePath: d.queuePath, CachePath: d.cachePath, SeenPath: d.seenFile(),
 		Now:      d.now,
 		ReadOnly: *readOnly,
@@ -69,10 +69,25 @@ func runMCPWith(ctx context.Context, args []string, stdin io.ReadCloser, stdout,
 		Log:      log,
 	})
 	if err := svc.Run(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
-		fmt.Fprintln(stderr, "vandag-tui mcp:", err)
+		fmt.Fprintln(stderr, "vandag-tui mcp:", domain.SanitizeText(err.Error()))
 		return 1
 	}
 	return 0
+}
+
+// mcpConnectFor is the connect function for the resolved context: the file for
+// a local one (§11.8), else the stored sign-in.
+func (d tuiDeps) mcpConnectFor(t target) func(ctx context.Context) (mcpserver.Session, error) {
+	if t.Local == nil {
+		return d.mcpConnect(t.Base)
+	}
+	return func(context.Context) (mcpserver.Session, error) {
+		store, err := d.openLocal(t) // read each time: a file that was bad may be fixed
+		if err != nil {
+			return mcpserver.Session{}, errors.New(domain.SanitizeText(err.Error()))
+		}
+		return mcpserver.Session{Client: store, Me: store.Me(), Household: store.HouseholdID(), Local: true, Key: "local/" + t.Name}, nil
+	}
 }
 
 // mcpConnect is mcpserver.Config.Connect for base: the stored sign-in,

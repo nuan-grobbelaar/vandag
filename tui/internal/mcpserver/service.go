@@ -38,6 +38,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"vandag/tui/internal/backend"
 	"vandag/tui/internal/cache"
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
@@ -53,7 +54,12 @@ var ErrNotSignedIn = errors.New("not signed in")
 
 // Session is one signed-in connection, as Config.Connect builds it.
 type Session struct {
-	Client *pbapi.Client
+	// Client is where tasks live: a server client or the local file store.
+	Client backend.Tasks
+	// Local marks a local context (§11.8): no queue, no cache, nothing to
+	// refresh. Key then names it for the per-context seen stamp ("local/<name>").
+	Local bool
+	Key   string
 	// Me is the household member behind the login.
 	Me        domain.Member
 	Household domain.HouseholdID
@@ -228,35 +234,10 @@ func (s *Service) session(ctx context.Context) (*live, error) {
 		return s.sess, nil
 	}
 	l := &live{Session: ss}
-	user := ss.Me.User
-	qpath := s.cfg.QueuePath
-	if qpath == "" {
-		qpath, _ = writequeue.DefaultPath(s.cfg.Server, user)
-	}
-	l.queuePath = qpath
-	if qpath != "" && !s.cfg.ReadOnly {
-		q, qerr := writequeue.Open(qpath)
-		if qerr != nil {
-			s.cfg.Log.Warn("offline queue", "error", qerr.Error())
-		}
-		l.queue = q
-	}
-	if l.queue == nil && !s.cfg.ReadOnly {
-		l.queue = writequeue.NewMemory() // nowhere to keep it: lives for this run
-	}
-	cpath := s.cfg.CachePath
-	if cpath == "" {
-		cpath, _ = cache.DefaultPath(s.cfg.Server, user)
-	}
-	if cpath != "" {
-		l.cache = cache.New(cpath)
-	}
-	spath := s.cfg.SeenPath
-	if spath == "" {
-		spath, _ = seenstore.DefaultPath()
-	}
-	if spath != "" && user != "" {
-		l.seen = seenstore.New(spath, s.cfg.Server, user)
+	if ss.Local {
+		s.openLocal(l)
+	} else {
+		s.openFiles(l)
 	}
 	s.sess = l
 	return l, nil
@@ -444,6 +425,10 @@ func safeCode(s string) string {
 // codes are included when they look like codes; nothing from the request
 // (token, headers) is.
 func describe(err error) string {
+	var local interface{ LocalRefusal() }
+	if errors.As(err, &local) { // the local file's own refusal: not "the server"
+		return domain.SanitizeText("the local file refused it: " + err.Error())
+	}
 	var ae *pbapi.APIError
 	if errors.As(err, &ae) {
 		var parts []string
@@ -462,4 +447,51 @@ func describe(err error) string {
 		return domain.SanitizeText(msg)
 	}
 	return domain.SanitizeText(err.Error())
+}
+
+// openFiles opens the per-user queue, cache and seen files of a server session.
+func (s *Service) openFiles(l *live) {
+	user := l.Me.User
+	qpath := s.cfg.QueuePath
+	if qpath == "" {
+		qpath, _ = writequeue.DefaultPath(s.cfg.Server, user)
+	}
+	l.queuePath = qpath
+	if qpath != "" && !s.cfg.ReadOnly {
+		q, qerr := writequeue.Open(qpath)
+		if qerr != nil {
+			s.cfg.Log.Warn("offline queue", "error", qerr.Error())
+		}
+		l.queue = q
+	}
+	if l.queue == nil && !s.cfg.ReadOnly {
+		l.queue = writequeue.NewMemory() // nowhere to keep it: lives for this run
+	}
+	cpath := s.cfg.CachePath
+	if cpath == "" {
+		cpath, _ = cache.DefaultPath(s.cfg.Server, user)
+	}
+	if cpath != "" {
+		l.cache = cache.New(cpath)
+	}
+	l.openSeen(s.cfg, s.cfg.Server, user)
+}
+
+// openLocal is openFiles for a local context: writes never fail for want of a
+// network, so there is no queue file and no cache, only the seen stamp.
+func (s *Service) openLocal(l *live) {
+	if !s.cfg.ReadOnly {
+		l.queue = writequeue.NewMemory() // stays empty; keeps queued() at 0
+	}
+	l.openSeen(s.cfg, l.Key, l.Me.ID)
+}
+
+func (l *live) openSeen(cfg Config, server, user string) {
+	spath := cfg.SeenPath
+	if spath == "" {
+		spath, _ = seenstore.DefaultPath()
+	}
+	if spath != "" && user != "" {
+		l.seen = seenstore.New(spath, server, user)
+	}
 }

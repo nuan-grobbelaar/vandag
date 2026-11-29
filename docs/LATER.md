@@ -35,6 +35,24 @@ an offset for a new date (options: read the household IANA zone plus an
 embedded DST rule table; keep all-day on the calendar date; precompute on
 the client).
 
+6. **Hand-edited INTERVAL / BYMONTHDAY can hang or corrupt the hook (still
+   open; found reviewing the local backend).** The app only writes INTERVAL
+   1..366 and BYMONTHDAY 1..31, but `recurrence` is a plain text field. A
+   rule outside that is trusted by `pb_hooks/recurrence.pb.js`:
+   - `FREQ=WEEKLY;INTERVAL=1000000000000;BYDAY=MO`: the BYDAY scan runs
+     `7*interval + 7` iterations (~7e12) inside the record-update hook, so one
+     completion ties up the server.
+   - `INTERVAL` around 1e12 or more overflows the millisecond arithmetic
+     (`interval * DAY_MS` past 2^53) into a wrong `due`; a negative INTERVAL
+     gives JS `%` results the scan was not written for.
+   - `FREQ=MONTHLY;BYMONTHDAY=32` (or negative) never matches a month, so after
+     the 60-step guard the hook returns the *current* due: the spawned task has
+     the same `due` as the completed one, and the duplicate guard (`due >`)
+     does not stop the next completion from spawning another.
+   Fix: in the hook, skip the spawn (log it) unless INTERVAL is 1..366 and, for
+   MONTHLY, BYMONTHDAY is 1..31, as `localstore` does (`domain.HookRuleUsable`).
+   Not changed here on purpose.
+
 ## Web app — offline queue (M5: `src/data/writeQueue.ts`, `WriteQueueContext.tsx`, `mutations.ts`, `useTasks.ts`)
 
 1. **FIXED (2026-11-27).** ~~A rejected queued write is dropped silently,

@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/localstore"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/skills"
 	"vandag/tui/internal/writequeue"
@@ -1407,5 +1408,20 @@ func TestReadsShowQueuedWrites(t *testing.T) {
 				t.Error("list_tasks shows a queued delete")
 			}
 		}
+	}
+}
+
+func TestDescribeWordsALocalRefusalAsTheFilesAndAServerOneAsTheServers(t *testing.T) {
+	s, err := localstore.Open(localstore.Options{Path: filepath.Join(t.TempDir(), "work.json"), Context: "work", Timezone: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lerr := s.CreateTask(context.Background(), map[string]any{"title": "x", "status": "weird"})
+	got := describe(lerr)
+	if !strings.HasPrefix(got, "the local file refused it: ") || !strings.Contains(got, "status") || strings.Contains(got, "server") || strings.Contains(got, "HTTP") {
+		t.Fatalf("local: %q", got)
+	}
+	if got := describe(&pbapi.APIError{Status: 400, Fields: map[string]pbapi.FieldError{"title": {Code: "validation_required"}}}); !strings.Contains(got, "the server refused it (HTTP 400)") {
+		t.Fatalf("server: %q", got)
 	}
 }

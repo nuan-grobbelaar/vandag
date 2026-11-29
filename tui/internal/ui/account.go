@@ -42,6 +42,8 @@ func (m Model) headerContext() string {
 // accountStatus is the Status row.
 func (m Model) accountStatus() string {
 	switch {
+	case m.localFile() != "":
+		return "Local"
 	case m.offline || m.rtAuth || m.syncBlocked:
 		return "Offline"
 	case m.rtDown:
@@ -50,11 +52,20 @@ func (m Model) accountStatus() string {
 	return "Live"
 }
 
+// localFile is the tasks file when the running context is local, else "".
+func (m Model) localFile() string {
+	if c := m.cfg.Contexts; c != nil {
+		return c.LocalFile
+	}
+	return ""
+}
+
 func (m Model) accountProps() screens.AccountProps {
 	p := screens.AccountProps{
 		Theme: m.cfg.Theme, Server: m.account.Server, Household: m.household.Name, Members: len(m.members),
 		Status: m.accountStatus(), Pending: m.queue.Len(), Who: m.email,
 		Width: m.width, Height: m.height, Footer: m.footerFor(m.keysNow()),
+		File: m.localFile(),
 	}
 	if p.Who == "" {
 		for _, mb := range m.members {

@@ -23,9 +23,6 @@ import (
 	"vandag/tui/internal/ui/widgets"
 )
 
-// LocalUnsupported is what choosing a local context says in this version.
-const LocalUnsupported = "local contexts are not supported in this version yet"
-
 // ContextRow is one context of the file, as the picker lists it.
 type ContextRow struct {
 	Name, Kind, Server string
@@ -43,9 +40,13 @@ type AccountProps struct {
 	Server    string
 	Household string
 	Members   int
-	Status    string // Live, Offline or Reconnecting
-	Pending   int    // changes waiting to send; the sign-out question says they are lost
-	Synced    string // last successful sync, "14:02"; "" = none yet
+	Status    string // Live, Offline, Reconnecting or Local
+	// File is the tasks file of a local context ("" for a server one): the
+	// screen then has no Signed in, Server, Household, Pending or Last synced
+	// rows (§11.8).
+	File    string
+	Pending int    // changes waiting to send; the sign-out question says they are lost
+	Synced  string // last successful sync, "14:02"; "" = none yet
 	// Shared are the other contexts on this server: they share the sign-in.
 	Shared  []string
 	Width   int
@@ -161,8 +162,6 @@ func (a Account) updatePick(msg tea.KeyMsg, km keymap.Map) (Account, AccountInte
 		}
 		c := a.p.Contexts[a.cur]
 		switch {
-		case c.Kind != "server":
-			a.msg = LocalUnsupported
 		case c.Name == a.p.Context:
 			a.mode = acctView // already on it
 		default:
@@ -262,6 +261,9 @@ func (a Account) rows() []string {
 	if p.Pending > 0 {
 		pending = th.Accented.Render(plural(p.Pending, "change", "changes") + " waiting to send")
 	}
+	if p.File != "" {
+		return []string{"", row("Context", a.contextValue()), row("File", or(p.File, "—")), row("Status", clean(p.Status))}
+	}
 	return []string{
 		"",
 		row("Context", a.contextValue()),
@@ -290,14 +292,10 @@ func (a Account) pickLines(w int) []string {
 		text := fmt.Sprintf("%s %s  %s", mark, clean(c.Name), clean(c.Kind))
 		if c.Kind == "server" {
 			text += "  " + clean(c.Server)
-		} else {
-			text += "  (not supported yet)"
 		}
 		switch {
 		case i == a.cur:
 			out = append(out, th.Accented.Render("▸")+ansi.Truncate(th.Title.Render(text), max(w-1, 1), "…"))
-		case c.Kind != "server":
-			out = append(out, " "+ansi.Truncate(th.Muted.Render(text), max(w-1, 1), "…"))
 		default:
 			out = append(out, " "+ansi.Truncate(text, max(w-1, 1), "…"))
 		}

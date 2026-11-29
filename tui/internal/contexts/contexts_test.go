@@ -319,3 +319,43 @@ func TestUpdateHoldsAFileLock(t *testing.T) {
 		t.Fatalf("a change was lost: %+v %v", f.Names(), err)
 	}
 }
+
+func TestAddLocalKeepsNameAndTimezoneAndUnknownFields(t *testing.T) {
+	s := newStore(t)
+	writeFile(t, s, `{"version":1,"contexts":{"old":{"kind":"local","name":"Sam","timezone":"Asia/Tokyo","future":{"x":1}}}}`)
+	err := s.Update(func(f *File) error {
+		if err := f.AddLocal("work", "Alex", "Europe/London"); err != nil {
+			return err
+		}
+		if err := f.AddLocal("work", "", ""); err == nil {
+			t.Error("a duplicate local context was accepted")
+		}
+		return f.AddLocal("Bad Name", "", "")
+	})
+	if err == nil {
+		t.Fatal("a bad name was accepted")
+	}
+	if err := s.Update(func(f *File) error { return f.AddLocal("work", "Alex", "Europe/London") }); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := f.Contexts["work"]; c.Kind != KindLocal || c.Name != "Alex" || c.Timezone != "Europe/London" || c.Server != "" {
+		t.Fatalf("work: %+v", c)
+	}
+	if c := f.Contexts["old"]; c.Name != "Sam" || c.Timezone != "Asia/Tokyo" {
+		t.Fatalf("old: %+v", c)
+	}
+	if data, _ := os.ReadFile(s.Path); !strings.Contains(string(data), `"future"`) {
+		t.Fatalf("an unknown field was lost: %s", data)
+	}
+	if f.Current != "" { // the first context of an empty file only
+		t.Fatalf("current %q", f.Current)
+	}
+	empty := File{}
+	if err := empty.AddLocal("solo", "", ""); err != nil || empty.Current != "solo" {
+		t.Fatalf("first local: %v current %q", err, empty.Current)
+	}
+}
