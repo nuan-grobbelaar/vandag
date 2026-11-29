@@ -1,7 +1,7 @@
 package ui
 
 // The New screen's side of the root model (§11.12): the account picker's
-// "+ New…" row and the Connect screen's "+ New local context" open it; it
+// "New…" row and the Connect screen's "New local context" open it; it
 // makes a context (and, for a new space, the space) and then restarts the
 // program on it, the way the picker's choice does. Every side effect is in
 // NewContextConfig, so tests use fakes.
@@ -159,7 +159,7 @@ func uncovered(opts []SpaceOption, rows []screens.ContextRow, server string) []s
 	return out
 }
 
-// openNew is "+ New…" in the picker: the New screen goes on top of Account.
+// openNew is "New…" in the picker: the New screen goes on top of Account.
 func (m Model) openNew() (tea.Model, tea.Cmd) {
 	nc := m.newConfig()
 	if nc == nil {
@@ -178,7 +178,7 @@ func (m Model) openNew() (tea.Model, tea.Cmd) {
 	return m.sync(), cmd
 }
 
-// openNewLocal is "+ New local context" on the Connect screen.
+// openNewLocal is "New local context" on the Connect screen.
 func (m Model) openNewLocal() (tea.Model, tea.Cmd) {
 	if nc := m.newConfig(); nc == nil || nc.AddLocal == nil {
 		return m.sync(), nil

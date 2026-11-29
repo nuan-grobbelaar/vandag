@@ -214,7 +214,7 @@ header shows the context's name before the title.
 
 You do not need the command line to add a place for your tasks.
 
-- **From the account screen:** `,` then `s`, then the last row, **`+ New…`**.
+- **From the account screen:** `,` then `s`, then the last row, **`New…`**.
   Choose a kind: **Local (this computer only)**; **Space on <your server>**
   (makes a new space on the server you are signed in to, with you as its first
   member, and a context for it); or **Existing space on <your server>** (only
@@ -231,7 +231,7 @@ You do not need the command line to add a place for your tasks.
   field you get a **context name** field and the list of your contexts.
   `tab`/`shift+tab` or `up`/`down` move between the fields and the list. `enter` on
   a context opens it (a local one straight away; a server one uses its server's
-  saved sign-in, or asks for a code at once). **`+ New local context`** makes a
+  saved sign-in, or asks for a code at once). **`New local context`** makes a
   context that lives in a file on this computer, with no server. Typing a server
   address suggests a context name from its host (`pb-example-com`); after the
   sign-in works it is saved as a context and becomes the current one. Leave the

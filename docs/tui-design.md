@@ -785,8 +785,11 @@ Opened with `,` from any tab (listed in the footer and in Help), closed with
   with its server prefilled. Ad-hoc `--server` sessions can sign out too.
 - **Header**: when the file has more than one context, the header shows the
   context name next to the app name.
-- **`+ New…`**, the picker's last row, makes a space or a context from inside
-  the TUI (§11.12).
+- **`New…`**, the picker's last row, makes a space or a context from inside
+  the TUI (§11.12). Its word "New" is in the accent colour, as is the "New" of
+  Connect's `New local context`, so the action stands out from the contexts.
+- **Rows** in the picker and on Connect are aligned columns (`name  kind
+  server`), the name and kind padded to the widest of each.
 
 ### 11.5 Later steps (shape only)
 
@@ -1631,7 +1634,7 @@ contexts file (§11.1) and the local kind (§11.8) as they are.
 ### 11.12.1 Entry points
 
 1. **The account screen's picker** (`,` then `s`, §11.4). After the file's
-   contexts the picker has one more row, `+ New…`, always last. It is there
+   contexts the picker has one more row, `New…`, always last. It is there
    whenever the running session can write the file (the real program always;
    a test or `--demo` that gives no `Contexts.New` has no row, and the picker is
    as before). `enter` on it opens the New screen; the picker stays as it was
@@ -1783,7 +1786,7 @@ that fails never reaches the restart.
 ### 11.12.5 Sessions that this works in
 
 - **No contexts file** (contexts derived, `default` from `serverstate`, or none):
-  the picker lists the derived `default` as before and `+ New…` works. The
+  the picker lists the derived `default` as before and `New…` works. The
   first write keeps the derived `default` in the file (§11.7, `Store.Update`),
   then the new context is added and made current.
 - **Ad-hoc `--server URL`** (no context name): the server kinds use that
@@ -1796,15 +1799,15 @@ that fails never reaches the restart.
 ### 11.12.6 Connect: contexts, new local context, context name
 
 Start-up Connect (`ConnectFirst`, with `Config.Contexts` set) shows, besides the
-`SERVER` box, a field `context name` inside that box (one line under the
+`ADD SERVER` box (titled so because it is for a new connection; the plain screen of §5.1 keeps `SERVER`), a field `context name` inside that box (one line under the
 address) and a box `CONTEXTS`: the file's contexts as rows (`name  kind
-server`, from `Contexts.Rows`, else `All`), then `+ New local context`. The
+server`, from `Contexts.Rows`, else `All`), then `New local context`. The
 screen needs 14 rows and 30 columns for this; on a smaller terminal it is the
 screen of §5.1 as before (a server field only), so nothing is unreachable by
 keys, only by a very small window.
 
 **Focus.** One order: server field, name field, each context row,
-`+ New local context`. `tab` / `down` move on (`tab` wraps from the last row to
+`New local context`. `tab` / `down` move on (`tab` wraps from the last row to
 the server field), `shift+tab` / `up` move back (`shift+tab` wraps; `up` stops at
 the server field), and `enter` acts on the focused item. Only the two fields
 take text (letters type there); on a row, letters do nothing. The footer is
@@ -1864,7 +1867,7 @@ a restart on it, the same as the picker's choice.
   next run only). Its server address is checked first (`Normalize`); an unusable
   one is shown under the field and nothing is written.
 
-**`enter` on `+ New local context`** opens the form of §11.12.2 at step 2 for the
+**`enter` on `New local context`** opens the form of §11.12.2 at step 2 for the
 local kind (no step 1); `esc` goes back to Connect with the focus where it was.
 On success it writes as *Local* in §11.12.4 and the restart opens it. It is
 offered when `New.AddLocal` is wired.
@@ -1878,7 +1881,7 @@ fakes:
 type ContextConfig struct {
     ...
     SwitchSignIn func(name string)  // Switch, and the next run starts its sign-in at once if it lands on Connect
-    New *NewContextConfig            // nil: no "+ New…" row, no Connect list actions beyond picking
+    New *NewContextConfig            // nil: no "New…" row, no Connect list actions beyond picking
 }
 type NewContextConfig struct {
     Zone        string // the machine's zone

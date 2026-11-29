@@ -93,7 +93,7 @@ func twoSpaces() []SpaceOption {
 	return []SpaceOption{{ID: spaceA, Name: "Home"}, {ID: spaceB, Name: "Work trips"}}
 }
 
-// newPicker is the account screen on the picker's "+ New…" row, with the
+// newPicker is the account screen on the picker's "New…" row, with the
 // contexts of twoRows (home on the session's server is running).
 func newModelWith(t *testing.T, w, h int, fc *fakeContexts, fn *fakeNew, edit func(*Config)) Model {
 	t.Helper()
@@ -112,7 +112,7 @@ func rowsWithSpaces(server string, spaces ...string) []screens.ContextRow {
 	return rows
 }
 
-// toNew opens the New screen: `,`, `s`, down to "+ New…", enter. The list of
+// toNew opens the New screen: `,`, `s`, down to "New…", enter. The list of
 // spaces, if one was asked for, has been answered.
 func toNew(t *testing.T, m Model, rows int) Model {
 	t.Helper()
@@ -184,20 +184,20 @@ func TestPickerShowsNewRowLast(t *testing.T) {
 	m := newModelWith(t, 80, 24, &fakeContexts{}, &fakeNew{}, nil)
 	m = go5(m, ",", "s")
 	v := view(m)
-	if !strings.Contains(v, "+ New…") {
-		t.Fatalf("no + New… row:\n%s", v)
+	if !strings.Contains(v, "New…") {
+		t.Fatalf("no New… row:\n%s", v)
 	}
 	// it is the last row: after the three contexts
 	lines := strings.Split(v, "\n")
 	var at = map[string]int{}
 	for i, l := range lines {
-		for _, w := range []string{"home", "work", "solo", "+ New…"} {
+		for _, w := range []string{"home", "work", "solo", "New…"} {
 			if strings.Contains(l, w) && !strings.Contains(l, "SWITCH") {
 				at[w] = i
 			}
 		}
 	}
-	if !(at["home"] < at["work"] && at["work"] < at["solo"] && at["solo"] < at["+ New…"]) {
+	if !(at["home"] < at["work"] && at["work"] < at["solo"] && at["solo"] < at["New…"]) {
 		t.Fatalf("row order %v:\n%s", at, v)
 	}
 	if !strings.Contains(v, "j/k move  enter choose  esc cancel") {
@@ -210,7 +210,7 @@ func TestPickerShowsNewRowLast(t *testing.T) {
 	}
 	// a session with no New config has no row, and the picker is as before
 	plain := newAcct(t, 80, 24, (&fakeContexts{}).config("home", twoRows...), nil)
-	if v := view(go5(plain, ",", "s")); strings.Contains(v, "+ New…") {
+	if v := view(go5(plain, ",", "s")); strings.Contains(v, "New…") {
 		t.Fatalf("a row without New:\n%s", v)
 	}
 }
@@ -222,7 +222,7 @@ func TestNewRowAloneWhenThereAreNoContexts(t *testing.T) {
 	m := newAcct(t, 80, 24, cc, nil)
 	m = go5(m, ",", "s")
 	v := view(m)
-	if !strings.Contains(v, "+ New…") || strings.Contains(v, "no contexts yet") {
+	if !strings.Contains(v, "New…") || strings.Contains(v, "no contexts yet") {
 		t.Fatalf("empty picker:\n%s", v)
 	}
 	m = go5(m, "enter")

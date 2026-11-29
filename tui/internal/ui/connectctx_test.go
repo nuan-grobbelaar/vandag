@@ -1,7 +1,7 @@
 package ui
 
 // The Connect screen's contexts mode (§11.12.6): the list of contexts, opening
-// one, "+ New local context", and the context-name field of a typed server.
+// one, "New local context", and the context-name field of a typed server.
 // Fakes only: no file, no network, no browser.
 
 import (
@@ -63,7 +63,7 @@ func TestConnectListsTheContexts(t *testing.T) {
 	m := newRichConnect(f, r, &fakeNew{}, srvURL, 80, 24, connectRows...)
 	v := view(m)
 	for _, want := range []string{"SERVER", srvURL, "context name", "CONTEXTS", "home  server  " + srvURL, "solo  local",
-		"+ New local context", "enter continue  tab contexts  ctrl+c quit"} {
+		"New local context", "enter continue  tab contexts  ctrl+c quit"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("lacks %q:\n%s", want, v)
 		}
@@ -73,12 +73,12 @@ func TestConnectListsTheContexts(t *testing.T) {
 	}
 	// the first run: no contexts yet, still the way to a local one
 	m = newRichConnect(f, r, &fakeNew{}, "", 80, 24)
-	if v = view(m); !strings.Contains(v, "+ New local context") || strings.Contains(v, "home") {
+	if v = view(m); !strings.Contains(v, "New local context") || strings.Contains(v, "home") {
 		t.Fatalf("no contexts:\n%s", v)
 	}
 	// without New wired there is no such row
 	m = newRichConnect(f, r, nil, srvURL, 80, 24, connectRows...)
-	if v = view(m); strings.Contains(v, "+ New local context") || !strings.Contains(v, "solo  local") {
+	if v = view(m); strings.Contains(v, "New local context") || !strings.Contains(v, "solo  local") {
 		t.Fatalf("no New:\n%s", v)
 	}
 }
@@ -87,7 +87,7 @@ func TestConnectFocusKeys(t *testing.T) {
 	f, r := newCfake(), &recCtx{}
 	m := newRichConnect(f, r, &fakeNew{}, srvURL, 80, 24, connectRows...)
 	seq := func(k string) int { m = tabs(m, k); return m.connect.Focus() }
-	// server, name, home, solo, + New local context, and round again
+	// server, name, home, solo, New local context, and round again
 	got := []int{seq("tab"), seq("tab"), seq("tab"), seq("tab"), seq("tab"), seq("shift+tab"), seq("shift+tab"), seq("shift+tab"), seq("shift+tab"), seq("shift+tab"), seq("shift+tab")}
 	if fmt.Sprint(got) != "[1 2 3 4 0 4 3 2 1 0 4]" {
 		t.Fatalf("tab order %v", got)
@@ -182,7 +182,7 @@ func TestSwitchSignInAndPlainSwitchAreTold(t *testing.T) {
 func TestConnectNewLocalContext(t *testing.T) {
 	f, r, fn := newCfake(), &recCtx{}, &fakeNew{zone: "Europe/London", opts: twoSpaces()}
 	m := newRichConnect(f, r, fn, srvURL, 80, 24, connectRows...)
-	m = tabs(m, "tab", "tab", "tab", "down", "down") // + New local context
+	m = tabs(m, "tab", "tab", "tab", "down", "down") // New local context
 	m = tabs(m, "enter")
 	v := view(m)
 	if !m.connNew || m.screen != ScreenConnect || !strings.Contains(v, "LOCAL CONTEXT") || m.newctx.Stage() != screens.NewStageForm {
@@ -473,7 +473,7 @@ func TestConnectContextsWithTheAdHocServerAndNoFile(t *testing.T) {
 	cfg.Connect.Target = func(n string) { r.targets = append(r.targets, n) }
 	next, _ := New(cfg).Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m := next.(Model)
-	if v := view(m); !strings.Contains(v, "+ New local context") || m.connect.NameValue() != "" {
+	if v := view(m); !strings.Contains(v, "New local context") || m.connect.NameValue() != "" {
 		t.Fatalf("ad hoc:\n%s", v)
 	}
 	p := newPump()

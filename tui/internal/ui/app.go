@@ -220,7 +220,7 @@ type ContextConfig struct {
 	// next run, if it lands on Connect, also asks for the sign-in code at once
 	// (§11.12.6). nil = Switch.
 	SwitchSignIn func(name string)
-	// New is what the picker's "+ New…" row and Connect's "+ New local context"
+	// New is what the picker's "New…" row and Connect's "New local context"
 	// do (§11.12). nil = neither is offered.
 	New *NewContextConfig
 }

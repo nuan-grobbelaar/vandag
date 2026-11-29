@@ -28,3 +28,19 @@ func TestDefaultName(t *testing.T) {
 		}
 	}
 }
+
+func TestContextColumnsLineUp(t *testing.T) {
+	got := contextColumns([]ContextRow{
+		{Name: "default", Kind: "server", Server: "https://pb.example.com"},
+		{Name: "work", Kind: "local"},
+		{Name: "bad\x1b[2J", Kind: "local"},
+	})
+	want := []string{
+		"default  server  https://pb.example.com",
+		"work     local",
+		"bad[2J   local",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("columns:\n%q\nwant\n%q", got, want)
+	}
+}

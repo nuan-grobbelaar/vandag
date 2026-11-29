@@ -127,7 +127,7 @@ type NewContext struct {
 }
 
 // OpenNewContext opens the screen. With localOnly it starts on the local form
-// and esc leaves it (the Connect screen's "+ New local context"); otherwise it
+// and esc leaves it (the Connect screen's "New local context"); otherwise it
 // starts on the kind step, and loading says the account's spaces are being
 // listed.
 func OpenNewContext(p NewContextProps, localOnly, loading bool) NewContext {

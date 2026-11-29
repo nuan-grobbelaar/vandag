@@ -31,6 +31,33 @@ type ContextRow struct {
 	Space string
 }
 
+// contextColumns lays rows out as aligned columns: "name  kind  server", the
+// name and kind padded to the widest of each so every row lines up. Values
+// are sanitised; trailing padding is trimmed.
+func contextColumns(rows []ContextRow) []string {
+	nameW, kindW := 0, 0
+	for _, r := range rows {
+		nameW = max(nameW, ansi.StringWidth(clean(r.Name)))
+		kindW = max(kindW, ansi.StringWidth(clean(r.Kind)))
+	}
+	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0)) }
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		t := pad(clean(r.Name), nameW) + "  " + pad(clean(r.Kind), kindW)
+		if r.Kind == "server" {
+			t += "  " + clean(r.Server)
+		}
+		out[i] = strings.TrimRight(t, " ")
+	}
+	return out
+}
+
+// newLabel is a "New…" row's text: the word "New" in the accent colour so the
+// action stands out from the contexts above it, the rest in style rest.
+func newLabel(th *style.Theme, rest lipgloss.Style, tail string) string {
+	return th.Accented.Render("New") + rest.Render(tail)
+}
+
 // AccountProps is the shared state the root hands to the screen.
 type AccountProps struct {
 	Theme *style.Theme
@@ -38,7 +65,7 @@ type AccountProps struct {
 	// session; Contexts is the file's list (the picker's rows).
 	Context  string
 	Contexts []ContextRow
-	// CanNew adds the picker's last row, "+ New…" (§11.12).
+	// CanNew adds the picker's last row, "New…" (§11.12).
 	CanNew bool
 	// Who is the signed-in email (or the member's name when it is unknown).
 	Who     string
@@ -64,7 +91,7 @@ type AccountProps struct {
 type AccountIntent struct {
 	Back    bool
 	Pick    string // the context chosen in the picker
-	New     bool   // "+ New…" was chosen in the picker
+	New     bool   // "New…" was chosen in the picker
 	SignOut bool   // y on the sign-out question
 }
 
@@ -180,7 +207,7 @@ func (a Account) updatePick(msg tea.KeyMsg, km keymap.Map) (Account, AccountInte
 	return a.clamp(), AccountIntent{}
 }
 
-// pickLen is the number of picker rows: the contexts, and "+ New…" when offered.
+// pickLen is the number of picker rows: the contexts, and "New…" when offered.
 func (a Account) pickLen() int { return len(a.p.Contexts) + boolInt(a.p.CanNew) }
 
 // pickRows is how many picker rows fit.
@@ -294,26 +321,30 @@ func (a Account) pickLines(w int) []string {
 		return []string{"", " " + th.Muted.Render("no contexts yet: vandag-tui context add NAME --server URL")}
 	}
 	var out []string
+	cols := contextColumns(a.p.Contexts)
 	end := min(a.off+a.pickRows(), a.pickLen())
 	for i := a.off; i < end; i++ {
-		text := "  + New…" // under the marks, in line with the names
-		if i < len(a.p.Contexts) {
-			c := a.p.Contexts[i]
-			mark := " "
-			if c.Name == a.p.Context {
-				mark = "*"
-			}
-			text = fmt.Sprintf("%s %s  %s", mark, clean(c.Name), clean(c.Kind))
-			if c.Kind == "server" {
-				text += "  " + clean(c.Server)
-			}
+		cursor := " "
+		if i == a.cur {
+			cursor = th.Accented.Render("▸")
 		}
-		switch {
-		case i == a.cur:
-			out = append(out, th.Accented.Render("▸")+ansi.Truncate(th.Title.Render(text), max(w-1, 1), "…"))
-		default:
-			out = append(out, " "+ansi.Truncate(text, max(w-1, 1), "…"))
+		if i >= len(a.p.Contexts) { // "New…", under the marks, in line with the names
+			rest := lipgloss.NewStyle()
+			if i == a.cur {
+				rest = th.Title
+			}
+			out = append(out, cursor+ansi.Truncate("  "+newLabel(th, rest, "…"), max(w-1, 1), "…"))
+			continue
 		}
+		mark := " "
+		if a.p.Contexts[i].Name == a.p.Context {
+			mark = "*"
+		}
+		text := mark + " " + cols[i]
+		if i == a.cur {
+			text = th.Title.Render(text)
+		}
+		out = append(out, cursor+ansi.Truncate(text, max(w-1, 1), "…"))
 	}
 	return out
 }

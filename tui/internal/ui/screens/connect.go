@@ -51,7 +51,7 @@ type ConnectIntent struct {
 	// Name is the context-name field's text with Submit (§11.12.6; "" = none).
 	Name string
 	// Open is the context whose row enter was pressed on; NewLocal is enter on
-	// "+ New local context".
+	// "New local context".
 	Open     string
 	NewLocal bool
 }
@@ -82,11 +82,11 @@ type Connect struct {
 	// on the URL step when the screen is big enough (richActive).
 	rich    bool
 	rows    []ContextRow
-	canNew  bool // "+ New local context" is offered
+	canNew  bool // "New local context" is offered
 	name    textinput.Model
 	touched bool   // the name field was typed in: it no longer follows the server
 	initial string // the server the field started with
-	focus   int    // 0 the server, 1 the name, then the rows, then "+ New local context"
+	focus   int    // 0 the server, 1 the name, then the rows, then "New local context"
 }
 
 // NewConnect builds the screen on the URL step with server prefilled and an
@@ -130,7 +130,7 @@ const (
 )
 
 // WithContexts turns the contexts mode on: rows are the file's contexts, and
-// canNewLocal offers "+ New local context". The server the field holds now is
+// canNewLocal offers "New local context". The server the field holds now is
 // the one it started with: signing back in to it makes no new context.
 func (c Connect) WithContexts(rows []ContextRow, canNewLocal bool) Connect {
 	c.rich, c.rows, c.canNew = true, append([]ContextRow(nil), rows...), canNewLocal
@@ -604,18 +604,24 @@ func (c Connect) urlBelow(rows int) []cline {
 	return below
 }
 
+// newLocalText is the CONTEXTS box's last row; listRow colours its "New".
+const newLocalText = "New local context"
+
+// listRow is row text as shown, its "New" in the accent colour; rest styles
+// everything else (bold for the cursor row).
+func (c Connect) listRow(text string, rest lipgloss.Style) string {
+	if text == newLocalText {
+		return newLabel(c.th, rest, strings.TrimPrefix(newLocalText, "New"))
+	}
+	return rest.Render(text)
+}
+
 // listTexts are the rows of the CONTEXTS box, without the cursor.
 func (c Connect) listTexts() []string {
 	out := make([]string, 0, c.listLen())
-	for _, r := range c.rows {
-		t := domain.SanitizeText(r.Name) + "  " + domain.SanitizeText(r.Kind)
-		if r.Kind == "server" {
-			t += "  " + domain.SanitizeText(r.Server)
-		}
-		out = append(out, t)
-	}
+	out = append(out, contextColumns(c.rows)...)
 	if c.canNew {
-		out = append(out, "+ New local context")
+		out = append(out, newLocalText)
 	}
 	return out
 }
@@ -664,9 +670,9 @@ func (c Connect) viewRich(lines []string, rows int) string {
 	for i := off; i < min(off+vis, len(texts)); i++ {
 		switch {
 		case c.focus-2 == i:
-			b = append(b, " "+th.Accented.Render("▸ ")+ansi.Truncate(th.Title.Render(texts[i]), max(tw-1, 1), "…"))
+			b = append(b, " "+th.Accented.Render("▸ ")+ansi.Truncate(c.listRow(texts[i], th.Title), max(tw-1, 1), "…"))
 		default:
-			b = append(b, "   "+ansi.Truncate(texts[i], max(tw-1, 1), "…"))
+			b = append(b, "   "+ansi.Truncate(c.listRow(texts[i], lipgloss.NewStyle()), max(tw-1, 1), "…"))
 		}
 	}
 	if introN > 0 {
@@ -675,7 +681,7 @@ func (c Connect) viewRich(lines []string, rows int) string {
 		}
 		lines = append(lines, "")
 	}
-	boxA := widgets.Box{Label: "SERVER", Focused: c.focus <= 1, Width: w, Height: aH, Body: strings.Join(a, "\n")}
+	boxA := widgets.Box{Label: "ADD SERVER", Focused: c.focus <= 1, Width: w, Height: aH, Body: strings.Join(a, "\n")}
 	boxB := widgets.Box{Label: "CONTEXTS", Focused: c.focus >= 2, Width: w, Height: bH, Body: strings.Join(b, "\n")}
 	lines = append(lines, strings.Split(boxA.Render(th), "\n")...)
 	lines = append(lines, strings.Split(boxB.Render(th), "\n")...)
