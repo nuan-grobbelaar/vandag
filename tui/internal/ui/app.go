@@ -143,6 +143,9 @@ type Config struct {
 	// Notice is shown once on the error line at start (e.g. that the queue
 	// file was corrupt and has been set aside).
 	Notice string
+	// Keys is the user's key bindings, already checked (keymap.Resolve); the
+	// zero value is the default keys.
+	Keys keymap.Config
 	// TickEvery is the clock's period; default one minute.
 	TickEvery time.Duration
 	// NewID makes the id of a task created here (see NewTaskID); tests inject
@@ -449,7 +452,7 @@ func New(cfg Config) Model {
 		screen:   ScreenToday,
 		me:       cfg.Me,
 		viewing:  cfg.Me,
-		keys:     keymap.Default(3),
+		keys:     cfg.Keys.Map(3),
 		inflight: map[domain.TaskID]map[string]any{},
 		creating: map[domain.TaskID]bool{},
 		deleting: map[domain.TaskID]bool{},
@@ -744,6 +747,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateNewContext(msg)
 	}
 	m.writeErr = "" // any key acknowledges the last write error
+	idx, isPerson := m.keys.PersonIndex(msg)
 	switch {
 	case key.Matches(msg, m.keys.Help):
 		m = m.push(ScreenHelp, "")
@@ -765,8 +769,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m.sync(), nil
-	case key.Matches(msg, m.keys.Person):
-		idx := int(msg.String()[0] - '1') // keys are "1".."9"
+	case isPerson:
 		switch {
 		case idx < len(m.members):
 			m.viewing = m.members[idx].ID
@@ -784,7 +787,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key.Matches(msg, m.keys.Add) && !m.today.Typing() {
 		m.qa = screens.NewQuickAdd(screens.QuickAddProps{
-			Theme: m.cfg.Theme, Members: m.members, Viewing: m.viewing,
+			Keys: m.keys, Theme: m.cfg.Theme, Members: m.members, Viewing: m.viewing,
 			Timezone: m.household.Timezone, Now: m.cfg.Now(),
 		})
 		m.quickAddOpen = true
@@ -1233,6 +1236,7 @@ func (m Model) sync() Model {
 	// UpdatesContext.newTasks: recomputed whenever the data or lastSeen moved.
 	m.newSince = domain.NewTasksFor(m.tasks, m.me, m.lastSeen)
 	if m.screen == ScreenConnect {
+		m.connect = m.connect.SetKeys(m.keys)
 		m.connect = m.connect.SetLayout(m.width, m.height, "") // the size first: the keys depend on what fits
 		m.connect = m.connect.SetLayout(m.width, m.height, m.footerFor(m.connectKeys()))
 		if m.connNew {
@@ -1245,6 +1249,7 @@ func (m Model) sync() Model {
 		qa = &q
 	}
 	m.today = m.today.SetProps(screens.Props{
+		Keys:        m.keys,
 		Theme:       m.cfg.Theme,
 		Members:     m.members,
 		Tasks:       m.tasks,
@@ -1279,14 +1284,14 @@ func (m Model) sync() Model {
 	switch m.screen {
 	case ScreenUpdates:
 		m.updates = m.updates.SetProps(screens.UpdatesProps{
-			Theme: m.cfg.Theme, Members: m.members, Tasks: m.newSince, Timezone: m.household.Timezone,
+			Keys: m.keys, Theme: m.cfg.Theme, Members: m.members, Tasks: m.newSince, Timezone: m.household.Timezone,
 			Me: m.me, Now: m.now, Crumb: m.crumb(), Width: m.width, Height: m.height,
 			Footer: m.footerFor(m.keysNow()), Status: m.status(), Pending: m.pendingWrites,
 		})
 	case ScreenTask:
 		if tk, ok := m.taskByID(m.taskID); ok {
 			m.task = m.task.SetProps(screens.TaskProps{
-				Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
+				Keys: m.keys, Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
 				Me: m.me, Viewing: m.viewing, Now: m.now, Width: m.width, Height: m.height,
 				Footer: m.footerFor(m.keysNow()), Status: m.status(),
 			})
@@ -1357,7 +1362,7 @@ func (m Model) View() string {
 	switch {
 	case m.err != nil && !m.loaded:
 		box := widgets.Box{
-			Label: "COULD NOT LOAD", Hint: "q quit", HintBottom: true, Focused: true,
+			Label: "COULD NOT LOAD", Hint: m.keys.Label("quit") + " quit", HintBottom: true, Focused: true,
 			Width: m.width, Body: "  " + lipgloss.NewStyle().Foreground(th.Late).Render(loadErrorText(m.err)),
 		}
 		return box.Render(th)
@@ -1446,7 +1451,7 @@ func (m Model) openTask(t domain.Task, to Screen) (tea.Model, tea.Cmd) {
 		m.task = screens.NewTaskScreen()
 	case ScreenEdit:
 		m.edit = screens.NewEditScreen(screens.EditProps{
-			Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
+			Keys: m.keys, Theme: m.cfg.Theme, Members: m.members, Task: tk, Timezone: m.household.Timezone,
 			Now: m.cfg.Now(), Crumb: crumb,
 		})
 	}

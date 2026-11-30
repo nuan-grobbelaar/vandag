@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/cursor"
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/ui/style"
 	"vandag/tui/internal/ui/widgets"
 )
@@ -80,6 +82,7 @@ type Connect struct {
 
 	// The contexts mode (§11.12.6): a name field and the file's contexts, shown
 	// on the URL step when the screen is big enough (richActive).
+	km      keymap.Map // the user's keys; the zero Map is the defaults
 	rich    bool
 	rows    []ContextRow
 	canNew  bool // "New local context" is offered
@@ -104,6 +107,19 @@ func NewConnect(th *style.Theme, server, notice string) Connect {
 	in.Focus()
 	sp := spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(th.Accented))
 	return Connect{th: th, input: in, spin: sp, notice: notice}
+}
+
+// SetKeys gives the screen the user's keys.
+func (c Connect) SetKeys(km keymap.Map) Connect { c.km = km; return c }
+
+// keys is the keymap for ctx: the user's, or the defaults for a screen that
+// was not given any.
+func (c Connect) keys(ctx keymap.Context) keymap.Map {
+	km := c.km
+	if len(km.Up.Keys()) == 0 {
+		km = keymap.Default(1)
+	}
+	return km.For(ctx)
 }
 
 // Stage is the current step.
@@ -217,16 +233,19 @@ func (c Connect) setFocus(i int) Connect {
 // updateRich is a key on the URL step in the contexts mode.
 func (c Connect) updateRich(msg tea.KeyMsg) (Connect, tea.Cmd, ConnectIntent) {
 	total := 2 + c.listLen()
-	switch msg.String() {
-	case "tab":
+	km := c.keys(keymap.CtxConnect)
+	switch { // the down arrow stops at the last row, the other next keys wrap
+	case key.Matches(msg, km.ConnNext):
+		if msg.Type == tea.KeyDown {
+			return c.setFocus(min(c.focus+1, total-1)), nil, ConnectIntent{}
+		}
 		return c.setFocus((c.focus + 1) % total), nil, ConnectIntent{}
-	case "shift+tab":
+	case key.Matches(msg, km.ConnPrev):
+		if msg.Type == tea.KeyUp {
+			return c.setFocus(max(c.focus-1, 0)), nil, ConnectIntent{}
+		}
 		return c.setFocus((c.focus + total - 1) % total), nil, ConnectIntent{}
-	case "down":
-		return c.setFocus(min(c.focus+1, total-1)), nil, ConnectIntent{}
-	case "up":
-		return c.setFocus(max(c.focus-1, 0)), nil, ConnectIntent{}
-	case "enter":
+	case key.Matches(msg, km.ConnEnter):
 		switch r := c.focus - 2; {
 		case c.focus <= 1:
 			return c, nil, ConnectIntent{Submit: true, Server: c.input.Value(), Name: strings.TrimSpace(c.name.Value())}
@@ -277,7 +296,7 @@ func (c Connect) Update(msg tea.Msg) (Connect, tea.Cmd, ConnectIntent) {
 			if c.RichActive() {
 				return c.updateRich(msg)
 			}
-			if msg.String() == "enter" {
+			if key.Matches(msg, c.keys(keymap.CtxConnect).ConnEnter) {
 				return c, nil, ConnectIntent{Submit: true, Server: c.input.Value()}
 			}
 			var cmd tea.Cmd
@@ -285,26 +304,28 @@ func (c Connect) Update(msg tea.Msg) (Connect, tea.Cmd, ConnectIntent) {
 			c.urlErr = "" // typing clears the last complaint
 			return c, cmd, ConnectIntent{}
 		case StagePick:
-			switch msg.String() {
-			case "up", "k":
+			km := c.keys(keymap.CtxConnectPick)
+			switch {
+			case key.Matches(msg, km.Up):
 				c.sel = max(c.sel-1, 0)
-			case "down", "j":
+			case key.Matches(msg, km.Down):
 				c.sel = min(c.sel+1, len(c.picks)-1)
-			case "enter":
+			case key.Matches(msg, km.ConnEnter):
 				return c, nil, ConnectIntent{Picked: true, Pick: c.sel}
-			case "esc":
+			case key.Matches(msg, km.ConnBack):
 				return c, nil, ConnectIntent{Cancel: true}
 			}
 			return c, nil, ConnectIntent{}
 		case StageFailed:
-			switch msg.String() {
-			case "enter":
+			km := c.keys(keymap.CtxConnect)
+			switch {
+			case key.Matches(msg, km.ConnEnter):
 				return c, nil, ConnectIntent{Retry: true}
-			case "esc":
+			case key.Matches(msg, km.ConnBack):
 				return c, nil, ConnectIntent{Cancel: true}
 			}
 		default: // a sign-in is running
-			if msg.String() == "esc" {
+			if key.Matches(msg, c.keys(keymap.CtxConnect).ConnBack) {
 				return c, nil, ConnectIntent{Cancel: true}
 			}
 		}
@@ -536,13 +557,13 @@ func (c Connect) View() string {
 			body = append(body, cline{text: ansi.Truncate(line, tw, "…"), pri: 0})
 		}
 		body = append(body, blank)
-		body = append(body, pad(wrapped("enter  choose    esc  change server", tw, th.Muted, 3))...)
+		body = append(body, pad(wrapped(c.km.Label("submit")+"  choose    "+c.km.Label("cancel")+"  change server", tw, th.Muted, 3))...)
 		intro = wrapped("This account is in several spaces. The choice is kept for this context.", w-2, th.Muted, 6)
 	case StageFailed:
 		label = "SIGN-IN FAILED"
 		body = append(body, pad(wrapped(c.fail, tw, th.LateBadge, 0))...)
 		body = append(body, blank)
-		body = append(body, pad(wrapped("enter  new code    esc  change server", tw, th.Muted, 3))...)
+		body = append(body, pad(wrapped(c.km.Label("submit")+"  new code    "+c.km.Label("cancel")+"  change server", tw, th.Muted, 3))...)
 	}
 
 	// Space: the box is the minimum; then the lines under it (errors and the

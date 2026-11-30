@@ -19,6 +19,7 @@ import (
 
 // TaskProps is the shared state the root hands to the Task screen.
 type TaskProps struct {
+	Keys     keymap.Map // the key names the hints show (zero: the defaults)
 	Theme    *style.Theme
 	Members  []domain.Member
 	Task     domain.Task
@@ -227,7 +228,7 @@ func (t TaskScreen) View() string {
 			crumb = Whose(t.memberName(p.Viewing), p.Viewing == p.Me) + " DAY /"
 		}
 		date := strings.ToUpper(p.Now.In(t.loc).Format("Mon 2 Jan"))
-		out = append(out, pageHeader(th, w, crumb, "TASK", date, "[esc]", "← BACK"))
+		out = append(out, pageHeader(th, w, crumb, "TASK", date, "["+p.Keys.Label("back")+"]", "← BACK"))
 	}
 	if l.titleH > 0 {
 		out = append(out, t.titleRow(w))

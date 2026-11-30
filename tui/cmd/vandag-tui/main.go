@@ -28,12 +28,14 @@ import (
 	"vandag/tui/internal/cache"
 	"vandag/tui/internal/contexts"
 	"vandag/tui/internal/domain"
+	"vandag/tui/internal/keysfile"
 	"vandag/tui/internal/localstore"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/seenstore"
 	"vandag/tui/internal/serverstate"
 	"vandag/tui/internal/ui"
 	"vandag/tui/internal/ui/demo"
+	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/ui/screens"
 	"vandag/tui/internal/ui/style"
 	"vandag/tui/internal/writequeue"
@@ -91,6 +93,9 @@ commands:
                        change your tasks (claude mcp add vandag -- vandag-tui mcp)
   skills list|print|install
                        the Claude Code skills that go with it
+  keys [init [--force] | path]
+                       list every key with what it is bound to, and what in
+                       keys.json was ignored; init writes a starter keys.json
   version              print the version (also --version)
   help                 show this message
 `)
@@ -140,6 +145,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runMCP(args[1:], os.Stdin, stdout, stderr)
 	case "skills":
 		return runSkills(args[1:], stdout, stderr)
+	case "keys":
+		return tuiDeps{}.keysCmd(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -285,6 +292,14 @@ type tuiDeps struct {
 	// localDir is where local contexts keep their tasks files (<name>.json);
 	// "" means os.UserConfigDir()/vandag/local.
 	localDir string
+	// keysPath is the key bindings file; "" means
+	// os.UserConfigDir()/vandag/keys.json.
+	keysPath string
+	// keysNotice is what loading the keys file has to say, shown once on the
+	// first screen of the run.
+	keysNotice string
+	// keys is the checked key bindings (the zero value is the defaults).
+	keys keymap.Config
 	// open opens a URL in a browser for the Connect screen; nil opens
 	// nothing (so a test can never start a real browser). runTUI sets
 	// browser.Open.
@@ -434,7 +449,8 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		dctx, dstop := context.WithCancel(context.Background())
 		defer dstop() // ends the demo's event goroutine when the program does
 		// No network stream in the demo: a simulated one has Kimberly add a task.
-		cfg := ui.Config{Me: demo.Me, Load: store.Load, Write: store,
+		keys := keysfile.Load(d.keysFile())
+		cfg := ui.Config{Me: demo.Me, Load: store.Load, Write: store, Keys: keys.Config, Notice: keys.Notice(),
 			Realtime: func() <-chan pbapi.Event { return store.Events(dctx, demo.EventDelay) }}
 		if err := d.start(cfg); err != nil {
 			fmt.Fprintln(stderr, "vandag-tui:", domain.SanitizeText(err.Error()))
@@ -443,8 +459,11 @@ func runTUIWith(args []string, stderr io.Writer, d tuiDeps) int {
 		return 0
 	}
 	req := requestFrom(fs, *server, *name)
+	keys := keysfile.Load(d.keysFile())
+	d.keys, d.keysNotice = keys.Config, keys.Notice()
 	for {
 		code, again := d.session(req, stderr)
+		d.keysNotice = "" // said once, on the first screen of the run
 		if again == nil {
 			return code
 		}
@@ -489,6 +508,8 @@ func (d tuiDeps) session(req ctxRequest, stderr io.Writer) (code int, again *ctx
 		}
 	}
 	cfg = withNotice(cfg, req.Notice)
+	cfg.Keys = d.keys
+	cfg = withKeysNotice(cfg, d.keysNotice)
 	if req.AutoSignIn && cfg.ConnectFirst && cfg.Connect != nil {
 		cfg.Connect.AutoStart = true // a server context was picked on Connect: ask for the code at once
 	}
@@ -559,6 +580,27 @@ func withNotice(cfg ui.Config, notice string) ui.Config {
 		cfg.Connect.Notice = notice
 	case cfg.Notice == "":
 		cfg.Notice = notice
+	}
+	return cfg
+}
+
+// withKeysNotice adds what the keys file had to say to the first screen: the
+// Connect screen's notice or the line at the foot of Today, after any notice
+// that is already there.
+func withKeysNotice(cfg ui.Config, notice string) ui.Config {
+	if notice == "" {
+		return cfg
+	}
+	join := func(s string) string {
+		if s == "" {
+			return notice
+		}
+		return s + "; " + notice
+	}
+	if cfg.ConnectFirst && cfg.Connect != nil {
+		cfg.Connect.Notice = join(cfg.Connect.Notice)
+	} else {
+		cfg.Notice = join(cfg.Notice)
 	}
 	return cfg
 }

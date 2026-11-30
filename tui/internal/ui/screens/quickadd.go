@@ -68,6 +68,7 @@ const (
 
 // QuickAddProps is what opening the panel needs.
 type QuickAddProps struct {
+	Keys     keymap.Map // the key names the hints show (zero: the defaults)
 	Theme    *style.Theme
 	Members  []domain.Member
 	Viewing  domain.MemberID // the viewed member; "" = the INBOX tab
@@ -114,15 +115,16 @@ type QuickAdd struct {
 	meta       *repeatMeta // cache of the wrapped layout's size; shared by copies, keyed so it cannot go stale
 	rows       int         // compact view: show at most this many lines (0 = all)
 
-	withNotes bool // Edit screen: `notes` is the last stop of the tab order
-	labelW    int  // width of the label column; 0 = qaLabelW
+	km        keymap.Map // the key names the hints show
+	withNotes bool       // Edit screen: `notes` is the last stop of the tab order
+	labelW    int        // width of the label column; 0 = qaLabelW
 	msg       string
 	width     int
 }
 
 // NewQuickAdd opens the panel with the defaults described on QuickAdd.
 func NewQuickAdd(p QuickAddProps) QuickAdd {
-	q := QuickAdd{th: p.Theme, members: p.Members, now: p.Now, tz: p.Timezone, meta: &repeatMeta{}}
+	q := QuickAdd{km: p.Keys, th: p.Theme, members: p.Members, now: p.Now, tz: p.Timezone, meta: &repeatMeta{}}
 
 	q.title = textinput.New()
 	q.title.Prompt = ""
@@ -741,7 +743,7 @@ func (q QuickAdd) View(w int, compact bool) string {
 		}
 		return strings.Join(lines, "\n")
 	}
-	hint := "enter add"
+	hint := q.km.Label("submit") + " add"
 	if q.msg != "" {
 		hint = q.th.LateBadge.Render(q.msg)
 	}

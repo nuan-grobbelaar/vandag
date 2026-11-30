@@ -28,6 +28,7 @@ const (
 	CtxUpdates                       // the Updates screen (§5.5)
 	CtxHelp                          // the Help screen (§5.8)
 	CtxConnect                       // the Connect screen (§5.1): it owns every key but ctrl+c
+	CtxConnectPick                   // its space picker: a list, not a text field
 	CtxAccount                       // the Account screen (§11.4)
 	CtxAccountPick                   // its context picker
 	CtxAccountConfirm                // its "sign out?" question: only y / n / esc
@@ -87,7 +88,8 @@ type Map struct {
 	// Connect screen (CtxConnect only). Whatever is not listed is typed into
 	// the server field.
 	ConnEnter, ConnBack, ConnQuit key.Binding
-	ConnMove                      key.Binding // tab / shift+tab / up / down: between the fields and the contexts (§11.12.6)
+	ConnMove                      key.Binding // tab / shift+tab / up / down: between the fields and the contexts (§11.12.6); footer only
+	ConnNext, ConnPrev            key.Binding // the keys behind ConnMove (the field-next and field-prev actions)
 
 	// Account screen (§11.4). Account (`,`) opens it from a list screen; the
 	// rest apply on the screen itself.
@@ -103,11 +105,20 @@ type Map struct {
 
 	ctx       Context
 	editNotes bool // CtxEdit with the notes stop focused (see WithEditNotes)
+
+	cfg     Config     // where the keys came from (Label reads it)
+	persons [][]string // the keys of person-1 .. person-9 (Person is their union)
+	tabs    int        // how many of them count
 }
 
-// Default builds the map for the Today context. tabs is the number of person
-// tabs (members + inbox); it only affects the "1-N person" help text.
-func Default(tabs int) Map {
+// Default builds the map for the Today context with the default keys. tabs
+// is the number of person tabs (members + inbox). A user's keys come from
+// Config.Map.
+func Default(tabs int) Map { return Config{}.Map(tabs) }
+
+// base is the map with the default keys and the default help texts; Config.Map
+// then puts the user's keys on it and finish rebuilds what depends on them.
+func base(tabs int) Map {
 	if tabs < 1 {
 		tabs = 1
 	}
@@ -149,6 +160,8 @@ func Default(tabs int) Map {
 		ConnBack:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 		ConnQuit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
 		ConnMove:     key.NewBinding(key.WithKeys("tab", "shift+tab", "up", "down"), key.WithHelp("tab", "contexts")),
+		ConnNext:     key.NewBinding(key.WithKeys("tab", "down")),
+		ConnPrev:     key.NewBinding(key.WithKeys("shift+tab", "up")),
 		Account:      key.NewBinding(key.WithKeys(","), key.WithHelp(",", "account")),
 		AcctSwitch:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "switch context")),
 		AcctSignOut:  key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "sign out")),
@@ -188,7 +201,7 @@ func (m Map) For(ctx Context) Map {
 		&m.All, &m.Updates, &m.Filter, &m.FilterKeep, &m.FilterClear, &m.FilterOff, &m.MarkSeenBack, &m.HelpScroll, &m.HelpEsc, &m.openFooter,
 		&m.QANext, &m.QAPrev, &m.QALeft, &m.QARight, &m.QAToggle, &m.QASave, &m.QACancel,
 		&m.QADayUp, &m.QADayDown, &m.QAWeekUp, &m.QAWeekDown, &m.QARepeat, &m.EditNotes, &m.EditSave,
-		&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.ConnMove,
+		&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.ConnMove, &m.ConnNext, &m.ConnPrev,
 		&m.Account, &m.AcctSwitch, &m.AcctSignOut, &m.AcctChoose, &m.AcctYes, &m.AcctNo,
 		&m.moveHelp, &m.topBotHelp, &m.drawersHelp, &m.qaChangeHelp, &m.scrollHelp}
 	for _, b := range all {
@@ -211,7 +224,7 @@ func (m Map) For(ctx Context) Map {
 		on(&m.EditNotes, &m.EditSave)
 		// ctrl+s works on every field but is in the footer only on the notes stop
 		// (entries), where enter does not save.
-		m.QASave.SetHelp("enter", "save")
+		m.QASave.SetHelp(m.lbl(m.QASave), "save")
 		return m
 	case CtxTask:
 		on(&m.Toggle, &m.Edit, &m.Delete, &m.scrollHelp, &m.Back, &m.Up, &m.Down, &m.Top, &m.Bot)
@@ -221,46 +234,45 @@ func (m Map) For(ctx Context) Map {
 		on(&m.Yes, &m.No)
 		return m
 	case CtxConnect:
-		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit)
+		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.ConnNext, &m.ConnPrev)
+		return m
+	case CtxConnectPick: // the space picker: the arrows (j/k too) move, enter chooses
+		on(&m.ConnEnter, &m.ConnBack, &m.ConnQuit, &m.Up, &m.Down)
 		return m
 	case CtxAccount:
 		on(&m.AcctSwitch, &m.AcctSignOut, &m.Back)
 		return m
 	case CtxAccountPick:
 		on(&m.Up, &m.Down, &m.moveHelp, &m.AcctChoose, &m.Back)
-		m.Back.SetHelp("esc", "cancel")
+		m.Back.SetHelp(m.lbl(m.Back), "cancel")
 		return m
 	case CtxAccountConfirm:
 		on(&m.AcctYes, &m.AcctNo)
 		return m
 	case CtxNewKind:
 		on(&m.Up, &m.Down, &m.moveHelp, &m.AcctChoose, &m.Back)
-		m.Back.SetHelp("esc", "back")
+		m.Back.SetHelp(m.lbl(m.Back), "back")
 		return m
 	case CtxNewForm:
-		on(&m.QANext, &m.QASave, &m.QACancel)
-		m.QASave.SetHelp("enter", "create")
-		m.QACancel.SetHelp("esc", "back")
+		on(&m.QANext, &m.QAPrev, &m.QASave, &m.QACancel)
+		m.QASave.SetHelp(m.lbl(m.QASave), "create")
+		m.QACancel.SetHelp(m.lbl(m.QACancel), "back")
 		return m
 	case CtxNewWorking:
 		on(&m.ConnQuit)
 		return m
 	case CtxFilter: // typing: enter keeps, esc clears, arrows still move; everything else is text
 		on(&m.FilterKeep, &m.FilterClear)
-		m.Up = key.NewBinding(key.WithKeys("up"))
-		m.Down = key.NewBinding(key.WithKeys("down"))
+		m.Up = keepNamed(m.Up) // the printable ones are typed into the filter
+		m.Down = keepNamed(m.Down)
 		return m
 	case CtxUpdates:
 		on(&m.Up, &m.Down, &m.Open, &m.moveHelp, &m.openFooter, &m.Claim, &m.MarkSeenBack)
 		m.Back = m.MarkSeenBack
 		return m
 	case CtxHelp:
-		on(&m.Help, &m.HelpEsc, &m.HelpScroll)
-		m.Help.SetHelp("?", "close")
-		m.Up = key.NewBinding(key.WithKeys("k", "up"))
-		m.Down = key.NewBinding(key.WithKeys("j", "down"))
-		m.Top = key.NewBinding(key.WithKeys("g", "home"))
-		m.Bot = key.NewBinding(key.WithKeys("G", "end"))
+		on(&m.Help, &m.HelpEsc, &m.HelpScroll, &m.Up, &m.Down, &m.Top, &m.Bot)
+		m.Help.SetHelp(m.lbl(m.Help), "close")
 		m.HelpScroll.SetEnabled(false) // the root turns it on when the text is taller than the screen
 		return m
 	}
@@ -272,7 +284,7 @@ func (m Map) For(ctx Context) Map {
 	m.Filter.SetEnabled(ctx == CtxAll)
 	m.openFooter.SetEnabled(ctx == CtxAll)
 	if ctx == CtxAll {
-		m.All.SetHelp("A", "today")
+		m.All.SetHelp(m.lbl(m.All), "today")
 	}
 	inDrawer := ctx == CtxWatching || ctx == CtxTomorrow
 	m.Toggle.SetEnabled(ctx == CtxToday || ctx == CtxTomorrow || ctx == CtxAll) // watching rows are read-only
@@ -283,9 +295,9 @@ func (m Map) For(ctx Context) Map {
 	m.Back.SetEnabled(inDrawer)
 	switch ctx {
 	case CtxWatching:
-		m.Back.SetHelp("w/esc", "back")
+		m.Back.SetHelp(m.joinLbl(m.Watching, m.Back), "back")
 	case CtxTomorrow:
-		m.Back.SetHelp("t/esc", "back")
+		m.Back.SetHelp(m.joinLbl(m.Tomorrow, m.Back), "back")
 	}
 	return m
 }
@@ -315,7 +327,7 @@ func (m Map) WithConnectMove(text string) Map {
 		m.ConnMove.SetEnabled(false)
 	} else {
 		m.ConnMove.SetEnabled(true)
-		m.ConnMove.SetHelp("tab", text)
+		m.ConnMove.SetHelp(m.lbl(m.ConnNext), text)
 	}
 	return m
 }
@@ -333,9 +345,9 @@ func (m Map) WithAccount(canSwitch, canSignOut bool) Map {
 // `repeat` while it is off, `repeat off` while it is on.
 func (m Map) WithRepeat(on bool) Map {
 	if on {
-		m.QARepeat.SetHelp("ctrl+r", "repeat off")
+		m.QARepeat.SetHelp(m.lbl(m.QARepeat), "repeat off")
 	} else {
-		m.QARepeat.SetHelp("ctrl+r", "repeat")
+		m.QARepeat.SetHelp(m.lbl(m.QARepeat), "repeat")
 	}
 	return m
 }
@@ -350,9 +362,9 @@ func (m Map) WithEditNotes(on bool) Map {
 		return m
 	}
 	m.editNotes = true
-	m.QASave.SetHelp("enter", "newline")
-	m.EditNotes.SetHelp("ctrl+e", "$EDITOR")
-	m.QANext.SetHelp("tab", "next")
+	m.QASave.SetHelp(m.lbl(m.QASave), "newline")
+	m.EditNotes.SetHelp(m.lbl(m.EditNotes), "$EDITOR")
+	m.QANext.SetHelp(m.lbl(m.QANext), "next")
 	m.qaChangeHelp.SetEnabled(false)
 	m.QAToggle.SetEnabled(false)
 	return m
@@ -498,32 +510,32 @@ func (m Map) helpRows() [][]HelpRow {
 		return HelpRow{Fields: fields, Binding: b}
 	}
 	// j/k and g/G are two bindings each; the Help rows stand for both.
-	moves := key.NewBinding(key.WithKeys(append(m.Down.Keys(), m.Up.Keys()...)...))
-	ends := key.NewBinding(key.WithKeys(append(m.Top.Keys(), m.Bot.Keys()...)...))
+	moves := key.NewBinding(key.WithKeys(union(m.Down.Keys(), m.Up.Keys())...))
+	ends := key.NewBinding(key.WithKeys(union(m.Top.Keys(), m.Bot.Keys())...))
 	return [][]HelpRow{
 		{
-			full(moves, "j/k ↑/↓", "move cursor", "Down", "Up"),
-			full(ends, "g/G", "top / bottom", "Top", "Bot"),
+			full(moves, m.moveLabel(true), "move cursor", "Down", "Up"),
+			full(ends, m.topBotHelp.Help().Key, "top / bottom", "Top", "Bot"),
 			full(m.Person, m.Person.Help().Key, "switch person", "Person"),
-			full(m.All, "A", "all tasks / today", "All"),
-			full(m.Updates, "u", "updates", "Updates"),
-			full(m.Open, "enter", "open task", "Open"),
-			full(m.Back, "esc", "back", "Back"),
+			full(m.All, m.lbl(m.All), "all tasks / today", "All"),
+			full(m.Updates, m.lbl(m.Updates), "updates", "Updates"),
+			full(m.Open, m.lbl(m.Open), "open task", "Open"),
+			full(m.Back, m.lbl(m.Back), "back", "Back"),
 		},
 		{
-			full(m.Toggle, "space", "done / undo", "Toggle"),
-			full(m.Add, "a", "quick add", "Add"),
-			full(m.Claim, "c", "claim (inbox)", "Claim"),
-			full(m.Edit, "e", "edit", "Edit"),
-			full(m.Delete, "d", "delete (y to confirm)", "Delete"),
+			full(m.Toggle, m.lbl(m.Toggle), "done / undo", "Toggle"),
+			full(m.Add, m.lbl(m.Add), "quick add", "Add"),
+			full(m.Claim, m.lbl(m.Claim), "claim (inbox)", "Claim"),
+			full(m.Edit, m.lbl(m.Edit), "edit", "Edit"),
+			full(m.Delete, m.lbl(m.Delete), "delete ("+m.lbl(m.Yes)+" to confirm)", "Delete"),
 		},
 		{
-			full(m.Watching, "w", "watching drawer", "Watching"),
-			full(m.Tomorrow, "t", "tomorrow drawer", "Tomorrow"),
-			full(m.Filter, "/", "filter", "Filter"),
-			full(m.Account, ",", "account/context", "Account"),
-			full(m.Help, "?", "close help", "Help"),
-			full(m.Quit, "q", "quit", "Quit"),
+			full(m.Watching, m.lbl(m.Watching), "watching drawer", "Watching"),
+			full(m.Tomorrow, m.lbl(m.Tomorrow), "tomorrow drawer", "Tomorrow"),
+			full(m.Filter, m.lbl(m.Filter), "filter", "Filter"),
+			full(m.Account, m.lbl(m.Account), "account/context", "Account"),
+			full(m.Help, m.lbl(m.Help), "close help", "Help"),
+			full(m.Quit, m.lbl(m.Quit), "quit", "Quit"),
 		},
 	}
 }
@@ -569,6 +581,7 @@ var helpOnly = map[string]string{
 	"QADayDown": "panel keys", "QAWeekUp": "panel keys", "QAWeekDown": "panel keys", "QARepeat": "quick add only", "EditNotes": "Edit screen only", "EditSave": "Edit screen only",
 	"FilterKeep": "typing in the filter", "FilterClear": "typing in the filter", "FilterOff": "esc while a filter is applied",
 	"ConnEnter": "Connect screen only", "ConnBack": "Connect screen only", "ConnQuit": "Connect screen only", "ConnMove": "Connect screen only",
+	"ConnNext": "Connect screen only", "ConnPrev": "Connect screen only",
 	"AcctSwitch": "Account screen only", "AcctSignOut": "Account screen only", "AcctChoose": "Account screen only",
 	"AcctYes": "Account screen only", "AcctNo": "Account screen only",
 	"MarkSeenBack": "esc on Updates; listed as back", "HelpScroll": "Help screen's own", "HelpEsc": "Help screen's own",

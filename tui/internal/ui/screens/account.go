@@ -60,6 +60,7 @@ func newLabel(th *style.Theme, rest lipgloss.Style, tail string) string {
 
 // AccountProps is the shared state the root hands to the screen.
 type AccountProps struct {
+	Keys  keymap.Map // the key names the hints show (zero: the defaults)
 	Theme *style.Theme
 	// Context is the running context's name, "" for an ad-hoc --server
 	// session; Contexts is the file's list (the picker's rows).
@@ -412,7 +413,7 @@ func (a Account) View() string {
 	boxH := a.boxHeight()
 	room := a.budget() - boolInt(a.status() != "")
 	if room >= boxH+1 {
-		lines = append(lines, pageHeader(th, w, "VANDAG /", "ACCOUNT", "", "[esc]", "← BACK"))
+		lines = append(lines, pageHeader(th, w, "VANDAG /", "ACCOUNT", "", "["+a.p.Keys.Label("back")+"]", "← BACK"))
 		if room >= boxH+2 {
 			lines = append(lines, th.Muted.Render(strings.Repeat("─", w)))
 		}

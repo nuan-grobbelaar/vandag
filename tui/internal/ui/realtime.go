@@ -38,7 +38,6 @@ import (
 
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
-	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/writequeue"
 )
 
@@ -292,7 +291,7 @@ func (m Model) reconcileMember(action string, mb domain.Member) Model {
 	}
 	sort.SliceStable(members, func(i, j int) bool { return members[i].Sort < members[j].Sort })
 	m.members = members
-	m.keys = keymap.Default(len(members) + 1)
+	m.keys = m.cfg.Keys.Map(len(members) + 1)
 	if m.viewing != "" { // the tab being shown was deleted: back to my own
 		found := false
 		for _, x := range members {

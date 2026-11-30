@@ -60,7 +60,6 @@ import (
 	"vandag/tui/internal/domain"
 	"vandag/tui/internal/pbapi"
 	"vandag/tui/internal/taskops"
-	"vandag/tui/internal/ui/keymap"
 	"vandag/tui/internal/writequeue"
 )
 
@@ -253,7 +252,7 @@ func (m Model) applyData(d Data) Model {
 	}
 	m.loaded = true
 	m.now = m.cfg.Now()
-	m.keys = keymap.Default(len(m.members) + 1)
+	m.keys = m.cfg.Keys.Map(len(m.members) + 1)
 	return m.restamp()
 }
 

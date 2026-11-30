@@ -206,6 +206,7 @@ memory. A queue file that cannot be read is treated like one with changes in it
 `?` shows every key. The main ones: `j/k` move, `space` done, `enter` open,
 `e` edit, `a` quick add (`ctrl+r` for repeating), `c` claim, `w`/`t` drawers,
 `A` all tasks, `u` updates, `1-9` switch person, `,` account, `q` quit.
+These are the defaults; see [Custom keys](#custom-keys) to change them.
 
 In Edit, `tab` moves between fields, `enter` saves (a newline inside `notes`,
 which is an in-app editor), `ctrl+s` saves from any field, `ctrl+e` opens the
@@ -249,6 +250,111 @@ You do not need the command line to add a place for your tasks.
   terminal of at least 30 columns by 14 rows.
 - The command line still works, and so do all of these without a contexts file
   (the first one is written for you) and with a one-off `--server`.
+
+## Custom keys
+
+Every key can be changed in `keys.json` in the user config dir (`vandag-tui keys
+path` prints where). The file is only ever read by the app; `vandag-tui keys
+init` writes a starter with every action and its default, and will not replace
+an existing file without `--force`. `vandag-tui keys` lists every action with
+the keys it has now (`*` marks one you changed) and anything in the file that
+was ignored.
+
+```json
+{
+  "version": 1,
+  "bindings": {
+    "toggle": ["x"],
+    "up": ["k", "ctrl+p", "up"],
+    "down": ["j", "ctrl+n", "down"],
+    "top": []
+  }
+}
+```
+
+- Only the actions you list change; the rest keep their defaults. A list is the
+  whole set of keys for that action (so keep `"up"` in the list if you still
+  want the arrow). `[]` unbinds an action that is not marked `*` below.
+- Keys are bubbletea key names: a character (`a`, `A`, `?`, `;`), `space`, or a
+  name such as `enter`, `esc`, `tab`, `shift+tab`, `up`, `down`, `left`,
+  `right`, `home`, `end`, `pgup`, `pgdown`, `backspace`, `f1`..`f20`, `ctrl+s`,
+  `alt+x`. A key written the wrong way is refused, not guessed.
+- `ctrl+c` always quits. It cannot be rebound or given to another action, so `quit` may be unbound (`"quit": []`) and the footer then says `ctrl+c quit`.
+- Actions marked `*` can be rebound but not unbound: without them a screen
+  cannot be left, answered or moved around in.
+- Two actions that are active on the same screen cannot share a key. The
+  binding you added that causes the clash is ignored and the default stays; an
+  action on a different screen may use the same key (`space` is both `toggle`
+  and `chip-toggle`). The `person-N` keys are kept even when there are fewer
+  tabs.
+- Where you are typing (the quick add and Edit forms, the All tasks filter,
+  the Connect and New context fields) a typed character is always text. So the
+  actions that act while a field has the focus (`submit`, `cancel`,
+  `field-next`, `field-prev`, `repeat`, `edit-notes`, `edit-save`) must use a
+  ctrl/alt/named key, never a plain character, and `up`/`down` only use their
+  named keys in the filter. `day-next` and `day-prev` refuse digits.
+- A problem never stops the app. Whatever cannot be used is ignored (the
+  default stays), and the first screen shows one line: `keys.json: ignored 2
+  bindings — see vandag-tui keys`. A file that is not JSON, has the wrong
+  `version`, or cannot be read is ignored whole.
+- The footer, the Help screen and the key names in headers and boxes
+  (`[esc] ← BACK`, the `a` on the quick add bar, `[A] ALL TASKS →`, the drawer
+  corners, `ctrl+s save`) show your keys. A few keys are not configurable:
+  `pgup`/`pgdown` scroll the Task screen, and the text-editing keys of the
+  fields (arrows, `backspace`, ...).
+
+Actions (`*` = cannot be unbound):
+
+| Action | Default keys | What it does |
+|---|---|---|
+| `up` * | `k` `up` | move the cursor up (also scrolls) |
+| `down` * | `j` `down` | move the cursor down (also scrolls) |
+| `top` | `g` `home` | jump to the first row |
+| `bottom` | `G` `end` | jump to the last row |
+| `person-1` | `1` | switch to tab 1 (a member, or the inbox) |
+| `person-2` | `2` | switch to tab 2 (a member, or the inbox) |
+| `person-3` | `3` | switch to tab 3 (a member, or the inbox) |
+| `person-4` | `4` | switch to tab 4 (a member, or the inbox) |
+| `person-5` | `5` | switch to tab 5 (a member, or the inbox) |
+| `person-6` | `6` | switch to tab 6 (a member, or the inbox) |
+| `person-7` | `7` | switch to tab 7 (a member, or the inbox) |
+| `person-8` | `8` | switch to tab 8 (a member, or the inbox) |
+| `person-9` | `9` | switch to tab 9 (a member, or the inbox) |
+| `help` * | `?` | open or close the Help screen |
+| `quit` | `q` `ctrl+c` | quit from a list screen (ctrl+c always quits, even with this unbound) |
+| `account` | `,` | open the Account screen |
+| `updates` | `u` | open the Updates screen |
+| `all-tasks` | `A` | switch between Today and All tasks |
+| `add` | `a` | open quick add |
+| `open` * | `enter` | open the task under the cursor; choose in a list |
+| `edit` | `e` | edit the task |
+| `toggle` | `space` | mark the task done or not done |
+| `claim` | `c` | claim an unassigned task |
+| `watching` | `w` | focus the WATCHING drawer (again: back) |
+| `tomorrow` | `t` | focus the TOMORROW drawer (again: back) |
+| `back` * | `esc` | go back; leave a drawer; close Help |
+| `filter` | `/` | filter All tasks by title |
+| `delete` | `d` | delete the task (asks first) |
+| `confirm-yes` * | `y` | answer yes to delete? and sign out? |
+| `confirm-no` * | `n` `esc` | answer no to delete? and sign out? |
+| `filter-keep` * | `enter` | keep the filter and stop typing |
+| `filter-clear` * | `esc` | clear the filter |
+| `account-switch` | `s` | Account screen: pick another context |
+| `account-sign-out` | `o` | Account screen: sign out (asks first) |
+| `submit` * | `enter` | add / save / create / continue in a form |
+| `cancel` * | `esc` | leave a form without saving |
+| `field-next` * | `tab` `down` | next field in a form |
+| `field-prev` | `shift+tab` `up` | previous field in a form |
+| `chip-left` * | `left` | form: previous chip |
+| `chip-right` * | `right` | form: next chip |
+| `chip-toggle` * | `space` | form: pick or drop the chip (several-of rows) |
+| `day-next` | `+` `=` | form: date one day later (every N up) |
+| `day-prev` | `-` `_` | form: date one day earlier (every N down) |
+| `week-next` | `]` | form: date one week later |
+| `week-prev` | `[` | form: date one week earlier |
+| `repeat` | `ctrl+r` | quick add: repeating on or off |
+| `edit-notes` | `ctrl+e` | Edit: edit the notes in $EDITOR |
+| `edit-save` | `ctrl+s` | Edit: save from any field |
 
 ## MCP server and skills
 
@@ -370,6 +476,7 @@ atomic.
 | Contexts | `vandag/contexts.json` in the user config dir |
 | Local tasks (`local` contexts) | `vandag/local/<name>.json` in the user config dir (durable; flock + atomic rename) |
 | Last server, last-seen updates | `vandag/state.json`, `vandag/seen.json` in the user config dir |
+| Key bindings (yours; the app only reads it) | `vandag/keys.json` in the user config dir |
 | Offline write queue | `vandag/queue-<hash>.json` in the user config dir (per server + space + user) |
 | Read cache | `vandag-tui/cache-<hash>.json` in the user cache dir (per server + space + user) |
 

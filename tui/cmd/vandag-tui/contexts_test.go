@@ -37,7 +37,8 @@ func ctxDeps(t *testing.T) tuiDeps {
 	return tuiDeps{store: newMemStore("", ""), newClient: pbapi.New,
 		contextsPath: filepath.Join(dir, "vandag", "contexts.json"), statePath: filepath.Join(dir, "state.json"),
 		queuePath: filepath.Join(dir, "queue.json"), cachePath: filepath.Join(dir, "cache.json"),
-		seenPath: filepath.Join(dir, "seen.json"), localDir: filepath.Join(dir, "local")}
+		seenPath: filepath.Join(dir, "seen.json"), localDir: filepath.Join(dir, "local"),
+		keysPath: filepath.Join(dir, "vandag", "keys.json")}
 }
 
 func writeContexts(t *testing.T, d tuiDeps, body string) {

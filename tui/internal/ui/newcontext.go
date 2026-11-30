@@ -93,7 +93,7 @@ func (m Model) memberName() string {
 
 func (m Model) newProps() screens.NewContextProps {
 	p := screens.NewContextProps{
-		Theme: m.cfg.Theme, Names: m.newNames, Member: domain.SanitizeText(m.memberName()),
+		Keys: m.keys, Theme: m.cfg.Theme, Names: m.newNames, Member: domain.SanitizeText(m.memberName()),
 		Width: m.width, Height: m.height, Footer: m.footerFor(m.newKeys()),
 	}
 	nc := m.newConfig()
@@ -303,8 +303,8 @@ func (m Model) onNewContext(msg tea.Msg) (tea.Model, tea.Cmd) {
 			text := domain.SanitizeText(msg.err.Error())
 			if msg.made != nil {
 				m.newMade = &madeSpace{server: m.account.Server, ID: msg.made.ID, Name: msg.made.Name}
-				text = fmt.Sprintf("space %q was created but its context was not saved: %s; enter tries again",
-					domain.SanitizeText(msg.made.Name), text)
+				text = fmt.Sprintf("space %q was created but its context was not saved: %s; %s tries again",
+					domain.SanitizeText(msg.made.Name), text, m.keys.Label("submit"))
 				m.newctx = m.newctx.FailSaved(*msg.made, text)
 			} else {
 				m.newctx = m.newctx.Fail(text)

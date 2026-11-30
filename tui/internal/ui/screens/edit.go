@@ -19,6 +19,7 @@ import (
 
 // EditProps is what opening the Edit screen needs.
 type EditProps struct {
+	Keys     keymap.Map // the key names the hints show (zero: the defaults)
 	Theme    *style.Theme
 	Members  []domain.Member
 	Task     domain.Task
@@ -88,7 +89,7 @@ func NewEditScreen(p EditProps) EditScreen {
 	e := EditScreen{th: p.Theme, task: tk, tz: tz, loc: loc, now: p.Now, ta: newNotesArea(p.Theme),
 		recurring: tk.Recurrence != "", crumb: p.Crumb}
 
-	q := NewQuickAdd(QuickAddProps{Theme: p.Theme, Members: p.Members, Timezone: tz, Now: p.Now})
+	q := NewQuickAdd(QuickAddProps{Keys: p.Keys, Theme: p.Theme, Members: p.Members, Timezone: tz, Now: p.Now})
 	q.withNotes = true
 	q.labelW = editLabelW
 	q.title.SetValue(tk.Title)
@@ -258,10 +259,10 @@ func (e EditScreen) Update(msg tea.KeyMsg, km keymap.Map) (EditScreen, EditInten
 		switch {
 		case key.Matches(msg, km.QACancel):
 			return e, EditIntent{Cancel: true}
-		case msg.Type == tea.KeyTab:
+		case key.Matches(msg, km.QANext) && e.leavesNotes(msg, km.QANext, tea.KeyDown):
 			e.qa = e.qa.moveField(1)
 			return e.focusNotes(), EditIntent{}
-		case msg.Type == tea.KeyShiftTab:
+		case key.Matches(msg, km.QAPrev) && e.leavesNotes(msg, km.QAPrev, tea.KeyUp):
 			e.qa = e.qa.moveField(-1)
 			return e.focusNotes(), EditIntent{}
 		}
@@ -287,6 +288,30 @@ func (e EditScreen) Update(msg tea.KeyMsg, km keymap.Map) (EditScreen, EditInten
 		return e, EditIntent{Save: true, Patch: e.Patch()}
 	}
 	return e, EditIntent{}
+}
+
+// leavesNotes says whether msg, which matched b (field-next or field-prev),
+// moves on from the notes stop. A key that is not the arrow always does. The
+// arrow (arrowType: down for next, up for previous) is a line in the notes, so
+// it only does when it is the one way out (b has no other key) and the cursor
+// is already on the last (first) row of the text; otherwise it moves in the
+// text.
+func (e EditScreen) leavesNotes(msg tea.KeyMsg, b key.Binding, arrowType tea.KeyType) bool {
+	if msg.Type != arrowType {
+		return true
+	}
+	arrow := msg.String()
+	for _, k := range b.Keys() {
+		if k != arrow {
+			return false // another key leaves; the arrow stays in the text
+		}
+	}
+	ta := e.sized()
+	li := ta.LineInfo()
+	if arrowType == tea.KeyDown {
+		return ta.Line() >= ta.LineCount()-1 && li.RowOffset+1 >= li.Height
+	}
+	return ta.Line() == 0 && li.RowOffset == 0
 }
 
 // Patch is the updateTask body for what the form holds, built like
@@ -379,10 +404,13 @@ const (
 )
 
 // forHints are tried longest first; the wireframe's is the first.
-var forHints = []string{
-	"space toggles · several = each does their part",
-	"several = each does their part",
-	"space toggles",
+func forHints(km keymap.Map) []string {
+	toggle := km.Label("chip-toggle") + " toggles"
+	return []string{
+		toggle + " · several = each does their part",
+		"several = each does their part",
+		toggle,
+	}
 }
 
 func (e EditScreen) lead(f QAField) string {
@@ -426,7 +454,7 @@ func (e EditScreen) fieldLines(wd int) []string {
 
 	forL := q.forLineWith(e.lead(QAFieldFor))
 	if !e.recurring {
-		for _, h := range forHints {
+		for _, h := range forHints(e.qa.km) {
 			if hint := th.Muted.Render(h); lipgloss.Width(forL)+3+lipgloss.Width(hint) <= wd {
 				forL += "   " + hint
 				break
@@ -551,7 +579,7 @@ func (e EditScreen) notesLines(wd, k int) []string {
 		}
 		b.Body = strings.Join(body, "\n")
 		if focused {
-			b.Hint = "ctrl+e"
+			b.Hint = e.qa.km.Label("edit-notes")
 		}
 		var out []string
 		for i, l := range strings.Split(b.Render(th), "\n") {
@@ -628,7 +656,7 @@ func (e EditScreen) View() string {
 
 	var out []string
 	if pick.header {
-		out = append(out, pageHeader(th, w, e.crumb, "EDIT", e.date, "[esc]", "CANCEL"))
+		out = append(out, pageHeader(th, w, e.crumb, "EDIT", e.date, "["+e.qa.km.Label("cancel")+"]", "CANCEL"))
 	}
 	wd := w
 	if pick.boxed {
@@ -640,9 +668,9 @@ func (e EditScreen) View() string {
 	}
 	msg := e.qa.msg
 	if pick.boxed {
-		hint := "enter save"
+		hint := e.qa.km.Label("submit") + " save"
 		if e.qa.field == QAFieldNotes { // enter is a newline there
-			hint = "ctrl+s save"
+			hint = e.qa.km.Label("edit-save") + " save"
 		}
 		if msg != "" {
 			hint = th.LateBadge.Render(ansi.Truncate(msg, max(wd-8, 1), "…"))

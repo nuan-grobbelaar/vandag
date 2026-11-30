@@ -178,6 +178,8 @@ j/k move  space done  e edit  1-3 person  a add  A all tasks  w/t drawers  ? hel
   (the quick-add footer is `tab next field  ←/→ change  …  esc cancel`).
 - **Back**: `esc` pops `history`, like `navigate(-1)`. `q` quits from any
   list screen.
+- **Keys named on screen** (`[esc]`, the `a` on the bar, `[A]`, the drawer
+  corners, the footer) are the configured ones, not literals (§12).
 
 ## 5. Screens
 
@@ -429,7 +431,8 @@ the same floating-date + `TZOFFSET` approach as `NewTaskPage.tsx`, set
 `?` replaces the body with an accent box titled `KEYS`: three columns
 (`MOVE`, `ACT`, `VIEW`) generated from `help.Model.FullHelpView` over the
 keymap, plus a one-line legend for the badges (`25 Sep` overdue since, `2/3` shared
-progress, `SYNC` waiting to upload). `?` or `esc` closes it.
+progress, `SYNC` waiting to upload). `?` or `esc` closes it. The key column shows
+the configured keys, so the rows follow a rebinding (§12.4).
 
 ## 6. Styling (`ui/style.go`)
 
@@ -2028,3 +2031,136 @@ its context is not reopened).
 - **A Connect name naming a server context on another server is refused**, not
   moved (the review's simpler option). The run's own context still follows its
   server as in §11.7; only a name typed in the field is held to this.
+
+## 12. Custom keys
+
+The keybindings are the user's to change. One file, read-only for the TUI,
+checked once at start-up. Nothing else about the app knows a key by name: the
+screens ask the keymap, and the keymap is built from the defaults plus the file.
+
+### 12.1 The file (`internal/keysfile`)
+
+`os.UserConfigDir()/vandag/keys.json` (`vandag-tui keys path`), the same
+atomic, `0600`-in-`0700` pattern as the contexts file, but the TUI never writes
+it: `vandag-tui keys init [--force]` is the only writer (it refuses to replace a
+file without `--force`).
+
+```json
+{ "version": 1, "bindings": { "<action>": ["key", ...] } }
+```
+
+Only the listed actions change. The file is read only if it is a regular file
+(a symlink to one is followed) of at most 64 KiB; a FIFO, a device or a bigger
+file is "ignored whole" like a corrupt one. `keys init` makes the `vandag`
+directory `0700` even if it already existed looser. A list replaces that action's keys as a whole;
+`[]` unbinds it. Key strings are what `tea.KeyMsg.String()` gives
+(`a`, `A`, `ctrl+s`, `enter`, `esc`, `tab`, `shift+tab`, `up`, `f1`, `alt+x`);
+`space` (or `" "`) is the spacebar. Names other than single characters are
+lower-cased; a name bubbletea does not have is refused (`NormalizeKey`).
+
+### 12.2 Actions (`keymap.Actions`)
+
+An action is a stable kebab-case name for one or more `Map` bindings that
+always carry the same keys, so a rebinding cannot leave one of them behind
+(`open` drives `Open`, the `enter` of the All tasks footer and the Account/New
+list's `AcctChoose`; `back` drives `Back`, `MarkSeenBack` and `HelpEsc`;
+`submit` drives `QASave` and `ConnEnter`; `cancel` drives `QACancel` and
+`ConnBack`; `confirm-yes`/`confirm-no` the delete and sign-out questions;
+`filter-clear` the typing and the applied filter; `field-next`/`field-prev` the
+panels, the Connect fields and the New form). The registry is in
+`keymap/actions.go`; its defaults are held equal to `Default` by a test, and the
+README lists every action with its keys. `person-1`..`person-9` are the tab
+keys. `ConnQuit` (ctrl+c) is not an action.
+
+Required (rebind, never unbind): `up`, `down`, `help`, `open`, `back`,
+`confirm-yes`, `confirm-no`, `filter-keep`, `filter-clear`, `submit`, `cancel`,
+`field-next`, `chip-left`, `chip-right`, `chip-toggle`. Each is the only way to
+leave, answer or move through some screen. `quit` is not one of them: `ctrl+c` always quits, so `q` can be unbound (`"quit": []`; the footer and Help then say `ctrl+c quit`).
+
+### 12.3 Checking (`keymap.Resolve`)
+
+It never fails. Each binding is checked on its own, and one that fails is
+ignored whole (that action keeps its defaults) with a `Problem`:
+
+1. unknown action, unknown or garbled key, a list that is not a list of strings;
+2. an empty list for a required action;
+3. `ctrl+c` for any action but `quit` (for `quit` it is dropped, it is always
+   there: `quit`'s keys are the list plus `ctrl+c`);
+   (a key name with a control, C1 or format/bidi character is unknown too);
+4. text: where a text field has the focus (`CtxQuickAdd`, `CtxEdit`,
+   `CtxFilter`, `CtxConnect`, `CtxNewForm`) every printable key is typed, so an
+   action live there that is checked before the field gets the key
+   (`submit`, `cancel`, `field-next`, `field-prev`, `repeat`, `edit-notes`,
+   `edit-save`) may not be a printable key. The chip and date actions
+   (`chip-*`, `day-*`, `week-*`) only act on rows that are not text and are
+   exempt; `day-next`/`day-prev` also refuse digits and `:` (the `every N`
+   row). `For(CtxFilter)` drops the printable keys of `up`/`down`, as it always
+   dropped `j`/`k` there. This is how the existing keymap already disabled
+   bindings in text contexts, made checkable;
+5. conflicts: after (1)-(4) the overrides are applied together and every
+   context is scanned. Two actions *live in the same context* on the same key
+   clash; the later override of the pair (registry order) is dropped and the
+   default stays, so a swap (`up`<->`down` keys) works and a clash with a
+   default always costs the override. "Live in" is computed from `For(ctx)` at
+   its most permissive (`WithClaim`, `WithFilterOff`, ...) rather than listed by
+   hand, plus `all-tasks`, which the root handles on every list context before
+   the context's own keys. `person-1`..`9` are always reserved. A test holds
+   the defaults themselves to the same scan.
+
+An override that equals the default is not an override (`keys` does not mark
+it), so the starter file reads as "no change".
+
+### 12.4 Where the keys show
+
+`Config.Map(tabs)` builds the `Map`. `finish` then sets the help text of every
+binding from its first key (`space` is written `space`) and rebuilds the
+combined footer entries: `j/k` is `first(down)/first(up)`, `g/G`, `w/t`, `←/→`,
+the person range (`1-3`, or `f2/f3/f4`), and on the Help screen `j/k ↑/↓`
+becomes the other keys then the arrows. The footer, the Help rows and the
+`For` texts (`esc back`, `w/esc back`, `enter create`) all come from there.
+
+Screens that draw a key outside the footer (`[esc] ← BACK` of the pushed
+screens, `[A] ALL TASKS →`, `● N NEW u`, the `a` on the quick add bar, the
+`w`/`t` drawer corners, `enter add`/`enter save`/`ctrl+s save`/`ctrl+e` hints
+of the panels, the `space toggles` hint of the `for` row, Connect's `enter`/`esc`
+lines, New's "enter saves its context") take a `Keys keymap.Map` in their props
+(or `SetKeys`) and call `Label(action)`. A zero `Map` labels the defaults, so a
+screen built without keys looks as it always did; an unbound action draws no
+hint at all. The matching moved the same way: the Connect and New screens, the
+Edit notes stop (`field-next`/`field-prev`, never the down/up arrow, which are
+lines in the notes) and the root's person keys (`Map.PersonIndex`) no longer
+compare key names.
+
+On the Edit notes stop the arrow bound to `field-next`/`field-prev` is a line in
+the text; it leaves the stop only when it is the action's only key and the
+cursor is on the last (first) row (any other bound key always leaves).
+
+Not configurable: `ctrl+c`; `pgup`/`pgdown` on the Task screen; the text
+fields' own editing keys.
+
+### 12.5 Start-up and `vandag-tui keys`
+
+`runTUIWith` loads the file once (`keysfile.Load`), puts the checked
+`keymap.Config` in `ui.Config.Keys` and the one-line notice
+(`keys.json: ignored 2 bindings — see vandag-tui keys`, or
+`keys.json: is not valid JSON, using the default keys — see vandag-tui keys`)
+on the first screen of the run, after any notice already there (the Connect
+screen's when it opens first). A context switch does not repeat it. An absent
+file is silent. The MCP server does not read the file.
+
+`vandag-tui keys` prints every action, its keys, the default of an overridden
+one (`*`), and what was ignored; exit 0, or 1 when the file as a whole cannot be
+used (not JSON, unreadable, wrong or missing `version`), with the defaults
+printed all the same. `keys path` prints the path; `keys init [--force]`
+writes the starter.
+
+### 12.6 Tests
+
+`keymap/actions_test.go` (resolving, conflicts per context, text safety,
+ctrl+c, required, labels in the footer and Help), `keysfile` (absent, partial,
+unknown action/key, wrong version, corrupt, starter round trip, `init`
+permissions, refusal, `--force`), `cmd/vandag-tui/keys_test.go` (the commands,
+the notice) and `ui/keys_run_test.go`, which drives navigation, toggle, quick
+add, Edit, delete confirm, Help, Account, New, Connect, All tasks and the filter,
+drawers and Updates with a key set in which no default key is left, and checks
+that the old keys do nothing and a typed character still reaches every field.

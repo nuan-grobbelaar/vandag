@@ -300,7 +300,7 @@ func (m Model) updateConnect(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	var in screens.ConnectIntent
 	var cmd tea.Cmd
-	m.connect, cmd, in = m.connect.Update(msg)
+	m.connect, cmd, in = m.connect.SetKeys(m.keys).Update(msg)
 	c := m.cfg.Connect
 	switch {
 	case in.Submit:
@@ -659,7 +659,11 @@ func (m Model) connectKeys() keymap.Map {
 	case screens.StagePick:
 		enter, esc = "choose", "back"
 	}
-	km := m.keys.For(keymap.CtxConnect).WithConnect(enter, esc)
+	ctx := keymap.CtxConnect
+	if m.connect.Stage() == screens.StagePick {
+		ctx = keymap.CtxConnectPick
+	}
+	km := m.keys.For(ctx).WithConnect(enter, esc)
 	switch {
 	case m.connect.OnList():
 		enter = "open"

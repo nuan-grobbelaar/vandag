@@ -49,6 +49,7 @@ type SpaceChoice struct{ ID, Name string }
 
 // NewContextProps is the shared state the root hands to the screen.
 type NewContextProps struct {
+	Keys  keymap.Map // the key names the hints show (zero: the defaults)
 	Theme *style.Theme
 	// Server is the server the session is signed in to ("" = no server kinds);
 	// CanCreate says a new space can be made on it.
@@ -266,6 +267,15 @@ func DefaultName(base string, taken func(string) bool) string {
 	return contexts.FreeIn(s, taken)
 }
 
+// escAction is the action the screen's esc hint names: leaving the form is
+// cancel, going back up the lists is back.
+func (n NewContext) escAction() string {
+	if n.stage == NewStageForm {
+		return "cancel"
+	}
+	return "back"
+}
+
 func (n NewContext) enterForm(kind NewKind, sp SpaceChoice) NewContext {
 	n.kind, n.chosen, n.stage, n.err, n.touched, n.made, n.focus = kind, sp, NewStageForm, "", false, nil, 0
 	ctx := func(value string) field {
@@ -288,7 +298,7 @@ func (n NewContext) enterForm(kind NewKind, sp SpaceChoice) NewContext {
 			made := *n.p.Made
 			ctxDefault = DefaultName(made.Name, n.taken)
 			n.made = &made
-			n.err = fmt.Sprintf("space %q was already created: enter saves its context", clean(made.Name))
+			n.err = fmt.Sprintf("space %q was already created: %s saves its context", clean(made.Name), n.p.Keys.Label("submit"))
 		}
 		n.fields = []field{
 			{fSpace, "Space name", n.newInput("", "e.g. Home", 64)},
@@ -387,14 +397,16 @@ func (n NewContext) updateForm(msg tea.KeyMsg, km keymap.Map) (NewContext, tea.C
 		}
 		n.err = ""
 		return n.clamp(), nil, NewContextIntent{}
-	case msg.String() == "tab":
+	case key.Matches(msg, km.QANext): // the down arrow stops at the last field, the others wrap
+		if msg.Type == tea.KeyDown {
+			return n.setFocus(min(n.focus+1, last)), nil, NewContextIntent{}
+		}
 		return n.setFocus((n.focus + 1) % len(n.fields)), nil, NewContextIntent{}
-	case msg.String() == "shift+tab":
+	case key.Matches(msg, km.QAPrev):
+		if msg.Type == tea.KeyUp {
+			return n.setFocus(max(n.focus-1, 0)), nil, NewContextIntent{}
+		}
 		return n.setFocus((n.focus + last) % len(n.fields)), nil, NewContextIntent{}
-	case msg.String() == "down":
-		return n.setFocus(min(n.focus+1, last)), nil, NewContextIntent{}
-	case msg.String() == "up":
-		return n.setFocus(max(n.focus-1, 0)), nil, NewContextIntent{}
 	case key.Matches(msg, km.QASave):
 		form, errText, at := n.validate()
 		if errText != "" {
@@ -621,7 +633,7 @@ func (n NewContext) View() string {
 	room := n.budget() - len(errs)
 	var lines []string
 	if room >= boxH+1 {
-		lines = append(lines, pageHeader(th, w, "VANDAG /", "NEW CONTEXT", "", "[esc]", "← BACK"))
+		lines = append(lines, pageHeader(th, w, "VANDAG /", "NEW CONTEXT", "", "["+n.p.Keys.Label(n.escAction())+"]", "← BACK"))
 		if room >= boxH+2 {
 			lines = append(lines, th.Muted.Render(strings.Repeat("─", w)))
 		}

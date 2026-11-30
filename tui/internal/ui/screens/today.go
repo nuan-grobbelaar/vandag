@@ -35,6 +35,7 @@ const (
 
 // Props is the shared state the root hands to Today.
 type Props struct {
+	Keys     keymap.Map // the key names the hints show (zero: the defaults)
 	Theme    *style.Theme
 	Members  []domain.Member
 	Tasks    []domain.Task
@@ -923,14 +924,17 @@ func (t Today) header(w int) string {
 		offline = th.Muted.Render("OFFLINE")
 	}
 	if t.p.NewCount > 0 {
-		badge = th.Accented.Render(fmt.Sprintf("● %d NEW", t.p.NewCount)) + " " + th.Muted.Render("u")
+		badge = th.Accented.Render(fmt.Sprintf("● %d NEW", t.p.NewCount))
+		if k := t.p.Keys.Label("updates"); k != "" {
+			badge += " " + th.Muted.Render(k)
+		}
 	}
-	if t.p.Viewing != "" { // the INBOX tab has no All tasks
+	if k := t.p.Keys.Label("all-tasks"); t.p.Viewing != "" && k != "" { // the INBOX tab has no All tasks; an unbound key has no hint
 		text := "ALL TASKS →"
 		if t.p.All {
 			text = "← TODAY"
 		}
-		hint = th.Muted.Render("[A]") + " " + th.Title.Render(text)
+		hint = th.Muted.Render("["+k+"]") + " " + th.Title.Render(text)
 	}
 	for _, items := range [][]string{{offline, badge, date, hint}, {offline, date, hint}, {offline, date}, {date}} {
 		var parts []string
@@ -1204,7 +1208,7 @@ func (t Today) drawerBox(label, hint string, w, h int, focused bool, tasks []dom
 }
 
 func (t Today) watchingDrawer(w, h int) string {
-	return t.drawerBox("▾ WATCHING", "w", w, h, t.focus == FocusWatching, t.watching, t.wOff, t.wCur,
+	return t.drawerBox("▾ WATCHING", t.p.Keys.Label("watching"), w, h, t.focus == FocusWatching, t.watching, t.wOff, t.wCur,
 		"nothing you're watching", 0, true)
 }
 
@@ -1214,11 +1218,11 @@ func (t Today) tomorrowDrawer(w, h int) string {
 		timeW = widgets.TimeWidth
 	}
 	if !t.showTomorrow {
-		b := widgets.Box{Label: "▾ TOMORROW", Hint: "t", Width: w, Height: h}
+		b := widgets.Box{Label: "▾ TOMORROW", Hint: t.p.Keys.Label("tomorrow"), Width: w, Height: h}
 		b.Body = "  " + t.p.Theme.Muted.Render(fmt.Sprintf("after %d:00", TomorrowHour))
 		return b.Render(t.p.Theme)
 	}
-	return t.drawerBox("▾ TOMORROW", "t", w, h, t.focus == FocusTomorrow, t.tomorrow, t.tOff, t.tCur,
+	return t.drawerBox("▾ TOMORROW", t.p.Keys.Label("tomorrow"), w, h, t.focus == FocusTomorrow, t.tomorrow, t.tOff, t.tCur,
 		"nothing tomorrow", timeW, false)
 }
 
@@ -1232,7 +1236,7 @@ func (t Today) quickAdd(w int) string {
 		return b.Render(th)
 	}
 	left := " " + th.Accented.Render("[ + QUICK ADD ]")
-	right := th.Muted.Render("a") + " "
+	right := th.Muted.Render(t.p.Keys.Label("add")) + " "
 	gap := max(b.InnerWidth()-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	b.Body = left + strings.Repeat(" ", gap) + right
 	return b.Render(th)

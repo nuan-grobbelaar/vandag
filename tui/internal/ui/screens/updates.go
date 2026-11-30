@@ -18,6 +18,7 @@ import (
 
 // UpdatesProps is the shared state the root hands to the Updates screen.
 type UpdatesProps struct {
+	Keys     keymap.Map // the key names the hints show (zero: the defaults)
 	Theme    *style.Theme
 	Members  []domain.Member
 	Tasks    []domain.Task // the new tasks (domain.NewTasksFor), any order
@@ -237,7 +238,7 @@ func (u Updates) View() string {
 	var out []string
 	if l.header {
 		date := strings.ToUpper(p.Now.In(u.loc).Format("Mon 2 Jan"))
-		out = append(out, pageHeader(th, w, p.Crumb, "UPDATES", date, "[esc]", "← BACK"))
+		out = append(out, pageHeader(th, w, p.Crumb, "UPDATES", date, "["+p.Keys.Label("back")+"]", "← BACK"))
 	}
 	if l.rule {
 		out = append(out, lipgloss.NewStyle().Foreground(th.Line).Render(strings.Repeat("─", w)))
