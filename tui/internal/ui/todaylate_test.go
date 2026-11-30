@@ -242,7 +242,8 @@ func TestTickingALateTaskMovesItIntoTheTimedSection(t *testing.T) {
 	if taskByID(m, "L").Status != domain.StatusDone {
 		t.Fatal("not done")
 	}
-	same(t, "after", listKinds(m), []string{"A", "now", "L", "C"})
+	// ticked this minute: above the now line, not after it
+	same(t, "after", listKinds(m), []string{"A", "L", "now", "C"})
 	if m.today.CursorID() != "L" {
 		t.Fatalf("cursor left the ticked task: %q", m.today.CursorID())
 	}
@@ -291,4 +292,25 @@ func TestSharedTaskFinishedYesterdayHasNoWas(t *testing.T) {
 	if l == "" || strings.Contains(l, "was ") || !strings.Contains(l, "[x]") {
 		t.Errorf("All tasks: %q", l)
 	}
+}
+
+// The line shows minutes: a task done in the current minute sits above it,
+// even when it was done a few seconds after the screen's clock last moved;
+// an open task due this minute stays below as next up.
+func TestDoneThisMinuteSitsAboveTheNowLine(t *testing.T) {
+	doneAt := func(tk domain.Task, at string) domain.Task {
+		tk.Status, tk.DoneAt = domain.StatusDone, at
+		return tk
+	}
+	// now is 11:00:00 local (10:00Z); D was ticked at 11:00:40, late from the 25th
+	m := dayModel(t, "11:00", 80, 40,
+		doneAt(lateTimed("D", "2025-11-25", "09:45"), "2025-11-26 10:00:40.000Z"),
+		timedTask("A", "08:00", "m1"), timedTask("C", "16:00", "m1"))
+	same(t, "done this minute", listKinds(m), []string{"A", "D", "now", "C"})
+	// an open task due exactly now is still next up, below the line
+	m = dayModel(t, "11:00", 80, 40, timedTask("N", "11:00", "m1"), timedTask("A", "08:00", "m1"))
+	same(t, "open at now", listKinds(m), []string{"A", "now", "N"})
+	// a task done early but scheduled later keeps its later place
+	m = dayModel(t, "11:00", 80, 40, doneAt(timedTask("E", "16:00", "m1"), "2025-11-26 09:00:00.000Z"), timedTask("A", "08:00", "m1"))
+	same(t, "done early", listKinds(m), []string{"A", "now", "E"})
 }

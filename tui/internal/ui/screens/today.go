@@ -226,10 +226,16 @@ func (t Today) SetProps(p Props) Today {
 		// The now line goes before the first timed task of today at or after
 		// now; next up is the first undone one from there. Late rows are not
 		// timed-today rows, so they neither get the line nor count for it.
+		// The line shows minutes, so a task done in the current minute (ticked
+		// a few seconds after the screen's clock last moved) sits above it, not
+		// after it; an open task due this minute stays below as next up.
 		t.nLate = len(late)
 		t.nowAt = t.nLate + len(timed)
+		nowMin := p.Now.Truncate(time.Minute)
 		for i, tk := range timed {
-			if !timeKey[tk.ID].Before(p.Now) {
+			at := timeKey[tk.ID]
+			doneThisMinute := domain.IsTaskDoneFor(tk, p.Viewing) && !at.Truncate(time.Minute).After(nowMin)
+			if !at.Before(p.Now) && !doneThisMinute {
 				t.nowAt = t.nLate + i
 				break
 			}
